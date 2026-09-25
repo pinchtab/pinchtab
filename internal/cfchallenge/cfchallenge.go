@@ -27,12 +27,15 @@ func IsChallengeTitle(title string) bool {
 	return false
 }
 
-// InterstitialMarkers are lowercase HTML substrings the challenge platform
-// leaves on an interstitial it is running. A localized interstitial carries
-// them under a title in any language.
+// InterstitialMarkers are lowercase HTML substrings only an interstitial the
+// challenge platform is running carries, under a title in any language. The
+// bare cdn-cgi/challenge-platform prefix is not one: Bot Management injects its
+// detection script from that path into ordinary pages, including the one a
+// solved challenge lands on.
 var InterstitialMarkers = []string{
-	"cdn-cgi/challenge-platform",
+	"_cf_chl_opt",
 	"__cf_chl_",
+	"orchestrate/chl_page",
 	"cf-browser-verification",
 }
 

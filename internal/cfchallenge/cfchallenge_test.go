@@ -1,6 +1,9 @@
 package cfchallenge
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestIsChallengeTitle(t *testing.T) {
 	cases := []struct {
@@ -27,5 +30,22 @@ func TestSharedDataNonEmpty(t *testing.T) {
 	}
 	if TurnstileBoxJS == "" || EmbeddedTurnstileScriptJS == "" || SpinnerText == "" {
 		t.Fatal("shared CF substrate strings must not be empty")
+	}
+}
+
+func TestIsInterstitialKeysOnEachInterstitialMarker(t *testing.T) {
+	for _, marker := range InterstitialMarkers {
+		if !IsInterstitial("Un momento…", "<html><script>"+marker+"</script></html>") {
+			t.Errorf("a localized page carrying %q was not recognised as an interstitial", marker)
+		}
+	}
+	for _, html := range []string{
+		`<script src="/cdn-cgi/challenge-platform/scripts/jsd/main.js"></script>`,
+		`<script>window._cf_chl_opt={cType:'managed'};</script>`,
+	} {
+		want := strings.Contains(html, "_cf_chl_opt")
+		if got := IsInterstitial("Example Store", html); got != want {
+			t.Errorf("IsInterstitial(%q) = %v, want %v", html, got, want)
+		}
 	}
 }

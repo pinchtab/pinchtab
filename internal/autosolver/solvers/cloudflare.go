@@ -30,7 +30,7 @@ func (s *Cloudflare) CanHandle(_ context.Context, page autosolver.Page) (bool, e
 func (s *Cloudflare) Solve(ctx context.Context, page autosolver.Page, executor autosolver.ActionExecutor) (*autosolver.Result, error) {
 	result := &autosolver.Result{SolverUsed: s.Name()}
 
-	if !isCFChallenge(page) {
+	if !stillChallenged(page) {
 		result.Solved = true
 		return result, nil
 	}
@@ -64,7 +64,7 @@ func (s *Cloudflare) Solve(ctx context.Context, page autosolver.Page, executor a
 		box, err := findTurnstileBox(ctx, executor)
 		if err != nil {
 			// Challenge may have resolved while we were looking.
-			if !isCFChallenge(page) {
+			if !stillChallenged(page) {
 				result.Solved = true
 				result.FinalTitle = page.Title()
 				return result, nil
@@ -92,7 +92,7 @@ func (s *Cloudflare) Solve(ctx context.Context, page autosolver.Page, executor a
 	}
 
 	result.FinalTitle = page.Title()
-	result.Solved = !isCFChallenge(page)
+	result.Solved = !stillChallenged(page)
 	return result, nil
 }
 
@@ -117,12 +117,22 @@ func cfClickJitter() float64 {
 	return (rand.Float64() - 0.5) * cfClickJitterPx // #nosec G404 -- input humanisation, not cryptography.
 }
 
-func isCFChallenge(page autosolver.Page) bool {
+func readInterstitial(page autosolver.Page) (bool, error) {
 	html, err := page.HTMLWithin(cfPageReadTimeout)
 	if err != nil {
-		html = ""
+		return cfchallenge.IsChallengeTitle(page.Title()), err
 	}
-	return cfchallenge.IsInterstitial(page.Title(), html)
+	return cfchallenge.IsInterstitial(page.Title(), html), nil
+}
+
+func isCFChallenge(page autosolver.Page) bool {
+	challenged, _ := readInterstitial(page)
+	return challenged
+}
+
+func stillChallenged(page autosolver.Page) bool {
+	challenged, err := readInterstitial(page)
+	return challenged || err != nil
 }
 
 func detectCFChallengeType(ctx context.Context, executor autosolver.ActionExecutor) (string, error) {
@@ -200,7 +210,7 @@ func waitForCFResolve(ctx context.Context, page autosolver.Page, result *autosol
 		case <-deadline:
 			return result, nil
 		case <-ticker.C:
-			if !isCFChallenge(page) {
+			if !stillChallenged(page) {
 				result.Solved = true
 				result.FinalTitle = page.Title()
 				return result, nil
@@ -221,7 +231,7 @@ func pollResolution(ctx context.Context, page autosolver.Page, timeout time.Dura
 		case <-deadline:
 			return false
 		case <-ticker.C:
-			if !isCFChallenge(page) {
+			if !stillChallenged(page) {
 				time.Sleep(1 * time.Second)
 				return true
 			}

@@ -2,6 +2,7 @@ package solvers
 
 import (
 	"context"
+	"errors"
 	"math"
 	"sync"
 	"testing"
@@ -156,5 +157,44 @@ func TestCloudflareSolveDoesNotCallALocalizedInterstitialSolved(t *testing.T) {
 	result, _ := (&Cloudflare{}).Solve(ctx, page, executor)
 	if result.Solved {
 		t.Fatalf("reported solved while the interstitial markers were still on the page: %+v", result)
+	}
+}
+
+const botManagementPage = `<!DOCTYPE html><html><head><title>Example Store</title></head>
+<body><h1>Example Store</h1><a href="/cart">Cart</a>
+<script>(function(){window.__CF$cv$params={r:'8f1a2b3c4d5e6f70',t:'MTcyNzI5NjAwMC4wMDAwMDA='};var a=document.createElement('script');a.src='/cdn-cgi/challenge-platform/scripts/jsd/main.js';document.getElementsByTagName('head')[0].appendChild(a);})();</script>
+</body></html>`
+
+// Bot Management injects its detection script from the challenge-platform path
+// into ordinary pages, including the one a solved challenge lands on, so that
+// path alone must neither claim a page nor keep a solved one "challenged".
+func TestCloudflareIgnoresTheBotManagementScriptOnAnOrdinaryPage(t *testing.T) {
+	page := &jsMockPage{title: "Example Store", url: "https://example.com/", htmlSeq: []string{botManagementPage}}
+	if got := claimants(t, page); len(got) != 0 {
+		t.Fatalf("claimed by %v, want nobody", got)
+	}
+
+	result, err := (&Cloudflare{}).Solve(context.Background(), page, &cfMockExecutor{html: botManagementPage})
+	if err != nil || !result.Solved {
+		t.Fatalf("a page carrying only the Bot Management script read as still challenged: %+v, %v", result, err)
+	}
+}
+
+type unreadablePage struct{ jsMockPage }
+
+func (p *unreadablePage) HTMLWithin(time.Duration) (string, error) {
+	return "", errors.New("read timed out")
+}
+
+// A failed read is no evidence the challenge cleared; on a localized page the
+// English-title fallback would otherwise call it solved.
+func TestCloudflareSolveDoesNotCallAnUnreadablePageSolved(t *testing.T) {
+	page := &unreadablePage{jsMockPage{title: "Einen Moment bitte…", url: "https://example.com/"}}
+	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	defer cancel()
+
+	result, _ := (&Cloudflare{}).Solve(ctx, page, &cfMockExecutor{html: germanInterstitial})
+	if result.Solved {
+		t.Fatalf("reported solved although the page could not be read: %+v", result)
 	}
 }
