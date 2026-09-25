@@ -17,10 +17,12 @@ func (tm *TabManager) SetRefCache(tabID string, cache *RefCache) {
 	tm.snapshots[tabID] = cache
 }
 
-func (tm *TabManager) DeleteRefCache(tabID string) {
+func (tm *TabManager) SupersedeRefCache(tabID string) {
 	tm.mu.Lock()
 	defer tm.mu.Unlock()
-	delete(tm.snapshots, tabID)
+	if _, ok := tm.snapshots[tabID]; ok {
+		tm.snapshots[tabID] = supersededRefCache()
+	}
 }
 
 func (tm *TabManager) GetFrameScope(tabID string) (FrameScope, bool) {

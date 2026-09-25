@@ -1045,3 +1045,16 @@ func TestPrintActionResultASubmitThatNavigatedKeepsItsPostStateAndSaysWhereItLan
 		t.Errorf("stderr = %q; nothing tells the caller its refs are dead", hint)
 	}
 }
+
+func TestPrintActionResultNamesARecoveredRef(t *testing.T) {
+	got := captureStdout(t, func() {
+		printActionResult("click", map[string]any{
+			"success":  true,
+			"result":   map[string]any{"clicked": true},
+			"recovery": map[string]any{"recovered": true, "original_ref": "e5", "new_ref": "e9"},
+		})
+	})
+	if got != "OK recovered e5 -> e9\n" {
+		t.Fatalf("output = %q; a recovered ref must not read as a bare OK", got)
+	}
+}

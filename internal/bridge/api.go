@@ -37,7 +37,7 @@ type BridgeAPI interface {
 
 	GetRefCache(tabID string) *RefCache
 	SetRefCache(tabID string, cache *RefCache)
-	DeleteRefCache(tabID string)
+	SupersedeRefCache(tabID string)
 
 	ExecuteAction(ctx context.Context, kind string, req ActionRequest) (map[string]any, error)
 	AvailableActions() []string

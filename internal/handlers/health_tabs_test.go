@@ -424,7 +424,7 @@ func (m *MockBridge) GetRefCache(tabID string) *bridge.RefCache {
 func (m *MockBridge) SetRefCache(tabID string, cache *bridge.RefCache) {
 }
 
-func (m *MockBridge) DeleteRefCache(tabID string) {
+func (m *MockBridge) SupersedeRefCache(tabID string) {
 }
 
 func (m *MockBridge) ExecuteAction(ctx context.Context, kind string, req bridge.ActionRequest) (map[string]any, error) {

@@ -13,7 +13,7 @@ import (
 // sequential ref numbers (e0, e1, ...) to the same page elements. We match
 // by (role, name) to bridge the two numbering schemes.
 func (a *BridgeAdapter) populateEscalatedRefCache(ctx context.Context, chromeTabID, liteTabID string) {
-	if a.BridgeAPI.GetRefCache(chromeTabID) != nil {
+	if a.BridgeAPI.GetRefCache(chromeTabID).HasRefs() {
 		return
 	}
 

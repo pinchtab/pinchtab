@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync"
 	"testing"
 
@@ -217,5 +218,48 @@ func TestClickWithSnapRoutesItsFollowUpSnapshotToTheSameBrowser(t *testing.T) {
 	}
 	if browser := (*seen)[0].Get("browser"); browser != "cloak" {
 		t.Errorf("the follow-up snapshot asked browser=%q, want cloak; routing reads the query and nothing else", browser)
+	}
+}
+
+// navigatingVocabServer stamps "vocab-a" on the snapshot, answers the first action as
+// a navigating click that publishes no token, and refuses any later action still
+// carrying "vocab-a" the way the server refuses a ref from the page before a navigation.
+func navigatingVocabServer() *httptest.Server {
+	actions := 0
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/snapshot":
+			w.Header().Set(vocabHeader, "vocab-a")
+			_ = json.NewEncoder(w).Encode(map[string]any{"nodes": []any{}})
+		case "/action":
+			actions++
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if actions > 1 && body["vocab"] == "vocab-a" {
+				w.WriteHeader(http.StatusConflict)
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": "vocab_superseded", "error": "ref vocabulary superseded", "retryable": true})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": map[string]any{"navigated": true, "url": "https://b.example/"}})
+		}
+	}))
+}
+
+func TestARefFromThePageBeforeANavigatingClickIsRefusedAsSuperseded(t *testing.T) {
+	srv := navigatingVocabServer()
+	defer srv.Close()
+	c := NewClient(srv.URL, "")
+
+	callSharedTool(t, c, "pinchtab_snapshot", map[string]any{"tabId": "t1"})
+	callSharedTool(t, c, "pinchtab_click", map[string]any{"ref": "e1", "tabId": "t1"})
+	stale := callSharedTool(t, c, "pinchtab_click", map[string]any{"ref": "e2", "tabId": "t1"})
+
+	if !stale.IsError {
+		t.Fatalf("a ref from the page before the navigation was not refused: %+v", stale.Content)
+	}
+	text, _ := stale.Content[0].(mcp.TextContent)
+	if !strings.Contains(text.Text, "vocab_superseded") {
+		t.Errorf("refusal = %q, want the vocab_superseded code surfaced to the agent", text.Text)
 	}
 }

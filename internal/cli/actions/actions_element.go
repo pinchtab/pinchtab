@@ -245,8 +245,22 @@ func printActionResult(kind string, result map[string]any) {
 			return
 		}
 	}
+	if recovered := recoveredRefLine(result); recovered != "" {
+		output.Value(recovered)
+		return
+	}
 
 	output.Success()
+}
+
+func recoveredRefLine(result map[string]any) string {
+	recovery, ok := result["recovery"].(map[string]any)
+	if !ok || recovery["recovered"] != true {
+		return ""
+	}
+	original, _ := recovery["original_ref"].(string)
+	replacement, _ := recovery["new_ref"].(string)
+	return fmt.Sprintf("OK recovered %s -> %s", original, replacement)
 }
 
 // printNavigationOutcome reports the landing for an action whose headline is

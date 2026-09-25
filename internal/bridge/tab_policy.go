@@ -66,7 +66,7 @@ func (tm *TabManager) onTabNavigation(tabID string, ctx context.Context, ev any)
 		if e.Frame == nil || e.Frame.ParentID != "" {
 			return
 		}
-		tm.DeleteRefCache(tabID)
+		tm.SupersedeRefCache(tabID)
 		tm.ClearFrameScope(tabID)
 		if tm.idpiDomainPolicyActive() {
 			tm.updateTabPolicy(tabID, e.Frame.URL)

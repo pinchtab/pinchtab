@@ -223,6 +223,24 @@ func (c *RefCache) Lookup(ref string) (RefTarget, bool) {
 	return RefTarget{}, false
 }
 
+// supersededRefCache marks a document the tab navigated away from: no refs and a
+// fresh, never-published vocab token, so a ref minted before the navigation is
+// refused as superseded instead of being re-matched onto the new document.
+func supersededRefCache() *RefCache {
+	return &RefCache{DomEpoch: MintVocabToken()}
+}
+
+func (c *RefCache) HasRefs() bool {
+	return c != nil && (len(c.Refs) > 0 || len(c.Targets) > 0)
+}
+
+func (c *RefCache) PublishedVocab() string {
+	if !c.HasRefs() {
+		return ""
+	}
+	return c.DomEpoch
+}
+
 func MintVocabToken() string {
 	return mintDomEpoch()
 }

@@ -146,7 +146,7 @@ func (m *mockBridge) RestartBrowser(cfg *config.RuntimeConfig) error {
 
 func (m *mockBridge) GetRefCache(tabID string) *bridge.RefCache        { return nil }
 func (m *mockBridge) SetRefCache(tabID string, cache *bridge.RefCache) {}
-func (m *mockBridge) DeleteRefCache(tabID string)                      {}
+func (m *mockBridge) SupersedeRefCache(tabID string)                   {}
 
 func (m *mockBridge) Navigate(ctx context.Context, url string, params bridge.NavigateParams) (*bridge.NavigateResult, error) {
 	m.navigateParams = append(m.navigateParams, params)

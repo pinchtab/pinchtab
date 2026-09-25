@@ -483,7 +483,7 @@ func TestAnActionThatReEpochsTheTabPublishesTheNewVocabulary(t *testing.T) {
 		next *bridge.RefCache
 		want string
 	}{
-		{"re-epoched", &bridge.RefCache{DomEpoch: "fresh"}, "fresh"},
+		{"re-epoched", &bridge.RefCache{DomEpoch: "fresh", Refs: map[string]int64{"e1": 7}}, "fresh"},
 		{"untouched", nil, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -561,7 +561,7 @@ func TestAMultiStepRunThatReEpochsTheTabPublishesTheNewVocabulary(t *testing.T) 
 			next *bridge.RefCache
 			want string
 		}{
-			{"re-epoched", &bridge.RefCache{DomEpoch: "fresh"}, "fresh"},
+			{"re-epoched", &bridge.RefCache{DomEpoch: "fresh", Refs: map[string]int64{"e1": 7}}, "fresh"},
 			{"untouched", nil, ""},
 		} {
 			t.Run(surface.name+"/"+tc.name, func(t *testing.T) {
@@ -615,5 +615,50 @@ func TestASemanticElementReadPublishesOnlyTheVocabularyItsResolutionMinted(t *te
 				t.Errorf("vocab header = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+type navigatingVocabBridge struct {
+	vocabMockBridge
+	tabs *bridge.TabManager
+}
+
+func (m *navigatingVocabBridge) GetRefCache(tabID string) *bridge.RefCache {
+	return m.tabs.GetRefCache(tabID)
+}
+
+func (m *navigatingVocabBridge) SetRefCache(tabID string, cache *bridge.RefCache) {
+	m.tabs.SetRefCache(tabID, cache)
+}
+
+func (m *navigatingVocabBridge) SupersedeRefCache(tabID string) {
+	m.tabs.SupersedeRefCache(tabID)
+}
+
+func TestARefFromThePageBeforeANavigationIsRefusedAsSuperseded(t *testing.T) {
+	mb := &navigatingVocabBridge{
+		vocabMockBridge: vocabMockBridge{mockBridge: mockBridge{
+			availableActions: []string{bridge.ActionClick},
+			navigateResult:   &bridge.NavigateResult{URL: "about:blank"},
+		}},
+		tabs: bridge.NewTabManager(context.Background(), &config.RuntimeConfig{}, nil, nil, nil),
+	}
+	h := New(mb, &config.RuntimeConfig{ActionTimeout: time.Second}, nil, nil, nil)
+
+	pageA := bridge.EpochRefs(nil, []bridge.A11yNode{{Role: "link", Name: "Next", NodeID: 42}})
+	mb.tabs.SetRefCache("tab1", pageA)
+
+	nav := httptest.NewRecorder()
+	h.HandleNavigate(nav, httptest.NewRequest("POST", "/navigate", strings.NewReader(`{"url":"about:blank","tabId":"tab1"}`)))
+	if nav.Code != http.StatusOK {
+		t.Fatalf("navigate status = %d: %s", nav.Code, nav.Body.String())
+	}
+
+	w, body := postVocabAction(h, `{"kind":"click","ref":"e0","tabId":"tab1","vocab":"`+pageA.DomEpoch+`"}`, "")
+	if w.Code != http.StatusConflict || body["code"] != vocabSupersededCode {
+		t.Fatalf("a ref from the page before the navigation got %d %v, want 409 %s", w.Code, body["code"], vocabSupersededCode)
+	}
+	if mb.executeCalled {
+		t.Error("the stale ref reached ExecuteAction on the new document")
 	}
 }

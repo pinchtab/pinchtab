@@ -458,10 +458,7 @@ func publishVocab(w http.ResponseWriter, tabID, vocab string) {
 }
 
 func (h *Handlers) tabVocab(tabID string) string {
-	if cache := h.Bridge.GetRefCache(tabID); cache != nil {
-		return cache.DomEpoch
-	}
-	return ""
+	return h.Bridge.GetRefCache(tabID).PublishedVocab()
 }
 
 func (h *Handlers) publishTabVocab(w http.ResponseWriter, tabID string) {

@@ -465,7 +465,7 @@ func (h *Handlers) executeNavigate(w http.ResponseWriter, r *http.Request, req n
 
 // navExec carries the parameters for a single navigate execution. isNewTab
 // selects the blank-tab behaviors (close-on-failure/divergence, recordResolvedTab)
-// vs the existing-tab behaviors (DeleteRefCache/clearTabFrameScope, route always
+// vs the existing-tab behaviors (SupersedeRefCache/clearTabFrameScope, route always
 // present in the response, resource-blocking reset on empty patterns).
 type navExec struct {
 	tabID          string
@@ -538,7 +538,7 @@ func (h *Handlers) runNavigate(w http.ResponseWriter, r *http.Request, ex navExe
 	// Existing tabs may carry stale ref/frame state from a prior page; a fresh
 	// blank tab has none.
 	if !ex.isNewTab {
-		h.Bridge.DeleteRefCache(ex.tabID)
+		h.Bridge.SupersedeRefCache(ex.tabID)
 		h.clearTabFrameScope(ex.tabID)
 	}
 	if ex.dispatchOnly {

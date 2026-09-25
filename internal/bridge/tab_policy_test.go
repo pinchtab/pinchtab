@@ -25,8 +25,15 @@ func TestOnTabNavigationCrossDocumentInvalidatesRefCache(t *testing.T) {
 		Frame: &cdp.Frame{URL: "https://www.iana.org/"},
 	})
 
-	if tm.GetRefCache("tab1") != nil {
+	cache := tm.GetRefCache("tab1")
+	if _, ok := cache.Lookup("e1"); ok {
 		t.Fatal("cross-document navigation left the ref cache resolvable; a stale ref would actuate the new page")
+	}
+	if cache == nil || cache.DomEpoch == "" || cache.DomEpoch == "tok" {
+		t.Fatalf("cross-document navigation must supersede the earlier vocab token, got cache %+v", cache)
+	}
+	if cache.PublishedVocab() != "" {
+		t.Fatal("a navigation reset published a vocab token for a cache with no refs; a client echoing it would pass the superseded guard")
 	}
 	if _, ok := tm.GetFrameScope("tab1"); ok {
 		t.Fatal("cross-document navigation left the frame scope active")

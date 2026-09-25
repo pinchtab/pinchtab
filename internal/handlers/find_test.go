@@ -44,7 +44,7 @@ func (m *findMockBridge) GetRefCache(tabID string) *bridge.RefCache {
 }
 
 func (m *findMockBridge) SetRefCache(tabID string, cache *bridge.RefCache) {}
-func (m *findMockBridge) DeleteRefCache(tabID string)                      {}
+func (m *findMockBridge) SupersedeRefCache(tabID string)                   {}
 func (m *findMockBridge) AvailableActions() []string                       { return nil }
 func (m *findMockBridge) TabLockInfo(tabID string) *bridge.LockInfo        { return nil }
 func (m *findMockBridge) GetCrashLogs() []string                           { return nil }
