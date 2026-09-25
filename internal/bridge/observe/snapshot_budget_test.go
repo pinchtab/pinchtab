@@ -98,7 +98,7 @@ func TestTruncateToTokensDeliversTheBudgetItWasAsked(t *testing.T) {
 	for _, format := range []string{"compact", "text", "json", "yaml"} {
 		for _, budget := range []int{100, 300, 1000} {
 			t.Run(fmt.Sprintf("%s/%d", format, budget), func(t *testing.T) {
-				kept, truncated := TruncateToTokens(nodes, budget, format)
+				kept, truncated := truncateKeepingAncestors(t, nodes, budget, format)
 				actual := renderedTokens(t, kept, format)
 
 				if actual > budget {
@@ -116,14 +116,17 @@ func TestTruncateToTokensDeliversTheBudgetItWasAsked(t *testing.T) {
 					for _, n := range kept {
 						keptRefs[n.Ref] = true
 					}
-					cost := nodeCost(format)
-					for _, n := range nodes {
+					for i, n := range nodes {
 						if keptRefs[n.Ref] {
 							continue
 						}
-						if withNode := renderedTokens(t, append(append([]A11yNode{}, kept...), n), format); withNode <= budget {
-							t.Errorf("%s budget=%d kept %d/%d nodes (~%d tokens) but dropped %s:%s, which costs ~%d tokens and would have fit in ~%d: the caller was short-changed",
-								format, budget, len(kept), len(nodes), actual, n.Ref, n.Role, estimateTokens(cost(n)), withNode)
+						chain := []A11yNode{n}
+						for a := enclosingIndex(nodes, i); a >= 0 && !keptRefs[nodes[a].Ref]; a = enclosingIndex(nodes, a) {
+							chain = append(chain, nodes[a])
+						}
+						if withNode := renderedTokens(t, append(append([]A11yNode{}, kept...), chain...), format); withNode <= budget {
+							t.Errorf("%s budget=%d kept %d/%d nodes (~%d tokens) but dropped %s:%s, which with its %d missing ancestors would have fit in ~%d: the caller was short-changed",
+								format, budget, len(kept), len(nodes), actual, n.Ref, n.Role, len(chain)-1, withNode)
 							break
 						}
 					}
@@ -142,7 +145,7 @@ func TestBudgetDeliveryBandIsWorthDocumenting(t *testing.T) {
 	worst := 100
 	for _, format := range []string{"compact", "text", "json", "yaml"} {
 		for _, budget := range []int{100, 300, 1000} {
-			kept, truncated := TruncateToTokens(nodes, budget, format)
+			kept, truncated := truncateKeepingAncestors(t, nodes, budget, format)
 			got := renderedTokens(t, kept, format) * 100 / budget
 			if !truncated {
 				// Everything fit, so the budget was never the constraint and the
@@ -351,7 +354,7 @@ func TestBudgetKeepsWhatTheAgentCanActOn(t *testing.T) {
 	for _, format := range []string{"compact", "text", "json", "yaml"} {
 		for _, budget := range []int{120, 200, 300} {
 			t.Run(fmt.Sprintf("%s/%d", format, budget), func(t *testing.T) {
-				kept, truncated := TruncateToTokens(nodes, budget, format)
+				kept, truncated := truncateKeepingAncestors(t, nodes, budget, format)
 				if !truncated {
 					t.Fatalf("budget=%d did not constrain a %d-node page; the test proves nothing", budget, len(nodes))
 				}
@@ -388,7 +391,7 @@ func TestBudgetKeepsWhatTheAgentCanActOn(t *testing.T) {
 // still reason about what sits above what.
 func TestBudgetKeepsDocumentOrder(t *testing.T) {
 	nodes := pageShapedNodes(40)
-	kept, truncated := TruncateToTokens(nodes, 200, "compact")
+	kept, truncated := truncateKeepingAncestors(t, nodes, 200, "compact")
 	if !truncated {
 		t.Fatal("expected the budget to constrain this page")
 	}
@@ -410,7 +413,7 @@ func TestBudgetKeepsDocumentOrder(t *testing.T) {
 // that were going to be dropped anyway.
 func TestBudgetLeavesAnUnconstrainedSnapshotAlone(t *testing.T) {
 	nodes := pageShapedNodes(5)
-	kept, truncated := TruncateToTokens(nodes, 100000, "compact")
+	kept, truncated := truncateKeepingAncestors(t, nodes, 100000, "compact")
 	if truncated {
 		t.Fatal("reported truncation for a snapshot that fit")
 	}
@@ -439,7 +442,7 @@ func TestBudgetRanksHiddenNodesLast(t *testing.T) {
 
 	cost := nodeCost("compact")
 	budget := estimateTokens(cost(nodes[20]) + cost(nodes[21]))
-	kept, truncated := TruncateToTokens(nodes, budget, "compact")
+	kept, truncated := truncateKeepingAncestors(t, nodes, budget, "compact")
 	if !truncated {
 		t.Fatal("expected the budget to constrain this page")
 	}
@@ -469,7 +472,7 @@ func TestBudgetSpendsLeftoverOnHiddenNodes(t *testing.T) {
 
 	cost := nodeCost("compact")
 	budget := estimateTokens(cost(nodes[0]) + cost(nodes[1]) + cost(nodes[2]))
-	kept, truncated := TruncateToTokens(nodes, budget, "compact")
+	kept, truncated := truncateKeepingAncestors(t, nodes, budget, "compact")
 	if !truncated {
 		t.Fatal("expected the budget to constrain this page")
 	}
@@ -480,5 +483,117 @@ func TestBudgetSpendsLeftoverOnHiddenNodes(t *testing.T) {
 	}
 	if got := strings.Join(refs, ","); got != "e1,e2,e3" {
 		t.Fatalf("kept %s, want the visible nodes plus the hidden link the leftover budget fits, in document order", got)
+	}
+}
+
+// enclosingIndex is the nearest earlier node with a smaller Depth: the node the
+// text and compact formats indent this one under.
+func enclosingIndex(nodes []A11yNode, i int) int {
+	for j := i - 1; j >= 0; j-- {
+		if nodes[j].Depth < nodes[i].Depth {
+			return j
+		}
+	}
+	return -1
+}
+
+func truncateKeepingAncestors(t *testing.T, nodes []A11yNode, maxTokens int, format string) ([]A11yNode, bool) {
+	t.Helper()
+	kept, truncated := TruncateToTokens(nodes, maxTokens, format)
+	keptRefs := make(map[string]bool, len(kept))
+	for _, n := range kept {
+		keptRefs[n.Ref] = true
+	}
+	for i, n := range nodes {
+		if !keptRefs[n.Ref] {
+			continue
+		}
+		if a := enclosingIndex(nodes, i); a >= 0 && !keptRefs[nodes[a].Ref] {
+			t.Errorf("%s budget=%d kept %s:%s %q without its enclosing %s:%s %q",
+				format, maxTokens, n.Ref, n.Role, n.Name, nodes[a].Ref, nodes[a].Role, nodes[a].Name)
+		}
+	}
+	return kept, truncated
+}
+
+func textLines(nodes []A11yNode) []string {
+	return strings.Split(strings.TrimRight(FormatSnapshotText(nodes), "\n"), "\n")
+}
+
+func indentOf(line string) int {
+	return len(line) - len(strings.TrimLeft(line, " \t"))
+}
+
+func TestBudgetKeepsTheDialogAboveItsButton(t *testing.T) {
+	nodes := []A11yNode{
+		{Ref: "e1", Role: "paragraph", Name: "Projects"},
+		{Ref: "e2", Role: "button", Name: "OK"},
+		{Ref: "e3", Role: "dialog", Name: "Delete project"},
+		{Ref: "e4", Role: "paragraph", Name: "Are you sure? This cannot be undone once the project is gone.", Depth: 1},
+		{Ref: "e5", Role: "button", Name: "OK", Depth: 1},
+	}
+	cost := nodeCost("text")
+	budget := estimateTokens(cost(nodes[1]) + cost(nodes[2]) + cost(nodes[4]))
+	kept, truncated := truncateKeepingAncestors(t, nodes, budget, "text")
+	if !truncated {
+		t.Fatal("expected the budget to constrain this page")
+	}
+
+	lines := textLines(kept)
+	for i, line := range lines {
+		if !strings.HasPrefix(strings.TrimSpace(line), "e5") {
+			continue
+		}
+		if i == 0 || !strings.HasPrefix(strings.TrimSpace(lines[i-1]), "e3") {
+			t.Fatalf("the dialog's OK is not directly under its dialog:\n%s", strings.Join(lines, "\n"))
+		}
+		if indentOf(line) <= indentOf(lines[i-1]) {
+			t.Fatalf("the dialog's OK is not indented under the dialog:\n%s", strings.Join(lines, "\n"))
+		}
+		return
+	}
+	t.Fatalf("the dialog's OK was dropped though it fit:\n%s", strings.Join(lines, "\n"))
+}
+
+func TestBudgetKeepsEachCellUnderItsOwnRow(t *testing.T) {
+	nodes := []A11yNode{
+		{Ref: "p0", Role: "paragraph", Name: "Recent orders"},
+		{Ref: "t", Role: "table", Name: "Orders"},
+	}
+	for r := 0; r < 3; r++ {
+		nodes = append(nodes,
+			A11yNode{Ref: fmt.Sprintf("r%d", r), Role: "row", Depth: 1},
+			A11yNode{Ref: fmt.Sprintf("r%dc0", r), Role: "cell", Name: fmt.Sprintf("Order %d", r), Depth: 2},
+			A11yNode{Ref: fmt.Sprintf("r%dc1", r), Role: "cell", Name: "Shipped", Depth: 2},
+		)
+	}
+	nodes = append(nodes, A11yNode{Ref: "p1", Role: "paragraph", Name: strings.Repeat("Footnote on shipping times and returns. ", 8)})
+
+	cost := nodeCost("text")
+	total := 0
+	for _, n := range nodes[1 : len(nodes)-1] {
+		total += cost(n)
+	}
+	kept, truncated := truncateKeepingAncestors(t, nodes, estimateTokens(total), "text")
+	if !truncated {
+		t.Fatal("expected the budget to constrain this page")
+	}
+
+	row := ""
+	cells := 0
+	for _, line := range textLines(kept) {
+		ref := strings.Fields(line)[0]
+		switch {
+		case strings.HasPrefix(ref, "r") && !strings.Contains(ref, "c"):
+			row = ref
+		case strings.Contains(ref, "c"):
+			cells++
+			if !strings.HasPrefix(ref, row+"c") {
+				t.Errorf("cell %s is rendered under row %q", ref, row)
+			}
+		}
+	}
+	if cells != 6 {
+		t.Fatalf("kept %d of 6 cells though they all fit with their rows", cells)
 	}
 }
