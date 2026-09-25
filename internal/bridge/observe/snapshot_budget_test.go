@@ -457,3 +457,28 @@ func TestBudgetRanksHiddenNodesLast(t *testing.T) {
 		}
 	}
 }
+
+func TestBudgetSpendsLeftoverOnHiddenNodes(t *testing.T) {
+	nodes := []A11yNode{
+		{Ref: "e1", Role: "link", Name: "Menu item 1", Hidden: true},
+		{Ref: "e2", Role: "heading", Name: "Checkout"},
+		{Ref: "e3", Role: "button", Name: "Place order"},
+		{Ref: "e4", Role: "link", Name: "Menu item 2", Hidden: true},
+		{Ref: "e5", Role: "link", Name: "Menu item 3", Hidden: true},
+	}
+
+	cost := nodeCost("compact")
+	budget := estimateTokens(cost(nodes[0]) + cost(nodes[1]) + cost(nodes[2]))
+	kept, truncated := TruncateToTokens(nodes, budget, "compact")
+	if !truncated {
+		t.Fatal("expected the budget to constrain this page")
+	}
+
+	var refs []string
+	for _, n := range kept {
+		refs = append(refs, n.Ref)
+	}
+	if got := strings.Join(refs, ","); got != "e1,e2,e3" {
+		t.Fatalf("kept %s, want the visible nodes plus the hidden link the leftover budget fits, in document order", got)
+	}
+}
