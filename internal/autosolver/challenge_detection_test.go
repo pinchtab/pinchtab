@@ -487,6 +487,11 @@ func TestDetectChallengeIntent_OneBlockMarkerIsNotABlock(t *testing.T) {
 			title: "Example Domain",
 			html:  `<div id="cf-wrapper"><div id="cf-error-details"><p>Sorry, you have been blocked</p></div></div>`,
 		},
+		{
+			what:  "the error markup under an attention-required title that is not Cloudflare's",
+			title: "Attention Required Before You Sign",
+			html:  `<div id="cf-wrapper"><div id="cf-error-details"><p>Sorry, you have been blocked</p></div></div>`,
+		},
 	} {
 		t.Run(tc.what, func(t *testing.T) {
 			if got := DetectChallengeIntent(strings.ToLower(tc.title), "https://example.com/", strings.ToLower(tc.html)); got != nil {
