@@ -77,6 +77,8 @@ func (h *Handlers) shouldAutoSolve(trigger string) bool {
 	}
 }
 
+type autoSolveFunc func(ctx context.Context, page coreautosolver.Page, executor coreautosolver.ActionExecutor) (*coreautosolver.Result, error)
+
 func (h *Handlers) runAutoSolver(ctx context.Context, tabID string) error {
 	if h == nil || h.Config == nil || h.Bridge == nil {
 		return nil
@@ -86,19 +88,10 @@ func (h *Handlers) runAutoSolver(ctx context.Context, tabID string) error {
 	if err != nil {
 		return err
 	}
+	return h.autoSolvePage(ctx, tabID, page, executor, h.autoTriggerSolve)
+}
 
-	// Detection is the cheap path that runs on every nav/action — bound the HTML
-	// fetch so a stuck CDP call is cancelled (no leaked worker), keeping normal
-	// pages fast.
-	html, err := page.HTMLWithin(autoDetectHTMLTimeout)
-	if err != nil {
-		return err
-	}
-
-	if coreautosolver.DetectChallengeIntent(page.Title(), page.URL(), html) == nil {
-		return nil
-	}
-
+func (h *Handlers) autoTriggerSolve(ctx context.Context, page coreautosolver.Page, executor coreautosolver.ActionExecutor) (*coreautosolver.Result, error) {
 	cfg := h.normalizedAutoSolverConfig()
 	if cfg.MaxAttempts > autoTriggerMaxAttempts {
 		cfg.MaxAttempts = autoTriggerMaxAttempts
@@ -107,8 +100,24 @@ func (h *Handlers) runAutoSolver(ctx context.Context, tabID string) error {
 
 	solveCtx, cancel := context.WithTimeout(ctx, estimateAutoSolverRunTimeout(cfg))
 	defer cancel()
+	return as.Solve(solveCtx, page, executor)
+}
 
-	result, err := as.Solve(solveCtx, page, executor)
+// autoSolvePage detects once, with a bounded HTML fetch, and keeps that intent
+// for the handoff: the reason must name the challenge that fired, not whatever
+// the page has become after the solve attempts.
+func (h *Handlers) autoSolvePage(ctx context.Context, tabID string, page coreautosolver.Page, executor coreautosolver.ActionExecutor, solve autoSolveFunc) error {
+	html, err := page.HTMLWithin(autoDetectHTMLTimeout)
+	if err != nil {
+		return err
+	}
+
+	intent := coreautosolver.DetectChallengeIntent(page.Title(), page.URL(), html)
+	if intent == nil {
+		return nil
+	}
+
+	result, err := solve(ctx, page, executor)
 	if err != nil {
 		return err
 	}
@@ -124,11 +133,18 @@ func (h *Handlers) runAutoSolver(ctx context.Context, tabID string) error {
 				"tab_id", tabID,
 				"attempts", result.Attempts,
 				"error", result.Error)
-			h.autoHandoffAfterFailure(tabID, deriveChallengeType(result, page))
+			h.autoHandoffAfterFailure(tabID, detectedChallengeType(intent))
 		}
 	}
 
 	return nil
+}
+
+func detectedChallengeType(intent *coreautosolver.Intent) string {
+	if intent.ChallengeType != "" {
+		return intent.ChallengeType
+	}
+	return string(intent.Type)
 }
 
 // autoHandoffAfterFailure flips the tab into paused_handoff so action routes
