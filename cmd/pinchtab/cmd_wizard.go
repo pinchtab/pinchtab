@@ -49,7 +49,7 @@ func runNonInteractiveSetup(cfg *config.FileConfig, configPath string, isNew, to
 		fmt.Println()
 		fmt.Println(cli.StyleStdout(cli.HeadingStyle, "🛡️  Know your config"))
 		fmt.Println()
-		fmt.Println("   Guard: UP (maximum security)")
+		fmt.Println("   " + guardHeading(cfg))
 		fmt.Printf("   Allowed domains: %s\n", styledDomains(cfg.Security.AllowedDomains))
 		fmt.Println()
 		fmt.Println("   Run " + cli.StyleStdout(cli.CommandStyle, "pinchtab security") + " to review all settings.")
@@ -145,6 +145,16 @@ func runUpgradeNotice(cfg *config.FileConfig, configPath string, tokenGenerated 
 	fmt.Println()
 
 	return recordConfigVersion(cfg, configPath, false, tokenGenerated)
+}
+
+func guardHeading(cfg *config.FileConfig) string {
+	runtime := &config.RuntimeConfig{}
+	config.ApplyFileConfigToRuntime(runtime, cfg)
+	if len(cli.RecommendedSecurityDefaultLines(runtime)) == 0 {
+		return "Guard: UP (maximum security)"
+	}
+	return "Guard: default — browsing is unrestricted; run " +
+		cli.StyleStdout(cli.CommandStyle, "pinchtab security up") + " to restrict it to this machine"
 }
 
 // securityPosture is the single source of truth for a wizard security choice:
