@@ -437,3 +437,61 @@ func TestDetectChallengeIntent_RealCloudflareInterstitial(t *testing.T) {
 		t.Errorf("confidence %.2f is too low for a page carrying the challenge script", intent.Confidence)
 	}
 }
+
+const cloudflareBlockPage = `<!DOCTYPE html><html><head><title>Attention Required! | Cloudflare</title></head>
+<body>
+<div id="cf-wrapper">
+  <div id="cf-error-details" class="p-0">
+    <header class="mx-auto pt-10 lg:pt-6 lg:px-8 w-240 lg:w-full mb-8">
+      <h1 class="inline-block sm:block sm:mb-2 font-light text-60 lg:text-4xl text-black-dark leading-tight mr-2">
+        <span class="inline-block">Sorry, you have been blocked</span>
+        <span class="code-label">Error code <span>1020</span></span>
+      </h1>
+      <span class="inline-block">You are unable to access example.com</span>
+    </header>
+    <div class="my-8 bg-gradient-gray">
+      <h2 class="text-3xl leading-tight font-normal mb-4 text-black-dark">Why have I been blocked?</h2>
+      <p>This website is using a security service to protect itself from online attacks.</p>
+    </div>
+    <div class="cf-footer">Cloudflare Ray ID: <strong>8f1a2b3c4d5e6f70</strong></div>
+  </div>
+</div>
+</body></html>`
+
+// A block page is served with Cloudflare's error markup and none of the challenge
+// scripts, so once the title stopped being trusted on its own the page read as
+// ordinary content: no solver attempt, no handoff, and an agent treating a hard
+// block as the page it asked for.
+func TestDetectChallengeIntent_CloudflareBlockPage(t *testing.T) {
+	intent := DetectChallengeIntent("attention required! | cloudflare", "https://example.com/pricing", strings.ToLower(cloudflareBlockPage))
+	if intent == nil {
+		t.Fatal("a Cloudflare block page was not detected")
+	}
+	if intent.Type != IntentBlocked || intent.ChallengeType != "cloudflare-block" {
+		t.Fatalf("classified as %s/%s, want %s/cloudflare-block", intent.Type, intent.ChallengeType, IntentBlocked)
+	}
+}
+
+// The title and the markup are each ordinary on their own: a page can be headed
+// "Attention Required" without being blocked, and every Cloudflare error page shares
+// the wrapper ids. Only the two together name a block.
+func TestDetectChallengeIntent_OneBlockMarkerIsNotABlock(t *testing.T) {
+	for _, tc := range []struct{ what, title, html string }{
+		{
+			what:  "the Cloudflare title over a page with no error markup",
+			title: "Attention Required! | Cloudflare",
+			html:  `<main><p>Cloudflare protects millions of sites.</p></main>`,
+		},
+		{
+			what:  "the error markup under an unrelated title",
+			title: "Example Domain",
+			html:  `<div id="cf-wrapper"><div id="cf-error-details"><p>Sorry, you have been blocked</p></div></div>`,
+		},
+	} {
+		t.Run(tc.what, func(t *testing.T) {
+			if got := DetectChallengeIntent(strings.ToLower(tc.title), "https://example.com/", strings.ToLower(tc.html)); got != nil {
+				t.Errorf("classified as %s/%s at %.2f; one marker alone must not name a block", got.Type, got.ChallengeType, got.Confidence)
+			}
+		})
+	}
+}

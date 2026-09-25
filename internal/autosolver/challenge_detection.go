@@ -10,6 +10,15 @@ func DetectChallengeIntent(title, url, html string) *Intent {
 	lowerHTML := strings.ToLower(html)
 	v3 := isRecaptchaV3Challenge(lowerURL, lowerHTML)
 
+	if isCloudflareBlockPage(lowerTitle, lowerHTML) {
+		return &Intent{
+			Type:          IntentBlocked,
+			Confidence:    0.95,
+			ChallengeType: "cloudflare-block",
+			Details:       "cloudflare block page detected",
+		}
+	}
+
 	if isTurnstileChallenge(lowerTitle, lowerURL, lowerHTML) {
 		return &Intent{
 			Type:          IntentCaptcha,
@@ -89,6 +98,15 @@ func isGenericCaptcha(title, url, html string) bool {
 			containsAny(url, "captcha", "turnstile")
 	}
 	return false
+}
+
+// A 1020 block page carries Cloudflare's error markup but no challenge script.
+// Neither half is enough alone: the title is ordinary English and the markup
+// ids are shared by every Cloudflare error page.
+func isCloudflareBlockPage(title, html string) bool {
+	return strings.Contains(title, "attention required") &&
+		strings.Contains(title, "cloudflare") &&
+		containsAny(html, "cf-error-details", "cf-wrapper")
 }
 
 func isTurnstileChallenge(title, url, html string) bool {
