@@ -97,6 +97,10 @@ type A11yNode struct {
 	ChildFrameName string       `json:"childFrameName,omitempty"`
 	BoundingBox    *BoundingBox `json:"boundingBox,omitempty"`
 	Visible        *bool        `json:"visible,omitempty"`
+	// Ref of the nearest ancestor that was itself emitted; "" for a root. Depth
+	// cannot stand in for it: skipped wrappers still count towards Depth, so the
+	// nearest earlier shallower node is often not an ancestor at all.
+	parent string
 }
 
 // BoundingBox is a CSS-pixel rectangle for a snapshot node. Populated only by
@@ -508,7 +512,7 @@ func BuildSnapshot(nodes []RawAXNode, filter string, maxDepth int) ([]A11yNode, 
 	flat := make([]A11yNode, 0)
 	refs := make(map[string]int64)
 	refID := 0
-	appendNode := func(n RawAXNode, depth int) {
+	appendNode := func(n RawAXNode, depth int, parent string) string {
 		role := n.Role.String()
 		name := n.Name.String()
 		ref := fmt.Sprintf("e%d", refID)
@@ -517,6 +521,7 @@ func BuildSnapshot(nodes []RawAXNode, filter string, maxDepth int) ([]A11yNode, 
 			Role:      role,
 			Name:      name,
 			Depth:     depth,
+			parent:    parent,
 			FrameID:   n.FrameID,
 			FrameURL:  n.FrameURL,
 			FrameName: n.FrameName,
@@ -573,6 +578,7 @@ func BuildSnapshot(nodes []RawAXNode, filter string, maxDepth int) ([]A11yNode, 
 
 		flat = append(flat, entry)
 		refID++
+		return ref
 	}
 
 	isSkippableNode := func(n RawAXNode) bool {
@@ -596,10 +602,10 @@ func BuildSnapshot(nodes []RawAXNode, filter string, maxDepth int) ([]A11yNode, 
 	}
 
 	visited := make(map[string]bool, len(nodes))
-	var visitFrameRoot func(string, int)
-	var visit func(string, int)
+	var visitFrameRoot func(string, int, string)
+	var visit func(string, int, string)
 
-	visit = func(nodeID string, depth int) {
+	visit = func(nodeID string, depth int, parent string) {
 		if nodeID == "" || visited[nodeID] {
 			return
 		}
@@ -613,33 +619,33 @@ func BuildSnapshot(nodes []RawAXNode, filter string, maxDepth int) ([]A11yNode, 
 		}
 
 		if !isSkippableNode(n) && (filter != FilterInteractive || InteractiveRoles[n.Role.String()] || ContextRoles[n.Role.String()]) {
-			appendNode(n, depth)
+			parent = appendNode(n, depth, parent)
 		}
 
 		for _, childID := range childMap[nodeID] {
-			visit(childID, depth+1)
+			visit(childID, depth+1, parent)
 		}
 		for _, frameRootID := range frameChildRoots[nodeID] {
-			visitFrameRoot(frameRootID, depth+1)
+			visitFrameRoot(frameRootID, depth+1, parent)
 		}
 	}
 
-	visitFrameRoot = func(nodeID string, depth int) {
+	visitFrameRoot = func(nodeID string, depth int, parent string) {
 		n, ok := nodeByID[nodeID]
 		if !ok {
 			return
 		}
 		if isFlattenableFrameRoot(n) {
 			for _, childID := range childMap[nodeID] {
-				visit(childID, depth)
+				visit(childID, depth, parent)
 			}
 			return
 		}
-		visit(nodeID, depth)
+		visit(nodeID, depth, parent)
 	}
 
 	for _, rootID := range topRoots {
-		visit(rootID, 0)
+		visit(rootID, 0, "")
 	}
 
 	return flat, refs

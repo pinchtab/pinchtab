@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -486,11 +487,9 @@ func TestBudgetSpendsLeftoverOnHiddenNodes(t *testing.T) {
 	}
 }
 
-// enclosingIndex is the nearest earlier node with a smaller Depth: the node the
-// text and compact formats indent this one under.
 func enclosingIndex(nodes []A11yNode, i int) int {
 	for j := i - 1; j >= 0; j-- {
-		if nodes[j].Depth < nodes[i].Depth {
+		if nodes[j].Ref == nodes[i].parent {
 			return j
 		}
 	}
@@ -529,8 +528,8 @@ func TestBudgetKeepsTheDialogAboveItsButton(t *testing.T) {
 		{Ref: "e1", Role: "paragraph", Name: "Projects"},
 		{Ref: "e2", Role: "button", Name: "OK"},
 		{Ref: "e3", Role: "dialog", Name: "Delete project"},
-		{Ref: "e4", Role: "paragraph", Name: "Are you sure? This cannot be undone once the project is gone.", Depth: 1},
-		{Ref: "e5", Role: "button", Name: "OK", Depth: 1},
+		{Ref: "e4", Role: "paragraph", Name: "Are you sure? This cannot be undone once the project is gone.", Depth: 1, parent: "e3"},
+		{Ref: "e5", Role: "button", Name: "OK", Depth: 1, parent: "e3"},
 	}
 	cost := nodeCost("text")
 	budget := estimateTokens(cost(nodes[1]) + cost(nodes[2]) + cost(nodes[4]))
@@ -562,9 +561,9 @@ func TestBudgetKeepsEachCellUnderItsOwnRow(t *testing.T) {
 	}
 	for r := 0; r < 3; r++ {
 		nodes = append(nodes,
-			A11yNode{Ref: fmt.Sprintf("r%d", r), Role: "row", Depth: 1},
-			A11yNode{Ref: fmt.Sprintf("r%dc0", r), Role: "cell", Name: fmt.Sprintf("Order %d", r), Depth: 2},
-			A11yNode{Ref: fmt.Sprintf("r%dc1", r), Role: "cell", Name: "Shipped", Depth: 2},
+			A11yNode{Ref: fmt.Sprintf("r%d", r), Role: "row", Depth: 1, parent: "t"},
+			A11yNode{Ref: fmt.Sprintf("r%dc0", r), Role: "cell", Name: fmt.Sprintf("Order %d", r), Depth: 2, parent: fmt.Sprintf("r%d", r)},
+			A11yNode{Ref: fmt.Sprintf("r%dc1", r), Role: "cell", Name: "Shipped", Depth: 2, parent: fmt.Sprintf("r%d", r)},
 		)
 	}
 	nodes = append(nodes, A11yNode{Ref: "p1", Role: "paragraph", Name: strings.Repeat("Footnote on shipping times and returns. ", 8)})
@@ -595,5 +594,95 @@ func TestBudgetKeepsEachCellUnderItsOwnRow(t *testing.T) {
 	}
 	if cells != 6 {
 		t.Fatalf("kept %d of 6 cells though they all fit with their rows", cells)
+	}
+}
+
+// rawTree builds BuildSnapshot input from parent->children edges; "generic" nodes
+// are the wrappers BuildSnapshot skips while still counting them towards Depth.
+func rawTree(roles map[string]string, children map[string][]string) []RawAXNode {
+	var nodes []RawAXNode
+	var walk func(id string)
+	walk = func(id string) {
+		role, name := roles[id], ""
+		if before, after, ok := strings.Cut(role, " "); ok {
+			role, name = before, after
+		}
+		n := RawAXNode{
+			NodeID:   id,
+			Role:     &RawAXValue{Value: json.RawMessage(strconv.Quote(role))},
+			ChildIDs: children[id],
+		}
+		if name != "" {
+			n.Name = &RawAXValue{Value: json.RawMessage(strconv.Quote(name))}
+		}
+		nodes = append(nodes, n)
+		for _, c := range children[id] {
+			walk(c)
+		}
+	}
+	walk("root")
+	return nodes
+}
+
+func byRole(nodes []A11yNode, role string) A11yNode {
+	for _, n := range nodes {
+		if n.Role == role {
+			return n
+		}
+	}
+	return A11yNode{}
+}
+
+func keptRoles(nodes []A11yNode) []string {
+	roles := make([]string, 0, len(nodes))
+	for _, n := range nodes {
+		roles = append(roles, n.Role)
+	}
+	return roles
+}
+
+func TestBudgetKeepsAControlUnderItsRealAncestorNotThePrecedingProse(t *testing.T) {
+	nodes, _ := BuildSnapshot(rawTree(map[string]string{
+		"root": "RootWebArea Shop", "w1": "generic", "w2": "generic", "p": "paragraph",
+		"prose": "StaticText " + strings.Repeat("Terms and conditions apply to every order. ", 4),
+		"g1":    "generic", "g2": "generic", "g3": "generic", "g4": "generic", "g5": "generic",
+		"buy": "button Buy",
+	}, map[string][]string{
+		"root": {"w1", "g1"}, "w1": {"w2"}, "w2": {"p"}, "p": {"prose"},
+		"g1": {"g2"}, "g2": {"g3"}, "g3": {"g4"}, "g4": {"g5"}, "g5": {"buy"},
+	}), "", -1)
+	if byRole(nodes, "button").Depth != 6 || byRole(nodes, "StaticText").Depth != 4 {
+		t.Fatalf("fixture lost its shape: %v", nodes)
+	}
+
+	cost := nodeCost("text")
+	budget := estimateTokens(cost(byRole(nodes, "RootWebArea")) + cost(byRole(nodes, "button")))
+	kept, _ := truncateKeepingAncestors(t, nodes, budget, "text")
+	if got := keptRoles(kept); strings.Join(got, ",") != "RootWebArea,button" {
+		t.Fatalf("kept %v, want the root and the Buy button it actually sits under", got)
+	}
+}
+
+func TestBudgetKeepsABodyButtonOutOfThePrecedingDialog(t *testing.T) {
+	nodes, _ := BuildSnapshot(rawTree(map[string]string{
+		"root": "RootWebArea Projects", "dialog": "dialog Delete project", "dok": "button OK",
+		"g1": "generic", "g2": "generic", "g3": "generic", "bok": "button OK",
+	}, map[string][]string{
+		"root": {"dialog", "g1"}, "dialog": {"dok"}, "g1": {"g2"}, "g2": {"g3"}, "g3": {"bok"},
+	}), "", -1)
+	body := nodes[len(nodes)-1]
+	if body.Ref != "e3" || body.Depth != 4 {
+		t.Fatalf("fixture lost its shape: %v", nodes)
+	}
+
+	cost := nodeCost("text")
+	budget := estimateTokens(cost(nodes[0]) + cost(body))
+	kept, _ := truncateKeepingAncestors(t, nodes, budget, "text")
+	got := make([]string, 0, len(kept))
+	for _, n := range kept {
+		got = append(got, n.Ref)
+	}
+	if strings.Join(got, ",") != "e0,e3" {
+		t.Fatalf("kept %v, want the root and the body OK, not the dialog it merely follows", got)
 	}
 }

@@ -240,8 +240,8 @@ func budgetTier(n A11yNode) int {
 //     the containers it is kept alongside, for what remained, which now holds over
 //     the whole set rather than just the next node along.
 //
-// A node is only ever kept together with its enclosing nodes, so the indentation of
-// text and compact output never points at a missing dialog, row or list.
+// A node is only ever kept together with the ancestors BuildSnapshot emitted it
+// under, so a modal's OK keeps its dialog and a cell keeps its row.
 //
 // An unconstrained snapshot is returned untouched, so this only ever decides between
 // nodes that were going to be lost anyway.
@@ -292,21 +292,19 @@ func TruncateToTokens(nodes []A11yNode, maxTokens int, format string) ([]A11yNod
 	return kept, true
 }
 
-// parentIndexes maps each node to its nearest enclosing node in the flattened
-// tree, -1 for a root. Nodes are in depth-first order, so the enclosing node is
-// the nearest earlier one with a smaller Depth.
+// parentIndexes maps each node to the index of the ancestor BuildSnapshot emitted
+// it under, -1 for a root or for a node whose parent is not in this slice.
 func parentIndexes(nodes []A11yNode) []int {
-	parents := make([]int, len(nodes))
-	var open []int
+	indexByRef := make(map[string]int, len(nodes))
 	for i, n := range nodes {
-		for len(open) > 0 && nodes[open[len(open)-1]].Depth >= n.Depth {
-			open = open[:len(open)-1]
-		}
+		indexByRef[n.Ref] = i
+	}
+	parents := make([]int, len(nodes))
+	for i, n := range nodes {
 		parents[i] = -1
-		if len(open) > 0 {
-			parents[i] = open[len(open)-1]
+		if p, ok := indexByRef[n.parent]; n.parent != "" && ok {
+			parents[i] = p
 		}
-		open = append(open, i)
 	}
 	return parents
 }

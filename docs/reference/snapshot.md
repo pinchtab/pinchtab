@@ -121,8 +121,10 @@ Nodes are returned in document order, so the reply still reads like the page.
 
 A kept node always comes with the nodes that contain it, charged to the same budget: a
 button in a modal keeps its `dialog`, a table cell keeps its `row`, a list item keeps its
-`list`. Two controls with the same name therefore stay distinguishable by where they sit,
-and the indentation in `text` and `compact` always names a parent that is present.
+`list`. Two controls with the same name therefore stay distinguishable by where they sit.
+Containment is the ancestry the snapshot was built with, not the `depth` value: generic
+wrappers the snapshot omits still count towards `depth`, so a control deep in the page body
+is not charged for the prose or the dialog that merely precedes it.
 
 This matters because document order is not value order. A page whose controls sit below
 its copy — a form under terms, a search box under a nav blurb, pagination under results —
