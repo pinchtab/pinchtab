@@ -3,7 +3,9 @@ package cdpops
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -49,6 +51,17 @@ func dispatchBackgroundNavigation(ctx context.Context, url string, replaceInitia
 }
 
 var ErrTooManyRedirects = fmt.Errorf("too many redirects")
+
+var ErrPageLoadFailed = errors.New("page load error")
+
+const chromeErrorPagePrefix = "chrome-error://"
+
+func pageLoadError(netError, url string) error {
+	if netError != "" {
+		return fmt.Errorf("%w %s", ErrPageLoadFailed, netError)
+	}
+	return fmt.Errorf("%w: %s could not be loaded", ErrPageLoadFailed, url)
+}
 
 func NavigatePageWithRedirectLimit(ctx context.Context, url string, maxRedirects int) error {
 	replaceInitialBlank, _ := shouldReplaceInitialBlankNavigation(ctx)
@@ -136,8 +149,14 @@ func shouldReplaceInitialBlankNavigation(ctx context.Context) (bool, error) {
 
 func startNavigation(ctx context.Context, url string, replaceInitialBlank bool) error {
 	if !replaceInitialBlank {
-		_, _, _, _, err := page.Navigate(url).Do(ctx)
-		return err
+		_, _, errorText, _, err := page.Navigate(url).Do(ctx)
+		if err != nil {
+			return err
+		}
+		if errorText != "" {
+			return pageLoadError(errorText, url)
+		}
+		return nil
 	}
 
 	encodedURL, err := json.Marshal(url)
@@ -165,14 +184,17 @@ func navigateAndWait(ctx context.Context, url string, replaceInitialBlank bool) 
 }
 
 type navigationLifecycleWaiter struct {
-	mu             sync.Mutex
-	mainFrame      cdp.FrameID
-	targetID       string
-	navigationSeen bool
-	lastEvent      string
-	ready          chan struct{}
-	readyOnce      sync.Once
-	cancel         context.CancelFunc
+	mu               sync.Mutex
+	mainFrame        cdp.FrameID
+	targetID         string
+	navigationSeen   bool
+	lastEvent        string
+	documentRequests map[network.RequestID]bool
+	documentNetError string
+	loadFailure      error
+	ready            chan struct{}
+	readyOnce        sync.Once
+	cancel           context.CancelFunc
 }
 
 func newNavigationLifecycleWaiter(ctx context.Context) (*navigationLifecycleWaiter, error) {
@@ -220,6 +242,22 @@ func (w *navigationLifecycleWaiter) onEvent(event any) {
 		w.mainFrame = e.Frame.ID
 		w.navigationSeen = true
 		w.lastEvent = "frameNavigated"
+		if strings.HasPrefix(e.Frame.URL, chromeErrorPagePrefix) {
+			w.loadFailure = pageLoadError(w.documentNetError, e.Frame.UnreachableURL)
+			w.markReady()
+		}
+	case *network.EventRequestWillBeSent:
+		if e.Type != network.ResourceTypeDocument || e.FrameID != w.mainFrame {
+			return
+		}
+		if w.documentRequests == nil {
+			w.documentRequests = map[network.RequestID]bool{}
+		}
+		w.documentRequests[e.RequestID] = true
+	case *network.EventLoadingFailed:
+		if w.documentRequests[e.RequestID] {
+			w.documentNetError = e.ErrorText
+		}
 	case *page.EventNavigatedWithinDocument:
 		if e.FrameID != w.mainFrame {
 			return
@@ -245,7 +283,9 @@ func (w *navigationLifecycleWaiter) markReady() {
 func (w *navigationLifecycleWaiter) wait(ctx context.Context) error {
 	select {
 	case <-w.ready:
-		return nil
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return w.loadFailure
 	case <-ctx.Done():
 		w.mu.Lock()
 		mainFrame := w.mainFrame

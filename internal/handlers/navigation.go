@@ -602,6 +602,9 @@ func classifyNavigateError(navErr error) int {
 	if strings.Contains(errMsg, "invalid URL") || strings.Contains(errMsg, "Cannot navigate to invalid URL") || strings.Contains(errMsg, "ERR_INVALID_URL") {
 		return 400
 	}
+	if errors.Is(navErr, bridge.ErrPageLoadFailed) {
+		return http.StatusBadGateway
+	}
 	return 500
 }
 

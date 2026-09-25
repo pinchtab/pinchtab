@@ -172,10 +172,6 @@ func (h *Handlers) renderPageHTML(clientCtx context.Context, url string, cfg *co
 		return "", navErr
 	}
 
-	if cur, urlErr := h.Bridge.CurrentURL(navCtx); urlErr == nil && strings.HasPrefix(cur, "chrome-error://") {
-		return "", h.documentNetError(tabID, url)
-	}
-
 	cCtx, cCancel := context.WithTimeout(tabCtx, scrapeRenderTimeout)
 	defer cCancel()
 	go httpx.CancelOnClientDone(clientCtx, cCancel)

@@ -15,6 +15,7 @@ var (
 	ImageBlockPatterns  = bridgecdpops.ImageBlockPatterns
 	MediaBlockPatterns  = bridgecdpops.MediaBlockPatterns
 	ErrTooManyRedirects = bridgecdpops.ErrTooManyRedirects
+	ErrPageLoadFailed   = bridgecdpops.ErrPageLoadFailed
 	ErrElementOccluded  = bridgecdpops.ErrElementOccluded
 	ErrElementHidden    = bridgecdpops.ErrElementHidden
 	ErrElementBlocked   = bridgecdpops.ErrElementBlocked

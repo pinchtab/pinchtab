@@ -90,7 +90,7 @@ func TestHandleNavigate_FailedNavigateClosesBlankTab(t *testing.T) {
 	})
 
 	m := &mockBridge{
-		navigateErr: fmt.Errorf("net::ERR_CONNECTION_REFUSED"),
+		navigateErr: fmt.Errorf("%w net::ERR_CONNECTION_REFUSED", bridge.ErrPageLoadFailed),
 	}
 	h := New(m, &config.RuntimeConfig{}, nil, nil, nil)
 
@@ -99,8 +99,8 @@ func TestHandleNavigate_FailedNavigateClosesBlankTab(t *testing.T) {
 	w := httptest.NewRecorder()
 	h.HandleNavigate(w, req)
 
-	if w.Code < 400 {
-		t.Fatalf("expected navigate failure status, got %d body=%s", w.Code, w.Body.String())
+	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "net::ERR_CONNECTION_REFUSED") {
+		t.Fatalf("a failed page load answered %d %s, want 502 carrying the net code", w.Code, w.Body.String())
 	}
 	if len(m.createTabURLs) != 1 {
 		t.Fatalf("expected one blank tab creation, got %v", m.createTabURLs)
