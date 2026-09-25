@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -393,8 +395,9 @@ func TestCleanupFinishesEverySaveBeforeReturning(t *testing.T) {
 	}
 }
 
-// Every save is a whole document: two writers racing on the same file must never
-// leave a truncated or interleaved sessions.json for the next boot to refuse.
+// Every save is a whole document: a reader that opens sessions.json while the
+// writers race must never see it empty or half-written, which is what a plain
+// truncate-and-write leaves for the next boot to refuse.
 func TestConcurrentSavesNeverInterleave(t *testing.T) {
 	b, stateDir := newStateTestBridge(t)
 	t.Cleanup(b.Cleanup)
@@ -403,20 +406,51 @@ func TestConcurrentSavesNeverInterleave(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
-		wg.Add(1)
+	b.SaveState()
+	path := filepath.Join(stateDir, "sessions.json")
+
+	stop := make(chan struct{})
+	var reads, torn atomic.Int64
+	var sample atomic.Pointer[string]
+	var reader sync.WaitGroup
+	reader.Add(1)
+	go func() {
+		defer reader.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			data, err := os.ReadFile(path)
+			reads.Add(1)
+			if err != nil || len(data) == 0 || !json.Valid(data) {
+				if torn.Add(1) == 1 {
+					seen := fmt.Sprintf("err=%v bytes=%d: %q", err, len(data), data)
+					sample.Store(&seen)
+				}
+			}
+		}
+	}()
+
+	var writers sync.WaitGroup
+	for i := 0; i < 200; i++ {
+		writers.Add(1)
 		go func() {
-			defer wg.Done()
+			defer writers.Done()
 			b.SaveState()
 		}()
 		b.saveStateAsync()
 	}
-	wg.Wait()
+	writers.Wait()
 	b.saves.inflight.Wait()
+	close(stop)
+	reader.Wait()
 
-	data, _ := readSavedTabs(t, stateDir)
-	if !json.Valid(data) {
-		t.Fatalf("sessions.json is not valid JSON:\n%s", data)
+	if reads.Load() < 100 {
+		t.Fatalf("the reader managed only %d reads during the saves; the test proves nothing", reads.Load())
+	}
+	if n := torn.Load(); n > 0 {
+		t.Fatalf("%d of %d reads saw a torn sessions.json, first: %s", n, reads.Load(), *sample.Load())
 	}
 }
