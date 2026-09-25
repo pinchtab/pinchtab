@@ -204,10 +204,13 @@ const (
 	tierActionable = iota // roles the agent can click, type into or select
 	tierContext           // headings, media, table cells: where it is on the page
 	tierRemainder         // prose and containers
+	tierHidden            // anything not rendered: a ref the agent cannot click
 )
 
 func budgetTier(n A11yNode) int {
 	switch {
+	case n.Hidden:
+		return tierHidden
 	case InteractiveRoles[n.Role]:
 		return tierActionable
 	case ContextRoles[n.Role]:
@@ -254,7 +257,7 @@ func TruncateToTokens(nodes []A11yNode, maxTokens int, format string) ([]A11yNod
 
 	keep := make([]bool, len(nodes))
 	bytesUsed := 0
-	for tier := tierActionable; tier <= tierRemainder; tier++ {
+	for tier := tierActionable; tier <= tierHidden; tier++ {
 		for i, n := range nodes {
 			if keep[i] || budgetTier(n) != tier {
 				continue

@@ -423,3 +423,37 @@ func TestBudgetLeavesAnUnconstrainedSnapshotAlone(t *testing.T) {
 		}
 	}
 }
+
+// A collapsed mega-menu or off-canvas nav is a run of hidden links and buttons. They
+// carry interactive roles but nothing can be clicked, so under a tight budget they must
+// never displace the visible controls and headings the agent can actually use.
+func TestBudgetRanksHiddenNodesLast(t *testing.T) {
+	var nodes []A11yNode
+	for i := 0; i < 20; i++ {
+		nodes = append(nodes, A11yNode{Ref: fmt.Sprintf("e%d", i+1), Role: "link", Name: fmt.Sprintf("Menu item %d", i+1), Hidden: true})
+	}
+	nodes = append(nodes,
+		A11yNode{Ref: "e21", Role: "heading", Name: "Checkout"},
+		A11yNode{Ref: "e22", Role: "button", Name: "Place order"},
+	)
+
+	cost := nodeCost("compact")
+	budget := estimateTokens(cost(nodes[20]) + cost(nodes[21]))
+	kept, truncated := TruncateToTokens(nodes, budget, "compact")
+	if !truncated {
+		t.Fatal("expected the budget to constrain this page")
+	}
+
+	visible := map[string]bool{}
+	for _, n := range kept {
+		if n.Hidden {
+			t.Errorf("kept hidden %s %q ahead of visible nodes", n.Role, n.Name)
+		}
+		visible[n.Role] = true
+	}
+	for _, role := range []string{"button", "heading"} {
+		if !visible[role] {
+			t.Errorf("visible %s was dropped while the budget fit it", role)
+		}
+	}
+}

@@ -114,8 +114,9 @@ budget that actually constrains the result delivers 87–100% of it.
 
 When the budget cannot fit the whole tree, it is spent on what the page can be **acted
 on** with before what it can be read with: interactive roles first, then headings, media
-and table cells, then everything else. Nodes are returned in document order, so the reply
-still reads like the page.
+and table cells, then everything else. Hidden nodes rank last regardless of role: a link in
+a collapsed menu cannot be clicked, so it never displaces a visible control or heading.
+Nodes are returned in document order, so the reply still reads like the page.
 
 This matters because document order is not value order. A page whose controls sit below
 its copy — a form under terms, a search box under a nav blurb, pagination under results —
