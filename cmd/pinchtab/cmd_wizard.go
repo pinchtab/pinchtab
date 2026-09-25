@@ -8,6 +8,7 @@ import (
 
 	"github.com/pinchtab/pinchtab/internal/cli"
 	"github.com/pinchtab/pinchtab/internal/config"
+	"github.com/pinchtab/pinchtab/internal/config/workflow"
 )
 
 // runSecurityWizard runs the interactive security setup wizard.
@@ -49,7 +50,7 @@ func runNonInteractiveSetup(cfg *config.FileConfig, configPath string, isNew, to
 		fmt.Println(cli.StyleStdout(cli.HeadingStyle, "🛡️  Know your config"))
 		fmt.Println()
 		fmt.Println("   Guard: UP (maximum security)")
-		fmt.Printf("   Allowed domains: %s\n", strings.Join(getAllowedDomains(cfg), ", "))
+		fmt.Printf("   Allowed domains: %s\n", styledDomains(cfg.Security.AllowedDomains))
 		fmt.Println()
 		fmt.Println("   Run " + cli.StyleStdout(cli.CommandStyle, "pinchtab security") + " to review all settings.")
 		fmt.Println()
@@ -161,10 +162,22 @@ type securityPosture struct {
 	bind            string   // "" → leave Server.Bind unchanged
 }
 
-var guardUpPosture = securityPosture{
-	idpiOn:         true,
-	allowedDomains: []string{"127.0.0.1", "localhost", "::1"},
-	bind:           "127.0.0.1",
+var guardUpPosture = recommendedPosture()
+
+func recommendedPosture() securityPosture {
+	fc := &config.FileConfig{}
+	workflow.ApplyRecommendedSecurityDefaults(fc)
+	return securityPosture{
+		allowEvaluate:   boolValue(fc.Security.AllowEvaluate),
+		allowDownload:   boolValue(fc.Security.AllowDownload),
+		allowCookies:    boolValue(fc.Security.AllowCookies),
+		allowUpload:     boolValue(fc.Security.AllowUpload),
+		allowMacro:      boolValue(fc.Security.AllowMacro),
+		allowScreencast: boolValue(fc.Security.AllowScreencast),
+		idpiOn:          fc.Security.EffectiveIDPI().Enabled,
+		allowedDomains:  fc.Security.AllowedDomains,
+		bind:            fc.Server.Bind,
+	}
 }
 
 var guardDownPosture = securityPosture{
@@ -180,6 +193,8 @@ var guardDownPosture = securityPosture{
 }
 
 func boolPtr(b bool) *bool { return &b }
+
+func boolValue(b *bool) bool { return b != nil && *b }
 
 func applyPosture(cfg *config.FileConfig, p securityPosture) {
 	cfg.Security.AllowEvaluate = boolPtr(p.allowEvaluate)
@@ -229,13 +244,6 @@ func styledDomains(domains []string) string {
 		return cli.StyleStdout(cli.WarningStyle, "all")
 	}
 	return cli.StyleStdout(cli.ValueStyle, strings.Join(domains, ", "))
-}
-
-func getAllowedDomains(cfg *config.FileConfig) []string {
-	if len(cfg.Security.AllowedDomains) > 0 {
-		return cfg.Security.AllowedDomains
-	}
-	return []string{"127.0.0.1", "localhost", "::1"}
 }
 
 func printSeparator() {

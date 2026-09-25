@@ -2,6 +2,7 @@ package report
 
 import (
 	"sort"
+	"strings"
 
 	"github.com/pinchtab/pinchtab/internal/config"
 	"github.com/pinchtab/pinchtab/internal/config/workflow"
@@ -44,19 +45,29 @@ func restoreSecurityDefaults() (string, bool, error) {
 func RecommendedSecurityDefaultLines(cfg *config.RuntimeConfig) []string {
 	posture := AssessSecurityPosture(cfg)
 	capabilityLines := capabilityDisableLines()
-	ordered := []string{"server.bind = 127.0.0.1"}
-	ordered = append(ordered, capabilityLines...)
-	ordered = append(ordered,
+	defaults := config.DefaultFileConfig()
+	bindLine := "server.bind = " + defaults.Server.Bind
+	attachLines := []string{
 		"security.attach.enabled = false",
-		"security.attach.allowHosts = 127.0.0.1,localhost,::1",
+		"security.attach.allowHosts = " + strings.Join(defaults.Security.Attach.AllowHosts, ","),
 		"security.attach.allowSchemes = ws,wss",
+	}
+	idpiLines := []string{
 		"security.idpi.enabled = true",
-		"security.allowedDomains = 127.0.0.1,localhost,::1",
+		"security.allowedDomains = " + strings.Join(workflow.RecommendedAllowedDomains(), ","),
 		"security.idpi.strictMode = true",
 		"security.idpi.scanContent = true",
 		"security.idpi.wrapContent = true",
-	)
+	}
+	ordered := append([]string{bindLine}, capabilityLines...)
+	ordered = append(ordered, attachLines...)
+	ordered = append(ordered, idpiLines...)
 	needed := make(map[string]bool, len(ordered))
+	mark := func(lines ...string) {
+		for _, line := range lines {
+			needed[line] = true
+		}
+	}
 
 	for _, check := range posture.Checks {
 		if check.Passed {
@@ -64,29 +75,13 @@ func RecommendedSecurityDefaultLines(cfg *config.RuntimeConfig) []string {
 		}
 		switch check.ID {
 		case "bind_loopback":
-			needed["server.bind = 127.0.0.1"] = true
+			mark(bindLine)
 		case "sensitive_endpoints_disabled":
-			for _, line := range capabilityLines {
-				needed[line] = true
-			}
+			mark(capabilityLines...)
 		case "attach_disabled", "attach_local_only":
-			for _, line := range []string{
-				"security.attach.enabled = false",
-				"security.attach.allowHosts = 127.0.0.1,localhost,::1",
-				"security.attach.allowSchemes = ws,wss",
-			} {
-				needed[line] = true
-			}
+			mark(attachLines...)
 		case "idpi_whitelist_scoped", "idpi_strict_mode", "idpi_content_protection":
-			for _, line := range []string{
-				"security.idpi.enabled = true",
-				"security.allowedDomains = 127.0.0.1,localhost,::1",
-				"security.idpi.strictMode = true",
-				"security.idpi.scanContent = true",
-				"security.idpi.wrapContent = true",
-			} {
-				needed[line] = true
-			}
+			mark(idpiLines...)
 		}
 	}
 

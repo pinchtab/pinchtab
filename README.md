@@ -64,7 +64,7 @@ PinchTab defaults to a **local-first security posture**:
 - dashboard session cookies are `Secure` only when the dashboard is actually served over HTTPS
 - sensitive endpoint families are disabled by default
 - `attach` is disabled by default
-- IDPI is enabled with a **local-only website allowlist**
+- IDPI is enabled; navigation is **unrestricted** until you set `security.allowedDomains`, and `pinchtab security up` (or the first-run wizard's Guard UP) restricts it to sites on this machine
 
 If you intentionally access the dashboard over plain HTTP on a non-loopback
 address, PinchTab now warns in the UI that the session is running without

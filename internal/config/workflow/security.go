@@ -11,13 +11,21 @@ import (
 	"github.com/pinchtab/pinchtab/internal/routes"
 )
 
+// RecommendedAllowedDomains is the navigation allowlist the recommended posture
+// writes: only sites on this machine. A fresh install leaves allowedDomains unset
+// on purpose, so hardening is an opt-in step (security up, the wizard's Guard UP).
+func RecommendedAllowedDomains() []string {
+	return []string{"127.0.0.1", "localhost", "::1"}
+}
+
 func ApplyRecommendedSecurityDefaults(fc *config.FileConfig) {
-	defaults := config.DefaultFileConfig()
 	if fc == nil {
 		return
 	}
+	defaults := config.DefaultFileConfig()
 	fc.Server.Bind = defaults.Server.Bind
 	fc.Security = defaults.Security
+	fc.Security.AllowedDomains = RecommendedAllowedDomains()
 }
 
 func RestoreSecurityDefaults() (string, bool, error) {
@@ -196,6 +204,7 @@ type securityConfigValues struct {
 	UploadMaxTotalBytes    int
 	MaxRedirects           int
 	AttachEnabled          bool
+	AllowedDomains         []string
 	IDPI                   config.IDPIConfig
 }
 
@@ -207,7 +216,8 @@ func securityDefaultsSnapshot(fc *config.FileConfig) securityDefaultsState {
 		Bind:  fc.Server.Bind,
 		Token: fc.Server.Token,
 		Security: securityConfigValues{
-			IDPI: fc.Security.EffectiveIDPI(),
+			AllowedDomains: fc.Security.AllowedDomains,
+			IDPI:           fc.Security.EffectiveIDPI(),
 		},
 	}
 	if fc.Security.AllowEvaluate != nil {

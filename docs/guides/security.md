@@ -40,7 +40,7 @@ The default security posture is:
 - `security.idpi.scanContent = true`
 - `security.idpi.wrapContent = true`
 
-Use `pinchtab security` to review the current posture and `pinchtab security up` to restore the recommended defaults (loopback bind, every capability off, local-only attach, IDPI on). `security up` resets the whole `security` block to the defaults above, so it also clears `security.allowedDomains`; set a local-only allowlist separately if you want one (see [IDPI](#idpi)).
+Default browsing is unrestricted: `security.allowedDomains` is unset out of the box. Use `pinchtab security` to review the current posture and `pinchtab security up` to apply the recommended posture (loopback bind, every capability off, local-only attach, IDPI on, and `security.allowedDomains` set to `127.0.0.1`, `localhost`, `::1`). The first-run wizard's Guard UP applies the same posture. `security up` resets the whole `security` block, so widen the allowlist again afterwards if you need other sites (see [IDPI](#idpi)).
 
 ## Security Philosophy
 
