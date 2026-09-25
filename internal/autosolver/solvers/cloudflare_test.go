@@ -1,10 +1,13 @@
 package solvers
 
 import (
+	"context"
 	"math"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/pinchtab/pinchtab/internal/autosolver"
 	"github.com/pinchtab/pinchtab/internal/srccensus"
 )
 
@@ -57,5 +60,101 @@ func TestThisPackageDrawsRandomnessFromTheGlobalSource(t *testing.T) {
 
 	for _, site := range pkg.CallsAllowingNone("rand.New") {
 		t.Errorf("%s constructs its own *rand.Rand; math/rand's *Rand is not goroutine-safe and a solver draws from several goroutines at once (an HTTP handler and the auto-trigger). Call the top-level rand functions, which are, and keep the #nosec note on the call", site)
+	}
+}
+
+const germanInterstitial = `<!DOCTYPE html><html lang="de"><head><title>Einen Moment bitte…</title></head>
+<body class="no-js">
+<div class="main-wrapper" role="main">
+  <h1>example.com</h1>
+  <p id="challenge-running">Überprüfung, ob Sie ein Mensch sind. Dies kann einige Sekunden dauern.</p>
+</div>
+<script>window.__cf_chl_opt = {cvId: '3', cType: 'non-interactive', cRay: '8f1a2b3c4d5e6f70'};</script>
+<script src="/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page/v1?ray=8f1a2b3c4d5e6f70"></script>
+</body></html>`
+
+const englishInterstitial = `<!DOCTYPE html><html><head><title>Just a moment...</title></head>
+<body class="no-js">
+<div id="challenge-running">Checking your browser before accessing example.com.</div>
+<script>window.__cf_chl_opt = {cvId: '3', cType: 'managed'};</script>
+<script src="/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page/v1?ray=8f1a2b3c4d5e6f70"></script>
+</body></html>`
+
+const embeddedTurnstilePage = `<!DOCTYPE html><html><head><title>Sign in</title>
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script></head>
+<body><form><input name="user"><div class="cf-turnstile" data-sitekey="1x00000000000000000000AA"></div><button>Sign in</button></form></body></html>`
+
+type cfMockExecutor struct {
+	jsMockExecutor
+	html string
+}
+
+func (m *cfMockExecutor) Evaluate(_ context.Context, _ string, result interface{}) error {
+	m.evals++
+	if out, ok := result.(*string); ok {
+		*out = m.html
+	}
+	return nil
+}
+
+func builtinSolvers() []autosolver.Solver {
+	return []autosolver.Solver{&Cloudflare{}, &JSChallenge{}}
+}
+
+func claimants(t *testing.T, page autosolver.Page) []string {
+	t.Helper()
+	var names []string
+	for _, s := range builtinSolvers() {
+		ok, err := s.CanHandle(context.Background(), page)
+		if err != nil {
+			t.Fatalf("%s CanHandle error: %v", s.Name(), err)
+		}
+		if ok {
+			names = append(names, s.Name())
+		}
+	}
+	return names
+}
+
+// A localized interstitial carries the challenge-platform markers under a title
+// in another language. Detection classifies it as turnstile, which JSChallenge
+// refuses, so if the Cloudflare solver keeps judging by the English title the
+// page is detected and then claimed by nobody.
+func TestCloudflareClaimsALocalizedInterstitial(t *testing.T) {
+	page := &jsMockPage{title: "Einen Moment bitte…", url: "https://example.com/", htmlSeq: []string{germanInterstitial}}
+	got := claimants(t, page)
+	if len(got) != 1 || got[0] != autosolver.CloudflareSolverName {
+		t.Fatalf("claimed by %v, want only %s", got, autosolver.CloudflareSolverName)
+	}
+}
+
+func TestCloudflareStillClaimsAnEnglishInterstitial(t *testing.T) {
+	page := &jsMockPage{title: "Just a moment...", url: "https://example.com/", htmlSeq: []string{englishInterstitial}}
+	got := claimants(t, page)
+	if len(got) != 1 || got[0] != autosolver.CloudflareSolverName {
+		t.Fatalf("claimed by %v, want only %s", got, autosolver.CloudflareSolverName)
+	}
+}
+
+// A sign-in form with an embedded Turnstile widget is a page to fill in, not an
+// interstitial to get past: the challenge platform is not running it.
+func TestCloudflareLeavesAnEmbeddedTurnstileWidgetAlone(t *testing.T) {
+	page := &jsMockPage{title: "Sign in", url: "https://example.com/login", htmlSeq: []string{embeddedTurnstilePage}}
+	if got := claimants(t, page); len(got) != 0 {
+		t.Fatalf("claimed by %v, want nobody", got)
+	}
+}
+
+// Solve used to decide "still challenged" by the English title too, so a
+// localized page was reported solved before anything was done to it.
+func TestCloudflareSolveDoesNotCallALocalizedInterstitialSolved(t *testing.T) {
+	page := &jsMockPage{title: "Einen Moment bitte…", url: "https://example.com/", htmlSeq: []string{germanInterstitial}}
+	executor := &cfMockExecutor{html: germanInterstitial}
+	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	defer cancel()
+
+	result, _ := (&Cloudflare{}).Solve(ctx, page, executor)
+	if result.Solved {
+		t.Fatalf("reported solved while the interstitial markers were still on the page: %+v", result)
 	}
 }

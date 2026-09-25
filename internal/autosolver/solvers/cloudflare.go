@@ -21,9 +21,8 @@ type Cloudflare struct{}
 func (s *Cloudflare) Name() string  { return autosolver.CloudflareSolverName }
 func (s *Cloudflare) Priority() int { return 10 }
 
-// CanHandle checks for Cloudflare challenge indicators in the page title.
 func (s *Cloudflare) CanHandle(_ context.Context, page autosolver.Page) (bool, error) {
-	return isCFChallenge(page.Title()), nil
+	return isCFChallenge(page), nil
 }
 
 // Solve attempts to resolve the Cloudflare challenge by locating the
@@ -31,7 +30,7 @@ func (s *Cloudflare) CanHandle(_ context.Context, page autosolver.Page) (bool, e
 func (s *Cloudflare) Solve(ctx context.Context, page autosolver.Page, executor autosolver.ActionExecutor) (*autosolver.Result, error) {
 	result := &autosolver.Result{SolverUsed: s.Name()}
 
-	if !isCFChallenge(page.Title()) {
+	if !isCFChallenge(page) {
 		result.Solved = true
 		return result, nil
 	}
@@ -65,7 +64,7 @@ func (s *Cloudflare) Solve(ctx context.Context, page autosolver.Page, executor a
 		box, err := findTurnstileBox(ctx, executor)
 		if err != nil {
 			// Challenge may have resolved while we were looking.
-			if !isCFChallenge(page.Title()) {
+			if !isCFChallenge(page) {
 				result.Solved = true
 				result.FinalTitle = page.Title()
 				return result, nil
@@ -93,7 +92,7 @@ func (s *Cloudflare) Solve(ctx context.Context, page autosolver.Page, executor a
 	}
 
 	result.FinalTitle = page.Title()
-	result.Solved = !isCFChallenge(page.Title())
+	result.Solved = !isCFChallenge(page)
 	return result, nil
 }
 
@@ -106,6 +105,8 @@ const (
 	cfRedetectDelay = 2 * time.Second
 	// cfClickJitterPx is the full width of the click-position jitter window.
 	cfClickJitterPx = 8
+	// cfPageReadTimeout bounds each read of the page while polling for resolution.
+	cfPageReadTimeout = 2 * time.Second
 )
 
 // cfClickJitter returns a signed offset within half the jitter window either way.
@@ -116,8 +117,12 @@ func cfClickJitter() float64 {
 	return (rand.Float64() - 0.5) * cfClickJitterPx // #nosec G404 -- input humanisation, not cryptography.
 }
 
-func isCFChallenge(title string) bool {
-	return cfchallenge.IsChallengeTitle(title)
+func isCFChallenge(page autosolver.Page) bool {
+	html, err := page.HTMLWithin(cfPageReadTimeout)
+	if err != nil {
+		html = ""
+	}
+	return cfchallenge.IsInterstitial(page.Title(), html)
 }
 
 func detectCFChallengeType(ctx context.Context, executor autosolver.ActionExecutor) (string, error) {
@@ -195,7 +200,7 @@ func waitForCFResolve(ctx context.Context, page autosolver.Page, result *autosol
 		case <-deadline:
 			return result, nil
 		case <-ticker.C:
-			if !isCFChallenge(page.Title()) {
+			if !isCFChallenge(page) {
 				result.Solved = true
 				result.FinalTitle = page.Title()
 				return result, nil
@@ -216,7 +221,7 @@ func pollResolution(ctx context.Context, page autosolver.Page, timeout time.Dura
 		case <-deadline:
 			return false
 		case <-ticker.C:
-			if !isCFChallenge(page.Title()) {
+			if !isCFChallenge(page) {
 				time.Sleep(1 * time.Second)
 				return true
 			}

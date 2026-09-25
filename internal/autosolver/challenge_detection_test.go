@@ -500,3 +500,20 @@ func TestDetectChallengeIntent_OneBlockMarkerIsNotABlock(t *testing.T) {
 		})
 	}
 }
+
+// A localized interstitial is still the same interstitial: the script that runs it
+// is what identifies it, so the title's language changes nothing.
+func TestDetectChallengeIntent_LocalizedInterstitialIsTurnstile(t *testing.T) {
+	const page = `<!DOCTYPE html><html lang="de"><head><title>Einen Moment bitte…</title></head>
+<body><p id="challenge-running">Überprüfung, ob Sie ein Mensch sind.</p>
+<script>window.__cf_chl_opt = {cvId: '3', cType: 'non-interactive'};</script>
+<script src="/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page/v1"></script></body></html>`
+
+	intent := DetectChallengeIntent("einen moment bitte…", "https://example.com/", strings.ToLower(page))
+	if intent == nil {
+		t.Fatal("a localized Cloudflare interstitial was not detected")
+	}
+	if intent.ChallengeType != "turnstile" || intent.Type != IntentCaptcha {
+		t.Errorf("classified as %s/%s, want %s/turnstile", intent.Type, intent.ChallengeType, IntentCaptcha)
+	}
+}
