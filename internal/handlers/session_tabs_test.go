@@ -42,24 +42,22 @@ func newSessionTabsFixture(t *testing.T) *sessionTabsFixture {
 	)...)
 	ctx, cancelBrowser := chromedp.NewContext(alloc)
 	ctx, cancelTimeout := context.WithTimeout(ctx, 60*time.Second)
-	// Not t.TempDir: closing a tab saves state from a goroutine, which can still be
-	// writing sessions.json when the testing package's RemoveAll runs.
-	stateDir, err := os.MkdirTemp("", "session-tabs-state-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
+	stateDir := t.TempDir()
+	if err := chromedp.Run(ctx, chromedp.Navigate("about:blank")); err != nil {
 		cancelTimeout()
 		cancelBrowser()
 		cancelAlloc()
-		_ = os.RemoveAll(profile)
-		_ = os.RemoveAll(stateDir)
-	})
-	if err := chromedp.Run(ctx, chromedp.Navigate("about:blank")); err != nil {
 		t.Fatal(err)
 	}
 	cfg := &config.RuntimeConfig{ActionTimeout: 5 * time.Second, DefaultBrowser: config.BrowserChrome, StateDir: stateDir}
 	b := bridge.New(context.Background(), ctx, cfg)
+	t.Cleanup(func() {
+		b.Cleanup()
+		cancelTimeout()
+		cancelBrowser()
+		cancelAlloc()
+		_ = os.RemoveAll(profile)
+	})
 	b.RegisterTab("seed", ctx)
 	return &sessionTabsFixture{t: t, b: b, h: New(b, cfg, nil, nil, nil)}
 }
