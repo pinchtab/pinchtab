@@ -30,6 +30,8 @@ func (o *Orchestrator) Allows(cap routes.Capability) bool {
 		return o.AllowsNetworkIntercept()
 	case routes.CapMemory:
 		return o.AllowsMemory()
+	case routes.CapClipboard:
+		return o.AllowsClipboard()
 	default:
 		return false
 	}

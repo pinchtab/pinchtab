@@ -419,6 +419,11 @@ func (o *Orchestrator) AllowsMemory() bool {
 	return cfg != nil && cfg.AllowMemory
 }
 
+func (o *Orchestrator) AllowsClipboard() bool {
+	cfg := o.cfg()
+	return cfg != nil && cfg.AllowClipboard
+}
+
 func (o *Orchestrator) SetPortRange(start, end int) {
 	allocator := NewPortAllocator(start, end)
 	o.mu.Lock()

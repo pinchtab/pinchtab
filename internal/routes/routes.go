@@ -22,6 +22,7 @@ const (
 	CapStateExport      Capability = "stateExport"
 	CapNetworkIntercept Capability = "networkIntercept"
 	CapMemory           Capability = "memory"
+	CapClipboard        Capability = "clipboard"
 )
 
 // CapabilityMeta is the single source of truth for a capability gate's
@@ -47,6 +48,7 @@ var capabilityMeta = map[Capability]CapabilityMeta{
 	CapStateExport:      {CapStateExport, "stateExport", "security.allowStateExport", "state_export_disabled"},
 	CapNetworkIntercept: {CapNetworkIntercept, "networkIntercept", "security.allowNetworkIntercept", "network_intercept_disabled"},
 	CapMemory:           {CapMemory, "memory", "security.allowMemory", "memory_disabled"},
+	CapClipboard:        {CapClipboard, "clipboard", "security.allowClipboard", "clipboard_disabled"},
 }
 
 // Capabilities lists every gated capability, ordered by label so a reporter
@@ -175,10 +177,10 @@ var coreEndpoints = []Endpoint{
 	{"GET", "/errors", "Error logs", CapNone, false},
 	{"POST", "/errors/clear", "Clear error logs", CapNone, false},
 
-	{"GET", "/clipboard/read", "Read clipboard", CapNone, false},
-	{"POST", "/clipboard/write", "Write clipboard", CapNone, false},
-	{"POST", "/clipboard/copy", "Copy to clipboard", CapNone, false},
-	{"GET", "/clipboard/paste", "Paste from clipboard", CapNone, false},
+	{"GET", "/clipboard/read", "Read clipboard", CapClipboard, false},
+	{"POST", "/clipboard/write", "Write clipboard", CapClipboard, false},
+	{"POST", "/clipboard/copy", "Copy to clipboard", CapClipboard, false},
+	{"GET", "/clipboard/paste", "Paste from clipboard", CapClipboard, false},
 
 	{"GET", "/stealth/status", "Stealth configuration status", CapNone, false},
 	{"POST", "/fingerprint/rotate", "Rotate browser fingerprint", CapNone, false},
