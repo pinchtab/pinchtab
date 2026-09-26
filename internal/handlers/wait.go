@@ -14,8 +14,10 @@ import (
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/pinchtab/pinchtab/internal/activity"
 	"github.com/pinchtab/pinchtab/internal/bridge"
+	bridgecdpops "github.com/pinchtab/pinchtab/internal/bridge/cdpops"
 	"github.com/pinchtab/pinchtab/internal/httpx"
 	"github.com/pinchtab/pinchtab/internal/routes"
+	"github.com/pinchtab/pinchtab/internal/selector"
 )
 
 const (
@@ -31,7 +33,7 @@ const (
 // waitRequest is the JSON body for POST /wait and POST /tabs/{id}/wait.
 type waitRequest struct {
 	TabID    string `json:"tabId,omitempty"`
-	Selector string `json:"selector,omitempty"` // CSS/XPath/text selector
+	Selector string `json:"selector,omitempty"` // ref, CSS, XPath or text selector
 	State    string `json:"state,omitempty"`    // "visible" (default) or "hidden"
 	Text     string `json:"text,omitempty"`     // wait for text on page
 	NotText  string `json:"notText,omitempty"`  // wait for text to disappear from page
@@ -179,7 +181,12 @@ func (h *Handlers) handleWaitCore(w http.ResponseWriter, r *http.Request, req wa
 		h.handleNetworkIdleWait(w, tCtx, start, resolvedTabID, req.resolvedIdleFor())
 		return
 	}
-	condition, err := h.waitConditionFor(mode, req)
+	condition, err := h.waitConditionFor(mode, req, resolvedTabID)
+	if errors.Is(err, errWaitRefNotFound) {
+		httpx.ErrorCode(w, http.StatusNotFound, "ref_not_found", err.Error(), false,
+			map[string]any{"hint": "Take a fresh snapshot and wait on a ref it returns."})
+		return
+	}
 	if err != nil {
 		httpx.Error(w, 400, err)
 		return
@@ -247,12 +254,22 @@ func validateWaitState(mode, state string) error {
 	return nil
 }
 
-func (h *Handlers) waitConditionFor(mode string, req waitRequest) (*waitCondition, error) {
+func (h *Handlers) waitConditionFor(mode string, req waitRequest, tabID string) (*waitCondition, error) {
 	condition := &waitCondition{}
 	switch mode {
 	case "selector":
-		js, label := buildSelectorJS(req.Selector, req.State)
-		condition.label = label
+		condition.label = req.Selector
+		if sel := selector.Parse(req.Selector); sel.Kind == selector.KindRef {
+			target, ok := h.Bridge.GetRefCache(tabID).Lookup(sel.Value)
+			if !ok {
+				return nil, fmt.Errorf("%w: ref %s is not in the tab's snapshot", errWaitRefNotFound, sel.Value)
+			}
+			condition.probe = func(ctx context.Context) (bool, error) {
+				return h.probeWaitNode(ctx, target.BackendNodeID, req.State)
+			}
+			break
+		}
+		js := buildSelectorJS(req.Selector, req.State)
 		condition.probe = func(ctx context.Context) (bool, error) { return h.probeWaitSelector(ctx, js) }
 	case "text":
 		condition.label = req.Text
@@ -352,33 +369,50 @@ func (h *Handlers) waitNetworkIdle(ctx context.Context, tabID string, idleFor ti
 	return true, inflight, nil
 }
 
-// buildSelectorJS builds a JS expression for selector wait.
-// Supports css:, xpath:, text: prefixes and bare CSS selectors.
-func buildSelectorJS(sel, state string) (string, string) {
-	var present string
-	switch {
-	case hasPrefix(sel, "xpath:"):
-		present = xpathPresentJS(sel[len("xpath:"):])
-	case hasPrefix(sel, "//") || hasPrefix(sel, "(//"):
-		present = xpathPresentJS(sel)
-	case hasPrefix(sel, "text:"):
-		present = fmt.Sprintf(`(function(){var w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);while(w.nextNode()){if(w.currentNode.textContent.includes(%s))return true}return false})()`, jsonStr(sel[len("text:"):]))
-	default:
-		css := sel
-		if hasPrefix(sel, "css:") {
-			css = sel[len("css:"):]
-		}
-		present = fmt.Sprintf(`document.querySelector(%s)!==null`, jsonStr(css))
-	}
-	matched := present
+var errWaitRefNotFound = errors.New("ref not found")
+
+const renderedPredicateJS = `function(el){return !!el&&el.isConnected&&el.getClientRects().length>0}`
+
+func renderedStateJS(element, state string) string {
+	rendered := "(" + renderedPredicateJS + ")(" + element + ")"
 	if state == "hidden" {
-		matched = "!(" + present + ")"
+		return "!" + rendered
 	}
-	return selectorProbeJS(matched), sel
+	return rendered
 }
 
-func xpathPresentJS(xpath string) string {
-	return fmt.Sprintf(`document.evaluate(%s,document,null,XPathResult.FIRST_ORDERED_NODE_TYPE,null).singleNodeValue!==null`, jsonStr(xpath))
+func buildSelectorJS(sel, state string) string {
+	var element string
+	switch {
+	case hasPrefix(sel, "xpath:"):
+		element = xpathElementJS(sel[len("xpath:"):])
+	case hasPrefix(sel, "//") || hasPrefix(sel, "(//"):
+		element = xpathElementJS(sel)
+	case hasPrefix(sel, "text:"):
+		element = fmt.Sprintf(`(function(){var w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);while(w.nextNode()){if(w.currentNode.textContent.includes(%s))return w.currentNode.parentElement}return null})()`, jsonStr(sel[len("text:"):]))
+	default:
+		element = fmt.Sprintf(`document.querySelector(%s)`, jsonStr(strings.TrimPrefix(sel, "css:")))
+	}
+	return selectorProbeJS(renderedStateJS(element, state))
+}
+
+func xpathElementJS(xpath string) string {
+	return fmt.Sprintf(`document.evaluate(%s,document,null,XPathResult.FIRST_ORDERED_NODE_TYPE,null).singleNodeValue`, jsonStr(xpath))
+}
+
+// A node the document has dropped is as unrendered as a hidden one, so for
+// state hidden it matches; any other probe failure keeps the poll waiting.
+func (h *Handlers) probeWaitNode(ctx context.Context, backendNodeID int64, state string) (bool, error) {
+	var matched bool
+	err := h.Bridge.CallFunctionOnNode(ctx, backendNodeID, "function(){return "+renderedStateJS("this", state)+"}", nil, &matched)
+	switch {
+	case err == nil:
+		return matched, nil
+	case errors.Is(err, bridgecdpops.ErrNodeDetached), strings.Contains(err.Error(), "No node with given id"):
+		return state == "hidden", nil
+	default:
+		return false, nil
+	}
 }
 
 // A selector the DOM cannot parse throws a SyntaxError on every poll, so it is

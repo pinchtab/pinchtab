@@ -292,8 +292,8 @@ pinchtab keyboard type <text>           # Type at the focused element
 pinchtab keyboard inserttext <text>     # Insert text without key events
 pinchtab keydown <key>                  # Hold a key down
 pinchtab keyup <key>                    # Release a key
-pinchtab wait <selector>                # Wait for selector to be visible
-pinchtab wait <selector> --state hidden # Wait for selector to disappear
+pinchtab wait <ref|selector>            # Wait for the element to be rendered (present but display:none keeps waiting); e5, ref:e5, css, xpath: or text:
+pinchtab wait <ref|selector> --state hidden # Wait for the element to be hidden or removed; an unknown ref answers 404 ref_not_found
 pinchtab wait <ms>                      # Fixed duration sleep (escape hatch; max 30000ms — prefer condition-based waits)
 pinchtab wait --text <text>             # Wait for page text to appear
 pinchtab wait --not-text <text>         # Wait for page text to disappear

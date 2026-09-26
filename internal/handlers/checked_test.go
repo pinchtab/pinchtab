@@ -208,8 +208,9 @@ func TestAnElementStateAnswersAlikeOnActionsAndReadVerbs(t *testing.T) {
 				if action.Code != read.Code || !reflect.DeepEqual(fromAction, fromRead) {
 					t.Fatalf("action %d %+v, read verb %d %+v: one state must answer alike", action.Code, fromAction, read.Code, fromRead)
 				}
-				if hint, _ := fromRead.Details["hint"].(string); strings.Contains(hint, `wait "e0"`) {
-					t.Fatalf("hint %q hands a ref to pinchtab wait, which takes no ref", hint)
+				wantWait := `pinchtab wait "` + target.requested + `"`
+				if hint, _ := fromRead.Details["hint"].(string); state == bridgecdpops.ElementNotVisible && !strings.Contains(hint, wantWait) {
+					t.Fatalf("hint %q does not name %s", hint, wantWait)
 				}
 			})
 		}
