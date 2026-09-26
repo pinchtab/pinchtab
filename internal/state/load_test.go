@@ -2,6 +2,7 @@ package state
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -100,5 +101,45 @@ func TestSaveLeavesNoTempFile(t *testing.T) {
 	}
 	if len(list) != 1 || list[0].Name != "session" {
 		t.Errorf("List() = %+v, want a single \"session\" entry", list)
+	}
+}
+
+func TestLoadCorruptPlaintextStateIsNotReportedAsEncrypted(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "qabad.json")
+	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := Load(path, "")
+	if err == nil {
+		t.Fatal("Load(corrupt json) succeeded, want failure")
+	}
+	if !strings.Contains(err.Error(), `"qabad.json" is not valid JSON`) || strings.Contains(err.Error(), "key") {
+		t.Errorf("error = %v, want it to name the file as not valid JSON without mentioning a key", err)
+	}
+}
+
+func TestLoadLegacyEncryptedStateWithoutEncExtension(t *testing.T) {
+	dir := t.TempDir()
+	const key = "legacy-key"
+	saved, err := Save(dir, &StateFile{Name: "legacy"}, key)
+	if err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	legacy := strings.TrimSuffix(saved, ".enc")
+	if err := os.Rename(saved, legacy); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := Load(legacy, ""); err == nil || !strings.Contains(err.Error(), "encryption key is required") {
+		t.Errorf("Load(legacy encrypted, no key) = %v, want it to ask for the key", err)
+	}
+	sf, err := Load(legacy, key)
+	if err != nil {
+		t.Fatalf("Load(legacy encrypted, key) = %v, want success", err)
+	}
+	if sf.Name != "legacy" {
+		t.Errorf("Name = %q, want legacy", sf.Name)
 	}
 }

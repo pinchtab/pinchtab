@@ -19,6 +19,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -200,9 +201,17 @@ func Load(path, encryptionKey string) (*StateFile, error) {
 
 	// The extension records what Save actually did, so trust it over the
 	// caller's key: a plaintext file must still load when a key happens to be
-	// configured. json.Valid also catches encrypted payloads written by older
-	// versions that did not use the .enc extension.
-	if strings.HasSuffix(path, fileExtension(true)) || !json.Valid(data) {
+	// configured. Older versions wrote encrypted payloads under .json; those
+	// raw salt+ciphertext bytes are not UTF-8, which is what separates them
+	// from a corrupt text file.
+	encrypted := strings.HasSuffix(path, fileExtension(true))
+	if !encrypted && !json.Valid(data) {
+		if utf8.Valid(data) {
+			return nil, fmt.Errorf("state file %q is not valid JSON", filepath.Base(path))
+		}
+		encrypted = true
+	}
+	if encrypted {
 		if encryptionKey == "" {
 			return nil, fmt.Errorf("state file is encrypted: an encryption key is required")
 		}
