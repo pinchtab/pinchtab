@@ -6,16 +6,21 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 	goruntime "runtime"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/chromedp/cdproto/browser"
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/chromedp"
 	"github.com/pinchtab/pinchtab/internal/browsers"
 	_ "github.com/pinchtab/pinchtab/internal/browsers/builtin"
 	"github.com/pinchtab/pinchtab/internal/browsers/runtimekit"
 	"github.com/pinchtab/pinchtab/internal/config"
 	"github.com/pinchtab/pinchtab/internal/config/geo"
+	"github.com/pinchtab/pinchtab/internal/security"
 	"github.com/pinchtab/pinchtab/internal/stealth"
 )
 
@@ -46,6 +51,7 @@ type Hooks struct {
 	// many quarantined siblings of that profile survive, newest first, with 0
 	// meaning keep every one.
 	QuarantineCorruptedProfile func(profileDir string, keep int) (string, error)
+	BeforeDownloadCancel       func(guid string)
 }
 
 // InitBrowser initializes a browser for a Bridge instance.
@@ -102,8 +108,101 @@ func InitBrowser(cfg *config.RuntimeConfig, bundle *stealth.Bundle, hooks Hooks)
 		slog.Info("proxy authentication enabled via CDP", "proxy", launchCfg.Proxy.Redacted())
 	}
 
+	if err := applyDownloadPolicy(browserCtx, launchCfg, hooks.BeforeDownloadCancel); err != nil {
+		browserCancel()
+		allocCancel()
+		return nil, nil, nil, nil, stealth.LaunchModeUninitialized, fmt.Errorf("failed to apply download policy: %w", err)
+	}
+
 	slog.Info("browser initialized successfully", "headless", launchCfg.Headless, "profile", launchCfg.ProfileDir)
 	return allocCtx, allocCancel, browserCtx, browserCancel, launchMode, nil
+}
+
+func DownloadsDir(stateDir string) string {
+	return filepath.Join(stateDir, "downloads")
+}
+
+func applyDownloadPolicy(browserCtx context.Context, cfg *config.RuntimeConfig, beforeCancel func(string)) error {
+	c := chromedp.FromContext(browserCtx)
+	if c == nil || c.Browser == nil {
+		return fmt.Errorf("browser session not started")
+	}
+	exec := cdp.WithExecutor(browserCtx, c.Browser)
+	if !cfg.AllowDownload {
+		return browser.SetDownloadBehavior(browser.SetDownloadBehaviorBehaviorDeny).Do(exec)
+	}
+
+	dir := DownloadsDir(cfg.StateDir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	allowed := cfg.DownloadAllowedDomains
+	if len(allowed) == 0 {
+		allowed = cfg.AllowedDomains
+	}
+	guard := &downloadGuard{dir: dir, allowed: allowed, exec: exec, beforeCancel: beforeCancel, disallowed: map[string]bool{}}
+	chromedp.ListenBrowser(browserCtx, guard.onEvent)
+	return browser.SetDownloadBehavior(browser.SetDownloadBehaviorBehaviorAllowAndName).
+		WithDownloadPath(dir).
+		WithEventsEnabled(true).
+		Do(exec)
+}
+
+// downloadGuard cancels page-started downloads from hosts outside the allowlist.
+// allowAndName writes <dir>/<guid> as soon as the download begins and the cancel
+// runs later, so a download that completes first is removed when its terminal
+// progress event arrives.
+type downloadGuard struct {
+	dir          string
+	allowed      []string
+	exec         context.Context
+	beforeCancel func(string)
+
+	mu         sync.Mutex
+	disallowed map[string]bool
+}
+
+func (g *downloadGuard) onEvent(ev any) {
+	switch e := ev.(type) {
+	case *browser.EventDownloadWillBegin:
+		if security.HostAllowed(e.URL, g.allowed) {
+			return
+		}
+		g.mu.Lock()
+		g.disallowed[e.GUID] = true
+		g.mu.Unlock()
+		go g.cancel(e.GUID, e.URL)
+	case *browser.EventDownloadProgress:
+		if e.State == browser.DownloadProgressStateInProgress || !g.isDisallowed(e.GUID) {
+			return
+		}
+		g.removeFile(e.GUID)
+	}
+}
+
+func (g *downloadGuard) cancel(guid, url string) {
+	if g.beforeCancel != nil {
+		g.beforeCancel(guid)
+	}
+	err := browser.CancelDownload(guid).Do(g.exec)
+	slog.Warn("cancelled page-started download outside downloadAllowedDomains", "url", url, "error", err)
+}
+
+func (g *downloadGuard) isDisallowed(guid string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.disallowed[guid]
+}
+
+func (g *downloadGuard) removeFile(guid string) {
+	for _, name := range []string{guid, guid + ".crdownload"} {
+		if err := os.Remove(filepath.Join(g.dir, name)); err != nil && !os.IsNotExist(err) {
+			slog.Warn("remove disallowed download", "path", filepath.Join(g.dir, name), "error", err)
+		}
+	}
+	g.mu.Lock()
+	delete(g.disallowed, guid)
+	g.mu.Unlock()
 }
 
 func effectiveLaunchTarget(cfg *config.RuntimeConfig) (*config.RuntimeConfig, runtimekit.EffectiveBrowser) {
