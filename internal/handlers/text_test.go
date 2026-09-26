@@ -790,8 +790,10 @@ func TestHandleTextTellsAnEmptyElementFromAMissingOne(t *testing.T) {
 	if code, text := read(t, "ref=e0"); code != http.StatusOK || text != "" {
 		t.Errorf("empty element by ref = %d %q, want 200 \"\"", code, text)
 	}
-	if code, text := read(t, "selector=h1"); code != http.StatusOK || text != "Title" {
-		t.Errorf("h1 = %d %q", code, text)
+	for _, sel := range []string{"h1", "text:Title"} {
+		if code, text := read(t, "selector="+url.QueryEscape(sel)); code != http.StatusOK || text != "Title" {
+			t.Errorf("%s = %d %q, want 200 \"Title\"", sel, code, text)
+		}
 	}
 	for _, sel := range []string{"#missing", "//p[@id='missing']", "text:no such words", "ref:e9"} {
 		code, body := read(t, "selector="+url.QueryEscape(sel))
