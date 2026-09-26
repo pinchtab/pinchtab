@@ -117,7 +117,7 @@ func (h *Handlers) respondResolutionFailure(w http.ResponseWriter, status int, e
 		return
 	}
 	if state, ok := errors.AsType[*bridgecdpops.ElementStateError](err); ok {
-		httpx.ErrorCode(w, status, string(state.State), err.Error(), false, nil)
+		elementStateFailure(state, err.Error(), bridge.ActionRequest{}).write(w)
 		return
 	}
 	if code := selectorFailureCode(err); code != "" {

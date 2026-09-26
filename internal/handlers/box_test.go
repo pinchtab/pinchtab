@@ -1,13 +1,19 @@
 package handlers
 
 import (
+	"context"
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/chromedp/chromedp"
 	"github.com/pinchtab/pinchtab/internal/bridge"
 	"github.com/pinchtab/pinchtab/internal/config"
+	"github.com/pinchtab/pinchtab/internal/testbrowser"
 )
 
 func TestHandleGetBox_MissingRef(t *testing.T) {
@@ -113,4 +119,42 @@ type boxMockBridge struct {
 
 func (m *boxMockBridge) GetRefCache(tabID string) *bridge.RefCache {
 	return m.refCache
+}
+
+func TestHandleGetBoxOnAnUnrenderedElementIsNotVisible(t *testing.T) {
+	ctx, cancel := context.WithTimeout(testbrowser.Context(t), 30*time.Second)
+	t.Cleanup(cancel)
+	page := `<div id="shown">here</div><div id="hidden" style="display:none">gone</div>`
+	if err := chromedp.Run(ctx, chromedp.Navigate("data:text/html;base64,"+base64.StdEncoding.EncodeToString([]byte(page))), chromedp.WaitReady("#shown", chromedp.ByID)); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.RuntimeConfig{ActionTimeout: 5 * time.Second, DefaultBrowser: config.BrowserChrome, StateDir: t.TempDir()}
+	b := bridge.New(context.Background(), ctx, cfg)
+	b.RegisterTab("tab-box", ctx)
+	h := New(b, cfg, nil, nil, nil)
+
+	for _, tc := range []struct {
+		selector string
+		status   int
+		want     []string
+	}{
+		{"#hidden", http.StatusUnprocessableEntity, []string{`"code":"not_visible"`, `"retryable":true`, "The element is not rendered. Wait for it to appear (pinchtab wait"}},
+		{"#shown", http.StatusOK, []string{`"width":`}},
+		{"#missing", http.StatusNotFound, []string{`"code":"element_not_found"`}},
+	} {
+		t.Run(tc.selector, func(t *testing.T) {
+			req := httptest.NewRequest("GET", "/tabs/tab-box/box?selector="+url.QueryEscape(tc.selector), nil)
+			req.SetPathValue("id", "tab-box")
+			w := httptest.NewRecorder()
+			h.HandleTabGetBox(w, req)
+			if w.Code != tc.status {
+				t.Fatalf("status %d body %s, want %d", w.Code, w.Body.String(), tc.status)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(w.Body.String(), want) {
+					t.Fatalf("body %s, want it to carry %s", w.Body.String(), want)
+				}
+			}
+		})
+	}
 }

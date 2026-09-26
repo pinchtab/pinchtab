@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/pinchtab/pinchtab/internal/bridge"
+	bridgecdpops "github.com/pinchtab/pinchtab/internal/bridge/cdpops"
 )
 
 type boundingBox struct {
@@ -63,7 +64,8 @@ func (h *Handlers) getElementBox(ctx context.Context, tabID, sel string) (*bound
 
 	box, ok := bridge.ElementBorderBox(ctx, nodeID)
 	if !ok {
-		return nil, fmt.Errorf("element has no box model: %s", sel)
+		return nil, &bridgecdpops.ElementStateError{State: bridgecdpops.ElementNotVisible,
+			Reason: fmt.Sprintf("element %s has no box: it is not rendered", sel)}
 	}
 
 	return &boundingBox{
