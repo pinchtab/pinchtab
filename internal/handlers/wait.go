@@ -159,30 +159,7 @@ func (h *Handlers) handleWaitCore(w http.ResponseWriter, r *http.Request, req wa
 	}
 
 	if mode == "ms" {
-		if _, tabID, err := h.tabContext(r, req.TabID); err == nil && h.refuseIfDialogBlocked(w, tabID) {
-			return
-		}
-		ms := *req.Ms
-		if ms < 0 {
-			ms = 0
-		}
-		if ms > maxFixedWaitMS {
-			ms = maxFixedWaitMS
-		}
-		select {
-		case <-time.After(time.Duration(ms) * time.Millisecond):
-			httpx.JSON(w, 200, waitResponse{
-				Waited:  true,
-				Elapsed: time.Since(start).Milliseconds(),
-				Match:   fmt.Sprintf("%dms", ms),
-			})
-		case <-r.Context().Done():
-			httpx.JSON(w, 200, waitResponse{
-				Waited:  false,
-				Elapsed: time.Since(start).Milliseconds(),
-				Error:   "cancelled",
-			})
-		}
+		h.handleFixedWait(w, r, req, start)
 		return
 	}
 
@@ -191,89 +168,117 @@ func (h *Handlers) handleWaitCore(w http.ResponseWriter, r *http.Request, req wa
 		return
 	}
 
-	timeout := req.resolvedTimeout()
-	tCtx, tCancel := context.WithTimeout(ctx, timeout)
+	tCtx, tCancel := context.WithTimeout(ctx, req.resolvedTimeout())
 	defer tCancel()
 	go httpx.CancelOnClientDone(r.Context(), tCancel)
 
-	var js string
-	var matchLabel string
-
-	switch mode {
-	case "selector":
-		js, matchLabel = buildSelectorJS(req.Selector, req.State)
-	case "text":
-		js = fmt.Sprintf(`document.body && document.body.innerText.includes(%s)`, jsonStr(req.Text))
-		matchLabel = req.Text
-	case "notText":
-		js = fmt.Sprintf(`!document.body || !document.body.innerText.includes(%s)`, jsonStr(req.NotText))
-		matchLabel = "!" + req.NotText
-	case "url":
-		matchLabel = req.URL
-	case "load":
-		canonical, ok := canonicalLoadState(req.Load)
-		if !ok {
-			httpx.Error(w, 400, fmt.Errorf("unsupported load state: %s (supported: ready-state, content-loaded, network-idle)", req.Load))
-			return
-		}
-		matchLabel = canonical
-		switch canonical {
-		case "ready-state":
-			js = `document.readyState === 'complete'`
-		case "content-loaded":
-			js = `document.readyState === 'interactive' || document.readyState === 'complete'`
-		case "network-idle":
-			h.handleNetworkIdleWait(w, tCtx, start, resolvedTabID, req.resolvedIdleFor())
-			return
-		}
-	case "fn":
-		js = fnProbeJS(req.Fn)
-		matchLabel = "fn"
+	if canonical, _ := canonicalLoadState(req.Load); mode == "load" && canonical == "network-idle" {
+		h.handleNetworkIdleWait(w, tCtx, start, resolvedTabID, req.resolvedIdleFor())
+		return
+	}
+	condition, err := h.waitConditionFor(mode, req)
+	if err != nil {
+		httpx.Error(w, 400, err)
+		return
 	}
 
-	var lastFnError string
+	err = pollUntil(tCtx, pollInterval, func() (bool, error) { return condition.probe(tCtx) })
+	switch {
+	case errors.Is(err, bridge.ErrInvalidSelector):
+		respondSelectorFailure(w, err)
+	case errors.Is(err, errInvalidWaitFn):
+		httpx.ErrorCode(w, 400, "invalid_fn", err.Error(), false, nil)
+	case err == nil:
+		httpx.JSON(w, 200, waitResponse{
+			Waited:  true,
+			Elapsed: time.Since(start).Milliseconds(),
+			Match:   condition.label,
+		})
+	default:
+		elapsed := time.Since(start).Milliseconds()
+		httpx.JSON(w, 200, waitResponse{
+			Waited:    false,
+			Elapsed:   elapsed,
+			Error:     fmt.Sprintf("timeout after %dms waiting for %s", elapsed, mode),
+			LastError: condition.lastError,
+		})
+	}
+}
 
-	err := pollUntil(tCtx, pollInterval, func() (bool, error) {
-		if mode == "url" {
+func (h *Handlers) handleFixedWait(w http.ResponseWriter, r *http.Request, req waitRequest, start time.Time) {
+	if _, tabID, err := h.tabContext(r, req.TabID); err == nil && h.refuseIfDialogBlocked(w, tabID) {
+		return
+	}
+	ms := min(max(*req.Ms, 0), maxFixedWaitMS)
+	select {
+	case <-time.After(time.Duration(ms) * time.Millisecond):
+		httpx.JSON(w, 200, waitResponse{
+			Waited:  true,
+			Elapsed: time.Since(start).Milliseconds(),
+			Match:   fmt.Sprintf("%dms", ms),
+		})
+	case <-r.Context().Done():
+		httpx.JSON(w, 200, waitResponse{
+			Waited:  false,
+			Elapsed: time.Since(start).Milliseconds(),
+			Error:   "cancelled",
+		})
+	}
+}
+
+type waitCondition struct {
+	label     string
+	probe     func(ctx context.Context) (bool, error)
+	lastError string
+}
+
+func (h *Handlers) waitConditionFor(mode string, req waitRequest) (*waitCondition, error) {
+	condition := &waitCondition{}
+	switch mode {
+	case "selector":
+		js, label := buildSelectorJS(req.Selector, req.State)
+		condition.label = label
+		condition.probe = func(ctx context.Context) (bool, error) { return h.probeWaitSelector(ctx, js) }
+	case "text":
+		condition.label = req.Text
+		condition.probe = h.waitForTruthyJS(fmt.Sprintf(`document.body && document.body.innerText.includes(%s)`, jsonStr(req.Text)))
+	case "notText":
+		condition.label = "!" + req.NotText
+		condition.probe = h.waitForTruthyJS(fmt.Sprintf(`!document.body || !document.body.innerText.includes(%s)`, jsonStr(req.NotText)))
+	case "url":
+		condition.label = req.URL
+		condition.probe = func(ctx context.Context) (bool, error) {
 			var href string
-			if evalErr := h.Bridge.Evaluate(tCtx, "window.location.href", &href, bridge.EvalOpts{}); evalErr != nil {
+			if err := h.Bridge.Evaluate(ctx, "window.location.href", &href, bridge.EvalOpts{}); err != nil {
 				return false, nil
 			}
 			return matchURLPattern(req.URL, href), nil
 		}
-		if mode == "selector" {
-			return h.probeWaitSelector(tCtx, js)
+	case "load":
+		canonical, ok := canonicalLoadState(req.Load)
+		if !ok {
+			return nil, fmt.Errorf("unsupported load state: %s (supported: ready-state, content-loaded, network-idle)", req.Load)
 		}
-		if mode == "fn" {
-			return h.probeWaitFn(tCtx, js, &lastFnError)
+		condition.label = canonical
+		js := `document.readyState === 'complete'`
+		if canonical == "content-loaded" {
+			js = `document.readyState === 'interactive' || document.readyState === 'complete'`
 		}
+		condition.probe = h.waitForTruthyJS(js)
+	case "fn":
+		js := fnProbeJS(req.Fn)
+		condition.label = "fn"
+		condition.probe = func(ctx context.Context) (bool, error) { return h.probeWaitFn(ctx, js, &condition.lastError) }
+	}
+	return condition, nil
+}
+
+func (h *Handlers) waitForTruthyJS(js string) func(ctx context.Context) (bool, error) {
+	return func(ctx context.Context) (bool, error) {
 		var result bool
-		evalErr := h.Bridge.Evaluate(tCtx, js, &result, bridge.EvalOpts{})
-		return evalErr == nil && result, nil
-	})
-	if errors.Is(err, bridge.ErrInvalidSelector) {
-		respondSelectorFailure(w, err)
-		return
+		err := h.Bridge.Evaluate(ctx, js, &result, bridge.EvalOpts{})
+		return err == nil && result, nil
 	}
-	if errors.Is(err, errInvalidWaitFn) {
-		httpx.ErrorCode(w, 400, "invalid_fn", err.Error(), false, nil)
-		return
-	}
-	if err == nil {
-		httpx.JSON(w, 200, waitResponse{
-			Waited:  true,
-			Elapsed: time.Since(start).Milliseconds(),
-			Match:   matchLabel,
-		})
-		return
-	}
-	elapsed := time.Since(start).Milliseconds()
-	httpx.JSON(w, 200, waitResponse{
-		Waited:    false,
-		Elapsed:   elapsed,
-		Error:     fmt.Sprintf("timeout after %dms waiting for %s", elapsed, mode),
-		LastError: lastFnError,
-	})
 }
 
 // handleNetworkIdleWait polls the per-tab network monitor until in-flight
