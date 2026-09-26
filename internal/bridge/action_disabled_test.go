@@ -48,6 +48,7 @@ func disabledControlsTab(t *testing.T) context.Context {
 func TestEveryVerbRefusesADisabledControlUntouched(t *testing.T) {
 	ctx := disabledControlsTab(t)
 	b := &Bridge{}
+	humanize := true
 	tests := []struct {
 		name    string
 		element string
@@ -58,6 +59,18 @@ func TestEveryVerbRefusesADisabledControlUntouched(t *testing.T) {
 		}},
 		{"click", "button#b", func() (map[string]any, error) {
 			return b.actionClick(ctx, ActionRequest{Kind: "click", Selector: "#b"})
+		}},
+		{"humanized click", "button#b", func() (map[string]any, error) {
+			return b.actionClick(ctx, ActionRequest{Kind: "click", Selector: "#b", Humanize: &humanize})
+		}},
+		{"click mode=dom", "button#b", func() (map[string]any, error) {
+			return b.actionClick(ctx, ActionRequest{Kind: "click", Selector: "#b", Mode: "dom"})
+		}},
+		{"click mode=dispatch", "button#b", func() (map[string]any, error) {
+			return b.actionClick(ctx, ActionRequest{Kind: "click", Selector: "#b", Mode: "dispatch"})
+		}},
+		{"click submit", "button#b", func() (map[string]any, error) {
+			return b.actionClick(ctx, ActionRequest{Kind: "click", Selector: "#b", Submit: true})
 		}},
 		{"check", "input#c", func() (map[string]any, error) {
 			return b.actionCheck(ctx, ActionRequest{Kind: "check", Selector: "#c"})
@@ -126,4 +139,11 @@ func TestVerbsOnEnabledControlsStillAct(t *testing.T) {
 	if !acted {
 		t.Error("an enabled control did not take its action")
 	}
+}
+
+func stubEnabledClickTarget(t *testing.T) {
+	t.Helper()
+	orig := refuseDisabledAction
+	refuseDisabledAction = func(context.Context, int64) error { return nil }
+	t.Cleanup(func() { refuseDisabledAction = orig })
 }

@@ -340,9 +340,6 @@ func ClickByCoordinate(ctx context.Context, x, y float64, modifiers int) error {
 }
 
 func ClickByNodeID(ctx context.Context, nodeID int64) error {
-	if err := RefuseDisabled(ctx, nodeID); err != nil {
-		return err
-	}
 	x, y, err := PointerPointForNode(ctx, nodeID, true)
 	if err != nil {
 		return err

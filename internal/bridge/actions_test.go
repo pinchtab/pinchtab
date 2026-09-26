@@ -457,6 +457,7 @@ func TestExecuteAction_ClickRejectsModeAndEffectiveHumanizeTogether(t *testing.T
 }
 
 func TestExecuteAction_ClickModeAllowedWhenHumanizeOverrideDisablesDefault(t *testing.T) {
+	stubEnabledClickTarget(t)
 	origJSClick := jsClickByBackendNodeAction
 	t.Cleanup(func() {
 		jsClickByBackendNodeAction = origJSClick
@@ -525,6 +526,7 @@ func TestClickAction_HumanizeOptInUsesHumanizedPath(t *testing.T) {
 }
 
 func TestClickAction_HumanizedDialogActionArmsAutoHandler(t *testing.T) {
+	stubEnabledClickTarget(t)
 	origClickElement := clickElementAction
 	t.Cleanup(func() {
 		clickElementAction = origClickElement
@@ -682,6 +684,7 @@ func TestClickByNodeIDWithJSFallback_SkipsFallbackOnCancelledCtx(t *testing.T) {
 }
 
 func TestClickSubmitUsesOneJSTransactionWithoutFallback(t *testing.T) {
+	stubEnabledClickTarget(t)
 	origJS := jsClickByBackendNodeAction
 	origTrusted := clickByNodeIDAction
 	origFlyout := clickFloatingFlyoutItemAction

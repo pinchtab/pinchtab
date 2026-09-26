@@ -11,6 +11,7 @@ import (
 	"github.com/chromedp/cdproto/dom"
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
+	bridgecdpops "github.com/pinchtab/pinchtab/internal/bridge/cdpops"
 )
 
 var scrollByCoordinateAction = ScrollByCoordinate
@@ -19,6 +20,7 @@ var mouseDownByCoordinateAction = MouseDownByCoordinate
 var mouseUpByCoordinateAction = MouseUpByCoordinate
 var clickByCoordinateAction = ClickByCoordinate
 var clickElementAction = ClickElement
+var refuseDisabledAction = bridgecdpops.RefuseDisabled
 var hoverElementAction = HoverElement
 var hoverCoordinateAction = Hover
 var clickByNodeIDAction = ClickByNodeID
@@ -254,6 +256,17 @@ func scaleScreencastCoords(ctx context.Context, req *ActionRequest) {
 	req.Y = req.Y * vh / req.FrameH
 }
 
+func clickTargetNode(ctx context.Context, req ActionRequest) (int64, error) {
+	if req.Selector != "" && (!req.Submit || req.NodeID <= 0) {
+		node, err := firstNodeBySelector(ctx, req.Selector)
+		if err != nil {
+			return 0, err
+		}
+		return int64(node.BackendNodeID), nil
+	}
+	return req.NodeID, nil
+}
+
 func (b *Bridge) actionClick(ctx context.Context, req ActionRequest) (result map[string]any, err error) {
 	scaleScreencastCoords(ctx, &req)
 	if !req.Submit && b.effectiveHumanize(req) {
@@ -287,50 +300,36 @@ func (b *Bridge) actionClick(ctx context.Context, req ActionRequest) (result map
 
 	// Run click in goroutine so we can poll for dialogs
 	go func() {
-		var err error
 		if auto != nil {
 			auto.prepareWindowOpenCapture(clickCtx)
 		}
-		if req.Submit {
-			nodeID := req.NodeID
-			if nodeID == 0 && req.Selector != "" {
-				node, nodeErr := firstNodeBySelector(clickCtx, req.Selector)
-				if nodeErr != nil {
-					resultCh <- clickResult{err: nodeErr}
-					return
-				}
-				nodeID = int64(node.BackendNodeID)
-			}
-			if nodeID <= 0 {
-				resultCh <- clickResult{err: fmt.Errorf("click submit requires a selector, ref, or nodeId")}
+		nodeID, err := clickTargetNode(clickCtx, req)
+		if err != nil {
+			resultCh <- clickResult{err: err}
+			return
+		}
+		if nodeID > 0 {
+			if err := refuseDisabledAction(clickCtx, nodeID); err != nil {
+				resultCh <- clickResult{err: err}
 				return
 			}
 			if auto != nil {
 				auto.prepareNode(clickCtx, nodeID)
 			}
+		}
+		switch {
+		case req.Submit && nodeID <= 0:
+			err = fmt.Errorf("click submit requires a selector, ref, or nodeId")
+		case req.Submit:
 			// One DOM click only. In particular, do not use the trusted-click
 			// timeout fallback: its second dispatch can double-submit a slow SPA.
 			err = jsClickByBackendNodeAction(clickCtx, nodeID)
-		} else if req.Selector != "" {
-			node, nodeErr := firstNodeBySelector(clickCtx, req.Selector)
-			if nodeErr != nil {
-				resultCh <- clickResult{err: nodeErr}
-				return
-			}
-			if auto != nil {
-				auto.prepareNode(clickCtx, int64(node.BackendNodeID))
-			}
-			err = clickByNodeIDWithMode(clickCtx, int64(node.BackendNodeID), req.Mode)
-		} else if req.NodeID > 0 {
-			if auto != nil {
-				auto.prepareNode(clickCtx, req.NodeID)
-			}
-			err = clickByNodeIDWithMode(clickCtx, req.NodeID, req.Mode)
-		} else if req.HasXY {
+		case nodeID > 0:
+			err = clickByNodeIDWithMode(clickCtx, nodeID, req.Mode)
+		case req.HasXY:
 			err = clickByCoordinateAction(clickCtx, req.X, req.Y, req.Modifiers)
-		} else {
-			resultCh <- clickResult{err: NewInvalidActionRequestError("need selector, ref, nodeId, or x/y coordinates")}
-			return
+		default:
+			err = NewInvalidActionRequestError("need selector, ref, nodeId, or x/y coordinates")
 		}
 		resultCh <- clickResult{err: err}
 	}()
@@ -754,6 +753,9 @@ func (b *Bridge) actionHumanizedClick(ctx context.Context, req ActionRequest) (r
 		}
 	default:
 		return nil, NewInvalidActionRequestError("need selector, ref, or nodeId")
+	}
+	if err := refuseDisabledAction(ctx, int64(backendNodeID)); err != nil {
+		return nil, err
 	}
 
 	// If the caller expects this click to open a native JS dialog, arm a
