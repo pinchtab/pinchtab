@@ -241,8 +241,10 @@ func fill(el dom.Element, text string) error {
 	switch strings.ToLower(el.TagName()) {
 	case "input":
 		input, ok := el.(html.HTMLInputElement)
-		if !ok || !elementstate.IsTextLikeInputType(input.Type()) {
-			return elementstate.RefuseFill(describeElement(el), inputType(el))
+		attribute, _ := el.GetAttribute("type")
+		inputType := elementstate.ReflectedInputType(attribute)
+		if !ok || !elementstate.IsTextLikeInputType(inputType) {
+			return elementstate.RefuseFill(describeElement(el), inputType)
 		}
 		input.SetValue(text)
 		return nil
@@ -257,13 +259,6 @@ func fill(el dom.Element, text string) error {
 		return nil
 	}
 	return elementstate.RefuseFill(describeElement(el), "")
-}
-
-func inputType(el dom.Element) string {
-	if t, _ := el.GetAttribute("type"); t != "" {
-		return strings.ToLower(t)
-	}
-	return "text"
 }
 
 func describeElement(el dom.Element) string {

@@ -68,3 +68,13 @@ func TestStatesAreDocumentedWithTheirRemedy(t *testing.T) {
 		}
 	}
 }
+
+func TestReflectedInputTypeReadsLikeABrowser(t *testing.T) {
+	for attribute, want := range map[string]string{
+		"": "text", "bogus": "text", "EMAIL": "email", " Checkbox ": "checkbox", "file": "file",
+	} {
+		if got := ReflectedInputType(attribute); got != want {
+			t.Errorf("ReflectedInputType(%q) = %q, want %q", attribute, got, want)
+		}
+	}
+}

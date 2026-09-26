@@ -473,7 +473,7 @@ func TestStaticBrowser_SelfClosingScriptStripped(t *testing.T) {
 }
 
 const fillPage = `<html><body>
-<input id="name" type="text"><input id="plain"><input id="cb" type="checkbox"><input id="r" type="radio">
+<input id="name" type="text"><input id="plain"><input id="bogus" type="bogus"><input id="shout" type="EMAIL"><input id="cb" type="checkbox"><input id="r" type="radio">
 <input id="f" type="file"><button id="go">Go</button><textarea id="bio"></textarea>
 <select id="size"><option value="s">Small</option><option value="l">Large</option></select>
 <div id="note" contenteditable="true"></div>
@@ -501,7 +501,7 @@ func TestStaticBrowserTypeFillsOnlyWhatTheBridgeFills(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, id := range []string{"name", "plain", "bio", "note"} {
+	for _, id := range []string{"name", "plain", "bogus", "shout", "bio", "note"} {
 		if err := typeByID(t, lite, id, "hello"); err != nil {
 			t.Errorf("Type #%s: %v, want it filled", id, err)
 		}

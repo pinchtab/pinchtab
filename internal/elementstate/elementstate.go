@@ -6,6 +6,7 @@ package elementstate
 import (
 	"fmt"
 	"slices"
+	"strings"
 )
 
 type State string
@@ -54,6 +55,18 @@ func (e *Error) Error() string {
 }
 
 var TextLikeInputTypes = []string{"text", "search", "email", "url", "tel", "password", "number", "date", "time", "datetime-local", "month", "week"}
+
+var htmlInputTypes = []string{"button", "checkbox", "color", "date", "datetime-local", "email", "file", "hidden", "image", "month", "number", "password", "radio", "range", "reset", "search", "submit", "tel", "text", "time", "url", "week"}
+
+// ReflectedInputType is the type a browser reports for a type attribute: lower
+// case, and "text" for a missing or unknown value.
+func ReflectedInputType(attribute string) string {
+	inputType := strings.ToLower(strings.TrimSpace(attribute))
+	if !slices.Contains(htmlInputTypes, inputType) {
+		return "text"
+	}
+	return inputType
+}
 
 func IsTextLikeInputType(inputType string) bool {
 	return slices.Contains(TextLikeInputTypes, inputType)
