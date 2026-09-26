@@ -37,6 +37,7 @@ const (
 	ElementNotEditable  ElementState = "not_editable"
 	ElementNotVisible   ElementState = "not_visible"
 	ElementNotFocusable ElementState = "not_focusable"
+	ElementNotSelect    ElementState = "not_a_select"
 )
 
 // ElementStateError reports an element that cannot take an action because of
@@ -152,132 +153,96 @@ func resolveNodeObjectID(ctx context.Context, nodeID int64) (string, error) {
 	return resolved.Object.ObjectID, nil
 }
 
-// SelectByNodeID sets the value of a <select> element, with a forgiving
-// lookup. Strategies are tried in order; the first match wins:
-//
-//  1. Exact `<option value="...">` attribute.
-//  2. Exact (trimmed) visible text.
-//  3. Case-insensitive trimmed visible text.
-//  4. Case-insensitive substring of visible text (last resort).
-//
-// This lets callers pass whatever they have — the canonical `value` attr
-// ("uk"), the visible text they see in a snapshot ("United Kingdom"), or an
-// obvious shorthand ("Dark" → "Dark Mode"). The substring strategy is
-// deliberately permissive; if multiple options share a prefix the first one
-// in document order wins, so prefer exact forms when disambiguation matters.
-//
-// When the element isn't a <select> (no `.options` collection), behavior
-// degrades to the original "set .value directly" path — preserves backward
-// compatibility for anyone using this helper on a plain input or custom
-// element.
-//
-// Returns an error when none of the three match strategies find an option on
-// a <select> element; the error enumerates available values + texts to make
-// the failure actionable.
-func SelectByNodeID(ctx context.Context, nodeID int64, value string) error {
-	return chromedp.Run(ctx,
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			return chromedp.FromContext(ctx).Target.Execute(ctx, "DOM.focus", map[string]any{"backendNodeId": nodeID}, nil)
-		}),
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			objectID, err := resolveNodeObjectID(ctx, nodeID)
-			if err != nil {
-				return err
+// SelectByNodeID picks the <select> option matching value by, in order: exact
+// value attribute, exact trimmed text, case-insensitive text, case-insensitive
+// substring of text (first match wins). It answers how the option matched. A
+// miss carries every option; an element that is not a <select> is refused
+// untouched, since setting .value on an input or a custom dropdown either acts
+// as fill or does nothing while reporting success.
+func SelectByNodeID(ctx context.Context, nodeID int64, value string) (string, error) {
+	var matchedBy string
+	err := chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
+		objectID, err := resolveNodeObjectID(ctx, nodeID)
+		if err != nil {
+			return err
+		}
+		js := `function(v) {
+			var describe = this.tagName.toLowerCase() + (this.id ? '#' + this.id : '');
+			if (!(this instanceof this.ownerDocument.defaultView.HTMLSelectElement)) {
+				return { ok: false, notSelect: true, element: describe };
 			}
-			// Return a structured object so the caller can inspect (a) the match
-			// strategy used and (b) the effective option value that was applied.
-			js := `function(v) {
-				var opts = this.options ? Array.from(this.options) : null;
-				if (!opts) {
-					// Not a <select>; preserve legacy behavior.
-					this.value = v;
-					this.dispatchEvent(new Event('input', {bubbles: true}));
-					this.dispatchEvent(new Event('change', {bubbles: true}));
-					return { ok: true, matchedBy: "legacy", value: v };
-				}
-				var target = String(v);
-				var trimmed = target.trim();
-				var lower = trimmed.toLowerCase();
-				var match = null, matchedBy = "";
-				// 1. Exact value attribute (the canonical form).
+			this.focus();
+			var opts = Array.from(this.options);
+			var target = String(v);
+			var trimmed = target.trim();
+			var lower = trimmed.toLowerCase();
+			var match = null, matchedBy = "";
+			for (var i = 0; i < opts.length; i++) {
+				if (opts[i].value === target) { match = opts[i]; matchedBy = "value"; break; }
+			}
+			if (!match) {
 				for (var i = 0; i < opts.length; i++) {
-					if (opts[i].value === target) { match = opts[i]; matchedBy = "value"; break; }
+					if ((opts[i].text || "").trim() === trimmed) { match = opts[i]; matchedBy = "text"; break; }
 				}
-				// 2. Exact (trimmed) visible text.
-				if (!match) {
-					for (var i = 0; i < opts.length; i++) {
-						if ((opts[i].text || "").trim() === trimmed) { match = opts[i]; matchedBy = "text"; break; }
-					}
+			}
+			if (!match) {
+				for (var i = 0; i < opts.length; i++) {
+					if ((opts[i].text || "").trim().toLowerCase() === lower) { match = opts[i]; matchedBy = "text-ci"; break; }
 				}
-				// 3. Case-insensitive (trimmed) visible text.
-				if (!match) {
-					for (var i = 0; i < opts.length; i++) {
-						if ((opts[i].text || "").trim().toLowerCase() === lower) { match = opts[i]; matchedBy = "text-ci"; break; }
-					}
+			}
+			if (!match && lower.length > 0) {
+				for (var i = 0; i < opts.length; i++) {
+					if ((opts[i].text || "").trim().toLowerCase().indexOf(lower) !== -1) { match = opts[i]; matchedBy = "text-contains"; break; }
 				}
-				// 4. Case-insensitive substring of visible text (last resort).
-				//    First match wins, so the user should prefer exact forms
-				//    when options share a common prefix. This rescues natural
-				//    shorthand like "Dark" matching the option "Dark Mode".
-				if (!match && lower.length > 0) {
-					for (var i = 0; i < opts.length; i++) {
-						if ((opts[i].text || "").trim().toLowerCase().indexOf(lower) !== -1) { match = opts[i]; matchedBy = "text-contains"; break; }
-					}
-				}
-				if (!match) {
-					return {
-						ok: false,
-						error: "no option matched " + JSON.stringify(v) + " by value or visible text",
-						available: opts.map(function (o) { return { value: o.value, text: (o.text || "").trim() }; })
-					};
-				}
-				this.value = match.value;
-				this.dispatchEvent(new Event('input', {bubbles: true}));
-				this.dispatchEvent(new Event('change', {bubbles: true}));
-				return { ok: true, matchedBy: matchedBy, value: match.value, text: (match.text || "").trim() };
-			}`
-			var callResult json.RawMessage
-			if err := chromedp.FromContext(ctx).Target.Execute(ctx, "Runtime.callFunctionOn", map[string]any{
-				"functionDeclaration": js,
-				"objectId":            objectID,
-				"arguments":           []map[string]any{{"value": value}},
-				"returnByValue":       true,
-			}, &callResult); err != nil {
-				return err
 			}
-			var cr struct {
-				Result struct {
-					Value json.RawMessage `json:"value"`
-				} `json:"result"`
+			if (!match) {
+				return {
+					ok: false,
+					available: opts.map(function (o) { return { value: o.value, text: (o.text || "").trim() }; })
+				};
 			}
-			if err := json.Unmarshal(callResult, &cr); err != nil {
-				return err
-			}
-			var outcome struct {
-				OK        bool   `json:"ok"`
-				Error     string `json:"error"`
-				MatchedBy string `json:"matchedBy"`
-				Available []struct {
-					Value string `json:"value"`
-					Text  string `json:"text"`
-				} `json:"available"`
-			}
-			if err := json.Unmarshal(cr.Result.Value, &outcome); err != nil {
-				// Callers that use this helper on non-JSON-serializable
-				// outcomes (shouldn't happen given the JS above) get the raw
-				// error surfaced instead of a silent success.
-				return fmt.Errorf("parse select result: %w", err)
-			}
-			if !outcome.OK {
-				available := make([]SelectOption, len(outcome.Available))
-				for i, o := range outcome.Available {
-					available[i] = SelectOption{Value: o.Value, Text: o.Text}
-				}
-				return &NoOptionMatchError{Value: value, Available: available}
-			}
-			return nil
-		}),
-	)
+			this.value = match.value;
+			this.dispatchEvent(new Event('input', {bubbles: true}));
+			this.dispatchEvent(new Event('change', {bubbles: true}));
+			return { ok: true, matchedBy: matchedBy };
+		}`
+		var callResult json.RawMessage
+		if err := chromedp.FromContext(ctx).Target.Execute(ctx, "Runtime.callFunctionOn", map[string]any{
+			"functionDeclaration": js,
+			"objectId":            objectID,
+			"arguments":           []map[string]any{{"value": value}},
+			"returnByValue":       true,
+		}, &callResult); err != nil {
+			return err
+		}
+		var cr struct {
+			Result struct {
+				Value json.RawMessage `json:"value"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal(callResult, &cr); err != nil {
+			return err
+		}
+		var outcome struct {
+			OK        bool           `json:"ok"`
+			NotSelect bool           `json:"notSelect"`
+			Element   string         `json:"element"`
+			MatchedBy string         `json:"matchedBy"`
+			Available []SelectOption `json:"available"`
+		}
+		if err := json.Unmarshal(cr.Result.Value, &outcome); err != nil {
+			return fmt.Errorf("parse select result: %w", err)
+		}
+		if outcome.NotSelect {
+			return &ElementStateError{State: ElementNotSelect, Element: outcome.Element, Reason: "is not a <select>"}
+		}
+		if !outcome.OK {
+			return &NoOptionMatchError{Value: value, Available: outcome.Available}
+		}
+		matchedBy = outcome.MatchedBy
+		return nil
+	}))
+	return matchedBy, err
 }
 
 // ReadInputValue reads back the effective value of an input element, or the

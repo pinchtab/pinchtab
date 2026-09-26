@@ -78,20 +78,22 @@ func (b *Bridge) actionSelect(ctx context.Context, req ActionRequest) (map[strin
 	if !supplied {
 		return nil, fmt.Errorf(`select requires "value" (or "text"); send "value": "" to select an empty-valued option`)
 	}
-	// Both paths route through SelectByNodeID so they share its
-	// value-then-text match fallback. This lets callers pass either the
-	// `<option value="...">` attribute or the option's visible text.
-	if req.NodeID > 0 {
-		return map[string]any{"selected": val}, SelectByNodeID(ctx, req.NodeID, val)
-	}
-	if req.Selector != "" {
+	nodeID := req.NodeID
+	if nodeID <= 0 {
+		if req.Selector == "" {
+			return nil, NewInvalidActionRequestError("need selector or ref")
+		}
 		node, err := firstNodeBySelector(ctx, req.Selector)
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"selected": val}, SelectByNodeID(ctx, int64(node.BackendNodeID), val)
+		nodeID = int64(node.BackendNodeID)
 	}
-	return nil, NewInvalidActionRequestError("need selector or ref")
+	matchedBy, err := SelectByNodeID(ctx, nodeID, val)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"selected": val, "matchedBy": matchedBy}, nil
 }
 
 func (b *Bridge) actionCheck(ctx context.Context, req ActionRequest) (map[string]any, error) {

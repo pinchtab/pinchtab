@@ -139,7 +139,7 @@ func FillByNodeID(ctx context.Context, nodeID int64, value string) error {
 	return bridgecdpops.FillByNodeID(ctx, nodeID, value)
 }
 
-func SelectByNodeID(ctx context.Context, nodeID int64, value string) error {
+func SelectByNodeID(ctx context.Context, nodeID int64, value string) (string, error) {
 	return bridgecdpops.SelectByNodeID(ctx, nodeID, value)
 }
 

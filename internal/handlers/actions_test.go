@@ -1443,6 +1443,8 @@ func TestClassifyActionErrorGivesEveryBranchItsWireShape(t *testing.T) {
 			wantStatus: 422, wantCode: "option_not_found", wantDetails: map[string]any{"available": options, "hint": availableOptionsHint(options)}},
 		{name: "not fillable", err: &bridgecdpops.ElementStateError{State: bridgecdpops.ElementNotFillable, Element: "div#plain"}, req: bridge.ActionRequest{Kind: "fill"},
 			wantStatus: 422, wantCode: "not_fillable", wantDetails: map[string]any{"element": "div#plain"}},
+		{name: "not a select", err: &bridgecdpops.ElementStateError{State: bridgecdpops.ElementNotSelect, Element: "input#q"}, req: bridge.ActionRequest{Kind: "select"},
+			wantStatus: 422, wantCode: "not_a_select", wantDetails: map[string]any{"element": "input#q", "hint": "custom dropdown: click the combobox, then click the option (or use fill for text inputs)"}},
 		{name: "not checkable", err: &bridgecdpops.ElementStateError{State: bridgecdpops.ElementNotCheckable}, req: bridge.ActionRequest{Kind: "check"},
 			wantStatus: 422, wantCode: "not_checkable"},
 		{name: "not editable", err: &bridgecdpops.ElementStateError{State: bridgecdpops.ElementNotEditable, Element: "input#dis"}, req: bridge.ActionRequest{Kind: "fill"},

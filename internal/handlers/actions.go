@@ -196,6 +196,8 @@ func elementStateFailure(err *bridgecdpops.ElementStateError, message string, re
 	case bridgecdpops.ElementNotVisible:
 		retryable = true
 		details["hint"] = fmt.Sprintf("The element is not rendered. Wait for it to appear (pinchtab wait %s), then retry.", waitTarget(req))
+	case bridgecdpops.ElementNotSelect:
+		details["hint"] = "custom dropdown: click the combobox, then click the option (or use fill for text inputs)"
 	}
 	if len(details) == 0 {
 		details = nil
