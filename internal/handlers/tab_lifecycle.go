@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -19,15 +18,16 @@ type browserContextTabCreator interface {
 	CreateTabInBrowserContext(url, browserContextID string) (string, context.Context, context.CancelFunc, error)
 }
 
+type tabLifecycleRequest struct {
+	Action           string `json:"action"`
+	TabID            string `json:"tabId"`
+	URL              string `json:"url"`
+	BrowserContextID string `json:"browserContextId"`
+}
+
 func (h *Handlers) HandleTab(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Action           string `json:"action"`
-		TabID            string `json:"tabId"`
-		URL              string `json:"url"`
-		BrowserContextID string `json:"browserContextId"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodySize)).Decode(&req); err != nil {
-		httpx.Error(w, 400, fmt.Errorf("decode: %w", err))
+	req, ok := decodeJSONBody[tabLifecycleRequest](w, r)
+	if !ok {
 		return
 	}
 

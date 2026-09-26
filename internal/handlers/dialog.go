@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 
@@ -14,14 +13,15 @@ import (
 // HandleDialog handles the current JavaScript dialog (accept/dismiss).
 //
 // @Endpoint POST /dialog
+type dialogRequest struct {
+	TabID  string  `json:"tabId"`
+	Action string  `json:"action"`
+	Text   *string `json:"text"`
+}
+
 func (h *Handlers) HandleDialog(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		TabID  string  `json:"tabId"`
-		Action string  `json:"action"`
-		Text   *string `json:"text"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodySize)).Decode(&req); err != nil {
-		httpx.Error(w, 400, fmt.Errorf("decode: %w", err))
+	req, ok := decodeJSONBody[dialogRequest](w, r)
+	if !ok {
 		return
 	}
 	if req.Action == "" {

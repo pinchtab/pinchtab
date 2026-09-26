@@ -85,11 +85,8 @@ func (h *Handlers) HandleClipboardWrite(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	var req clipboardRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodySize))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil {
-		httpx.Error(w, http.StatusBadRequest, fmt.Errorf("decode: %w", err))
+	req, ok := decodeStrictJSONBody[clipboardRequest](w, r)
+	if !ok {
 		return
 	}
 	if req.Text == nil {

@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -21,19 +20,20 @@ func (h *Handlers) evaluateEnabled() bool {
 // HandleEvaluate runs JavaScript in the current tab.
 //
 // @Endpoint POST /evaluate
+type evaluateRequest struct {
+	TabID        string `json:"tabId"`
+	Expression   string `json:"expression"`
+	AwaitPromise bool   `json:"awaitPromise"`
+}
+
 func (h *Handlers) HandleEvaluate(w http.ResponseWriter, r *http.Request) {
 	if !h.evaluateEnabled() {
 		h.writeCapabilityDisabled(w, routes.CapEvaluate)
 		return
 	}
 
-	var req struct {
-		TabID        string `json:"tabId"`
-		Expression   string `json:"expression"`
-		AwaitPromise bool   `json:"awaitPromise"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodySize)).Decode(&req); err != nil {
-		httpx.Error(w, 400, fmt.Errorf("decode: %w", err))
+	req, ok := decodeJSONBody[evaluateRequest](w, r)
+	if !ok {
 		return
 	}
 	if req.Expression == "" {

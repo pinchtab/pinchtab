@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -101,11 +100,7 @@ func decodeNavigateRequest(w http.ResponseWriter, r *http.Request) (navigateRequ
 		}
 		return req, true
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodySize)).Decode(&req); err != nil {
-		httpx.Error(w, 400, fmt.Errorf("decode: %w", err))
-		return navigateRequest{}, false
-	}
-	return req, true
+	return decodeJSONBody[navigateRequest](w, r)
 }
 
 // navTargets carries the SSRF-validated navigate target and the trusted-proxy

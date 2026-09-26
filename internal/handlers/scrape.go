@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -45,9 +44,8 @@ type scrapeRequest struct {
 
 // @Endpoint POST /scrape
 func (h *Handlers) HandleScrape(w http.ResponseWriter, r *http.Request) {
-	var req scrapeRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodySize)).Decode(&req); err != nil {
-		httpx.Error(w, 400, fmt.Errorf("decode: %w", err))
+	req, ok := decodeJSONBody[scrapeRequest](w, r)
+	if !ok {
 		return
 	}
 	req.URL = strings.TrimSpace(req.URL)
