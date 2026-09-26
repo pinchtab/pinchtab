@@ -117,7 +117,7 @@ All element-action tools accept the unified `selector`, its deprecated aliases `
 
 | Tool | Class | Key Parameters | Notes |
 | --- | --- | --- | --- |
-| `pinchtab_wait` | read-only | `for` required, `value` required, `timeoutMs`, `state`, `tabId`, `browser` | One wait tool: `for` names the condition and `value` carries it. `timeoutMs` bounds a browser-backed condition (default 10000, max 30000); `timeout` is its deprecated alias. `for=ms` is a fixed-duration wait capped at 30000 ms; `selector` waits for an element (`state` is `visible` (default) or `hidden`); `text` waits for body text; `url` is a URL glob match; `load` is `ready-state` (`readyState=complete`), `content-loaded` (`readyState` in `{interactive, complete}`), or `network-idle` (0 in-flight requests for 500 ms); `function` waits for a JS expression to become truthy |
+| `pinchtab_wait` | destructive | `for` required, `value` required, `timeoutMs`, `state`, `tabId`, `browser` | One wait tool: `for` names the condition and `value` carries it. `timeoutMs` bounds a browser-backed condition (default 10000, max 30000); `timeout` is its deprecated alias. `for=ms` is a fixed-duration wait capped at 30000 ms; `selector` waits for an element (`state` is `visible` (default) or `hidden`); `text` waits for body text; `url` is a URL glob match; `load` is `ready-state` (`readyState=complete`), `content-loaded` (`readyState` in `{interactive, complete}`), or `network-idle` (0 in-flight requests for 500 ms); `function` waits for a JS expression to become truthy. Destructive because `for=function` evaluates the expression in the page, behind the same `security.allowEvaluate` gate as `pinchtab_eval` |
 
 ## Network
 

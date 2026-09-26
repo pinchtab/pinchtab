@@ -40,6 +40,7 @@ func TestToolsListAdvertisesEachToolsClass(t *testing.T) {
 		"pinchtab_navigate":  {readOnly: false, destructive: false},
 		"pinchtab_click":     {readOnly: false, destructive: true},
 		"pinchtab_close_tab": {readOnly: false, destructive: true},
+		"pinchtab_wait":      {readOnly: false, destructive: true},
 	}
 	seen := 0
 	for _, tool := range listed.Result.Tools {

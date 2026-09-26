@@ -33,7 +33,6 @@ var toolClasses = map[string]toolClass{
 	"pinchtab_memory_compare":   readOnlyTool,
 	"pinchtab_handoff_status":   readOnlyTool,
 	"pinchtab_extract":          readOnlyTool,
-	"pinchtab_wait":             readOnlyTool,
 	"pinchtab_navigate":         nonDestructiveTool,
 	"pinchtab_back":             nonDestructiveTool,
 	"pinchtab_forward":          nonDestructiveTool,
@@ -61,6 +60,7 @@ var toolClasses = map[string]toolClass{
 	"pinchtab_network_clear":    destructiveTool,
 	"pinchtab_network_route":    destructiveTool,
 	"pinchtab_network_unroute":  destructiveTool,
+	"pinchtab_wait":             destructiveTool,
 }
 
 func annotateTools(tools []mcp.Tool) []mcp.Tool {
