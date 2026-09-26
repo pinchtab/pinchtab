@@ -78,22 +78,21 @@ type StepCounts struct {
 }
 
 type Filter struct {
-	Sources      []string
-	Recorder     string
-	AllRecorders bool
-	RequestID    string
-	SessionID    string
-	AgentID      string
-	AgentIDLike  string
-	InstanceID   string
-	ProfileID    string
-	ProfileName  string
-	TabID        string
-	Action       string
-	PathPrefix   string
-	Since        time.Time
-	Until        time.Time
-	Limit        int
+	Sources     []string
+	Recorder    string
+	RequestID   string
+	SessionID   string
+	AgentID     string
+	AgentIDLike string
+	InstanceID  string
+	ProfileID   string
+	ProfileName string
+	TabID       string
+	Action      string
+	PathPrefix  string
+	Since       time.Time
+	Until       time.Time
+	Limit       int
 }
 
 type Recorder interface {
@@ -390,15 +389,20 @@ func (s *Store) maybePrune(ts time.Time) error {
 	return nil
 }
 
+// Identity is the recorder this store stamps on the events it writes.
+func (s *Store) Identity() string {
+	if s == nil {
+		return ""
+	}
+	return s.recorder
+}
+
 func (s *Store) Query(filter Filter) ([]Event, error) {
 	if s == nil {
 		return nil, nil
 	}
 
 	limit := clampQueryLimit(filter.Limit)
-	if !filter.AllRecorders && filter.Recorder == "" {
-		filter.Recorder = s.recorder
-	}
 
 	var events []Event
 	head := 0 // index of the oldest event once the window is full

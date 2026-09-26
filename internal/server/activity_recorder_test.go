@@ -143,3 +143,13 @@ func TestAStoreFailureStillBroadcastsToTheDashboard(t *testing.T) {
 		t.Errorf("dashboard received %d events, want 1; the live feed does not depend on the disk", got)
 	}
 }
+
+func TestDashboardActivityRecorderReportsTheStoreIdentity(t *testing.T) {
+	store, err := activity.NewRecorder(activity.Config{Enabled: true, RetentionDays: 1, Events: activity.EventSourceConfig{Server: true}, Recorder: "127.0.0.1:9895"}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := activity.IdentityOf(newDashboardActivityRecorder(store, nil)); got != "127.0.0.1:9895" {
+		t.Fatalf("wrapped identity = %q, want the store's, or /api/activity on the dashboard stops scoping to this process", got)
+	}
+}

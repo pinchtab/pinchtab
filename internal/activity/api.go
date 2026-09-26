@@ -17,7 +17,7 @@ func RegisterHandlers(mux *http.ServeMux, rec Recorder) {
 	}
 
 	mux.HandleFunc("GET /api/activity", func(w http.ResponseWriter, r *http.Request) {
-		filter, err := filterFromRequest(r)
+		filter, err := filterFromRequest(r, IdentityOf(rec))
 		if err != nil {
 			httpx.ErrorCode(w, http.StatusBadRequest, "bad_filter", err.Error(), false, nil)
 			return
@@ -83,7 +83,17 @@ func convertRoute(r *browserops.RouteMetadata) *apiTypes.RouteMetadata {
 	return out
 }
 
-func filterFromRequest(r *http.Request) (Filter, error) {
+// IdentityOf reports the recorder identity rec stamps, or "" when it has none.
+func IdentityOf(rec Recorder) string {
+	if identified, ok := rec.(interface{ Identity() string }); ok {
+		return identified.Identity()
+	}
+	return ""
+}
+
+// filterFromRequest scopes the view to self unless all=true, so a server sharing
+// a state dir does not show another process's events by default.
+func filterFromRequest(r *http.Request, self string) (Filter, error) {
 	q := r.URL.Query()
 	filter := Filter{
 		RequestID:   strings.TrimSpace(q.Get("requestId")),
@@ -99,7 +109,9 @@ func filterFromRequest(r *http.Request) (Filter, error) {
 	if source := strings.TrimSpace(q.Get("source")); source != "" {
 		filter.Sources = []string{source}
 	}
-	filter.AllRecorders = strings.EqualFold(strings.TrimSpace(q.Get("all")), "true")
+	if !strings.EqualFold(strings.TrimSpace(q.Get("all")), "true") {
+		filter.Recorder = self
+	}
 
 	if limit := strings.TrimSpace(q.Get("limit")); limit != "" {
 		n, err := strconv.Atoi(limit)

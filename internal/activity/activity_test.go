@@ -931,7 +931,7 @@ func TestRecordersSharingADirSeeOnlyTheirOwnEventsUnlessAskedForAll(t *testing.T
 		}
 		return out
 	}
-	own, err := server.Query(Filter{})
+	own, err := server.Query(Filter{Recorder: IdentityOf(server)})
 	if err != nil {
 		t.Fatalf("Query: %v", err)
 	}
@@ -941,11 +941,29 @@ func TestRecordersSharingADirSeeOnlyTheirOwnEventsUnlessAskedForAll(t *testing.T
 	if own[0].Recorder != "127.0.0.1:9895" || own[0].InstanceID != "inst-1" {
 		t.Fatalf("recorder %q instanceId %q: the recorder is stamped beside, not instead of, the instance", own[0].Recorder, own[0].InstanceID)
 	}
-	all, err := server.Query(Filter{AllRecorders: true})
+	all, err := server.Query(Filter{})
 	if err != nil {
 		t.Fatalf("Query all: %v", err)
 	}
 	if got := paths(all); !reflect.DeepEqual(got, []string{"/legacy", "/tabs", "/text"}) {
 		t.Fatalf("all=true view = %v, want every recorder's events and the unstamped ones", got)
+	}
+}
+
+func TestAnInternalQueryStillReadsEventsWrittenBeforeRecorders(t *testing.T) {
+	dir := t.TempDir()
+	preexisting, err := NewStore(dir, 1)
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	if err := preexisting.Record(Event{Source: "server", Method: "GET", Path: "/legacy", ProfileName: "work"}); err != nil {
+		t.Fatalf("Record: %v", err)
+	}
+	events, err := recorderOn(t, dir, "127.0.0.1:9895").Query(Filter{ProfileName: "work"})
+	if err != nil {
+		t.Fatalf("Query: %v", err)
+	}
+	if len(events) != 1 || events[0].Path != "/legacy" {
+		t.Fatalf("profile query = %+v, want the recorder-less event: only the HTTP view scopes to this process", events)
 	}
 }
