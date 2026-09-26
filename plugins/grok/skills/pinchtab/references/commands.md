@@ -291,6 +291,8 @@ pinchtab network --filter api
 pinchtab network <requestId> --body
 ```
 
+`pinchtab network <requestId>` and body exports (`/network/export?body=true`) need `security.allowNetworkIntercept`; with it off they answer 403 `network_intercept_disabled`.
+
 > **Sensitive data:** Request bodies and exports may contain cookies, tokens, or personal data. Obtain explicit approval before inspecting bodies or exporting data, keep redaction enabled, and delete artifacts after use.
 
 ### `pinchtab console`
@@ -444,7 +446,7 @@ List running PinchTab instances across profiles (`pinchtab instances` is a depre
 
 ```bash
 pinchtab wait "#results"          # a selector, or `wait 500` for ms; also --text, --url, --load
-pinchtab back | forward | reload
+pinchtab back | forward | reload   # print the URL the tab is on; at the edge of the history back/forward move nothing and say so on stderr (--json: "navigated": false with a hint)
 pinchtab title | url | html
 pinchtab pdf --output page.pdf
 pinchtab dialog accept | dismiss  # answer a JS dialog; other page commands refuse with dialog_blocked while one is open

@@ -303,7 +303,7 @@ pinchtab wait --load <state>            # state: ready-state | content-loaded | 
 pinchtab wait --fn <expression>         # Wait for JS to become truthy
 pinchtab wait ... --timeout-ms <ms>     # Override timeout in ms (default 10000, max 30000); --timeout is a deprecated alias
 pinchtab network                        # List captured network requests
-pinchtab network <requestId>            # Show one request in detail
+pinchtab network <requestId>            # Show one request in detail (needs security.allowNetworkIntercept, else 403 network_intercept_disabled)
 pinchtab network --stream               # Stream network entries
 pinchtab network --clear                # Clear captured network data
 pinchtab network route <url> --abort    # Block matching requests (--body '<json>' fulfills instead)
@@ -312,7 +312,7 @@ pinchtab network rules                  # List interception rules
 # HAR / NDJSON export is available over HTTP (no dedicated CLI subcommand):
 #   curl http://127.0.0.1:9867/network/export                 → HAR 1.2 archive
 #   curl http://127.0.0.1:9867/network/export?format=ndjson   → NDJSON (one entry per line)
-#   curl http://127.0.0.1:9867/network/export?body=1          → include response bodies
+#   curl http://127.0.0.1:9867/network/export?body=true       → include response bodies (needs security.allowNetworkIntercept)
 #   curl http://127.0.0.1:9867/network/export/stream          → live HAR stream
 # Per-tab variants live under /tabs/{id}/network/export[/stream].
 pinchtab dialog accept [text]           # Accept alert/confirm/prompt

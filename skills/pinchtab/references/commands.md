@@ -291,6 +291,8 @@ pinchtab network --filter api
 pinchtab network <requestId> --body
 ```
 
+`pinchtab network <requestId>` and body exports (`/network/export?body=true`) need `security.allowNetworkIntercept`; with it off they answer 403 `network_intercept_disabled`.
+
 > **Sensitive data:** Request bodies and exports may contain cookies, tokens, or personal data. Obtain explicit approval before inspecting bodies or exporting data, keep redaction enabled, and delete artifacts after use.
 
 ### `pinchtab console`
