@@ -49,25 +49,26 @@ type waitResponse struct {
 	Error   string `json:"error,omitempty"`
 }
 
-func (wr *waitRequest) mode() string {
-	switch {
-	case wr.Ms != nil:
-		return "ms"
-	case wr.Selector != "":
-		return "selector"
-	case wr.Text != "":
-		return "text"
-	case wr.NotText != "":
-		return "notText"
-	case wr.URL != "":
-		return "url"
-	case wr.Load != "":
-		return "load"
-	case wr.Fn != "":
-		return "fn"
-	default:
-		return ""
+func (wr *waitRequest) conditions() []string {
+	candidates := []struct {
+		name    string
+		present bool
+	}{
+		{"ms", wr.Ms != nil},
+		{"selector", wr.Selector != ""},
+		{"text", wr.Text != ""},
+		{"notText", wr.NotText != ""},
+		{"url", wr.URL != ""},
+		{"load", wr.Load != ""},
+		{"fn", wr.Fn != ""},
 	}
+	var present []string
+	for _, c := range candidates {
+		if c.present {
+			present = append(present, c.name)
+		}
+	}
+	return present
 }
 
 func (wr *waitRequest) resolvedTimeout() time.Duration {
@@ -135,11 +136,18 @@ func (h *Handlers) HandleTabWait(w http.ResponseWriter, r *http.Request) {
 func (h *Handlers) handleWaitCore(w http.ResponseWriter, r *http.Request, req waitRequest) {
 	start := time.Now()
 
-	mode := req.mode()
-	if mode == "" {
-		httpx.Error(w, 400, fmt.Errorf("one of selector, text, url, load, fn, or ms is required"))
+	conditions := req.conditions()
+	if len(conditions) == 0 {
+		httpx.Error(w, 400, fmt.Errorf("one of selector, text, notText, url, load, fn, or ms is required"))
 		return
 	}
+	if len(conditions) > 1 {
+		httpx.ErrorCode(w, 400, "multiple_wait_conditions",
+			fmt.Sprintf("wait takes one condition but got %s; pick one of selector, text, notText, url, load, fn, or ms", strings.Join(conditions, ", ")),
+			false, map[string]any{"fields": conditions})
+		return
+	}
+	mode := conditions[0]
 
 	h.recordActivity(r, activity.Update{Action: "wait." + mode, TabID: req.TabID})
 	if mode == "fn" && !h.evaluateEnabled() {

@@ -266,7 +266,7 @@ var extractCmd = &cobra.Command{
 var waitCmd = &cobra.Command{
 	Use:   "wait [selector|ms]",
 	Short: "Wait for element, text, URL, network idle, JS expression, or fixed duration",
-	Args:  cobra.MaximumNArgs(1),
+	Args:  browseractions.WaitArgs,
 	Run: func(cmd *cobra.Command, args []string) {
 		runCLI(func(rt cliRuntime) {
 			browseractions.Wait(rt.client, rt.base, rt.token, args, cmd)

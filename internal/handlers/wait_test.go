@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -97,8 +99,8 @@ func TestHandleWait_FixedMsClampedAt30s(t *testing.T) {
 	wr := waitRequest{}
 	ms := 99999
 	wr.Ms = &ms
-	if wr.mode() != "ms" {
-		t.Errorf("expected mode 'ms', got %q", wr.mode())
+	if got := wr.conditions(); len(got) != 1 || got[0] != "ms" {
+		t.Errorf("expected conditions [ms], got %v", got)
 	}
 }
 
@@ -125,27 +127,56 @@ func TestWaitRequest_TimeoutClamping(t *testing.T) {
 	}
 }
 
-func TestWaitRequest_Mode(t *testing.T) {
+func TestWaitRequest_Conditions(t *testing.T) {
 	tests := []struct {
 		name string
 		req  waitRequest
-		want string
+		want []string
 	}{
-		{"empty", waitRequest{}, ""},
-		{"selector", waitRequest{Selector: "#foo"}, "selector"},
-		{"text", waitRequest{Text: "hello"}, "text"},
-		{"notText", waitRequest{NotText: "Loading..."}, "notText"},
-		{"url", waitRequest{URL: "**/dash"}, "url"},
-		{"load", waitRequest{Load: "networkidle"}, "load"},
-		{"fn", waitRequest{Fn: "true"}, "fn"},
-		{"ms", waitRequest{Ms: intPtr(100)}, "ms"},
+		{"empty", waitRequest{}, nil},
+		{"selector", waitRequest{Selector: "#foo"}, []string{"selector"}},
+		{"selector with state", waitRequest{Selector: "#foo", State: "hidden"}, []string{"selector"}},
+		{"text", waitRequest{Text: "hello"}, []string{"text"}},
+		{"notText", waitRequest{NotText: "Loading..."}, []string{"notText"}},
+		{"url", waitRequest{URL: "**/dash"}, []string{"url"}},
+		{"load with idleFor", waitRequest{Load: "networkidle", IdleFor: intPtr(200)}, []string{"load"}},
+		{"fn", waitRequest{Fn: "true"}, []string{"fn"}},
+		{"ms", waitRequest{Ms: intPtr(100)}, []string{"ms"}},
+		{"text with timeout", waitRequest{Text: "hello", Timeout: intPtr(500)}, []string{"text"}},
+		{"text and url", waitRequest{Text: "hello", URL: "**/x"}, []string{"text", "url"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := tt.req.mode(); got != tt.want {
-				t.Errorf("mode() = %q, want %q", got, tt.want)
+			if got := tt.req.conditions(); !slices.Equal(got, tt.want) {
+				t.Errorf("conditions() = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestHandleWait_RefusesMultipleConditions(t *testing.T) {
+	h := New(&mockBridge{}, &config.RuntimeConfig{}, nil, nil, nil)
+	req := httptest.NewRequest("POST", "/wait", bytes.NewReader([]byte(`{"text":"Loaded","url":"**/x"}`)))
+	w := httptest.NewRecorder()
+	h.HandleWait(w, req)
+	if w.Code != 400 {
+		t.Fatalf("expected 400, got %d: %s", w.Code, w.Body.String())
+	}
+	var body struct {
+		Code    string `json:"code"`
+		Error   string `json:"error"`
+		Details struct {
+			Fields []string `json:"fields"`
+		} `json:"details"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Code != "multiple_wait_conditions" || !slices.Equal(body.Details.Fields, []string{"text", "url"}) {
+		t.Errorf("got code=%q fields=%v, want multiple_wait_conditions [text url]", body.Code, body.Details.Fields)
+	}
+	if !strings.Contains(body.Error, "text, url") {
+		t.Errorf("error %q should name both fields", body.Error)
 	}
 }
 

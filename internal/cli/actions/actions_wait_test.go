@@ -209,3 +209,38 @@ func TestWait_ExitCodeTracksOutcomeNotTheFlag(t *testing.T) {
 		})
 	}
 }
+
+func TestWaitArgs_RefusesMoreThanOneCondition(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		flags   map[string]string
+		wantErr string
+	}{
+		{"two flags", nil, map[string]string{"text": "a", "url": "b"}, "--text, --url"},
+		{"positional and flag", []string{"#x"}, map[string]string{"text": "a"}, `"#x", --text`},
+		{"selector with state", []string{"#x"}, map[string]string{"state": "hidden"}, ""},
+		{"flag with timeout", nil, map[string]string{"load": "networkidle", "timeout-ms": "500"}, ""},
+		{"positional only", []string{"250"}, nil, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := newWaitCmd()
+			for name, value := range tt.flags {
+				if err := cmd.Flags().Set(name, value); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := WaitArgs(cmd, tt.args)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Errorf("WaitArgs() = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("WaitArgs() = %v, want an error naming %s", err, tt.wantErr)
+			}
+		})
+	}
+}
