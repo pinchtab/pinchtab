@@ -247,7 +247,7 @@ func TestEveryReEpochSitePublishesTheVocabularyOnItsResponse(t *testing.T) {
 		"snapshot.go":            {"snapshot.go"},
 		"capture.go":             {"capture.go"},
 		"extract.go":             {"extract.go"},
-		"a11y_axe.go":            {"a11y_axe.go"},
+		"a11y_audit.go":          {"a11y_audit.go", "a11y_axe.go"},
 		"find.go":                {"find.go", "actions.go"},
 		"screenshot_annotate.go": {"screenshot.go", "annotate.go"},
 		"action_execution.go":    {"actions.go"},
