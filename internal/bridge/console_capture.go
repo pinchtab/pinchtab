@@ -52,19 +52,7 @@ func (tm *TabManager) setupConsoleCapture(ctx context.Context, rawCDPID string) 
 			if !recordViaRuntime {
 				return
 			}
-			var msg string
-			for _, arg := range ev.Args {
-				if len(arg.Value) > 0 {
-					val := string(arg.Value)
-					if len(val) >= 2 && val[0] == '"' && val[len(val)-1] == '"' {
-						val = val[1 : len(val)-1]
-					}
-					msg += val
-				} else if arg.Description != "" {
-					msg += arg.Description
-				}
-				msg += " "
-			}
+			msg := consoleMessage(ev.Args)
 
 			var ts time.Time
 			if ev.Timestamp != nil {
@@ -119,6 +107,74 @@ func (tm *TabManager) setupConsoleCapture(ctx context.Context, rawCDPID string) 
 	if !recordViaRuntime {
 		go tm.runConsoleDomainFallback(ctx, rawCDPID)
 	}
+}
+
+func consoleMessage(args []*runtime.RemoteObject) string {
+	parts := make([]string, 0, len(args))
+	for _, arg := range args {
+		if arg != nil {
+			parts = append(parts, formatConsoleArg(arg))
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+func formatConsoleArg(arg *runtime.RemoteObject) string {
+	switch {
+	case arg.Type == runtime.TypeUndefined:
+		return "undefined"
+	case arg.Type == runtime.TypeString:
+		var text string
+		if err := json.Unmarshal(arg.Value, &text); err == nil {
+			return text
+		}
+	case arg.UnserializableValue != "":
+		return string(arg.UnserializableValue)
+	}
+	if arg.Preview != nil {
+		return formatObjectPreview(arg.Preview)
+	}
+	if arg.Description != "" {
+		return arg.Description
+	}
+	return string(arg.Value)
+}
+
+// Chrome's collapsed console line: one level deep, nested objects by their description.
+func formatObjectPreview(preview *runtime.ObjectPreview) string {
+	if preview.Type != runtime.TypeObject {
+		return preview.Description
+	}
+	switch preview.Subtype {
+	case runtime.SubtypeArray:
+		items := make([]string, 0, len(preview.Properties)+1)
+		for _, prop := range preview.Properties {
+			items = append(items, formatPropertyPreview(prop))
+		}
+		return "[" + strings.Join(withOverflow(items, preview.Overflow), ", ") + "]"
+	case "":
+		items := make([]string, 0, len(preview.Properties)+1)
+		for _, prop := range preview.Properties {
+			items = append(items, prop.Name+": "+formatPropertyPreview(prop))
+		}
+		return "{" + strings.Join(withOverflow(items, preview.Overflow), ", ") + "}"
+	default:
+		return preview.Description
+	}
+}
+
+func withOverflow(items []string, overflow bool) []string {
+	if overflow {
+		return append(items, "…")
+	}
+	return items
+}
+
+func formatPropertyPreview(prop *runtime.PropertyPreview) string {
+	if prop.Type == runtime.TypeString {
+		return "'" + prop.Value + "'"
+	}
+	return prop.Value
 }
 
 // runtimeEnableTimeout bounds the synchronous Runtime.enable in

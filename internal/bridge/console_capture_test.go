@@ -36,6 +36,46 @@ func TestErrorLocationsAreOneBasedFromBothProducers(t *testing.T) {
 	}
 }
 
+func TestConsoleMessageRendersArgsLikeChrome(t *testing.T) {
+	object := &runtime.RemoteObject{Type: "object", ClassName: "Object", Description: "Object", Preview: &runtime.ObjectPreview{
+		Type: "object", Description: "Object", Properties: []*runtime.PropertyPreview{
+			{Name: "a", Type: "number", Value: "1"},
+			{Name: "b", Type: "object", Subtype: "array", Value: "Array(2)"},
+			{Name: "s", Type: "string", Value: "x"},
+		},
+	}}
+	array := &runtime.RemoteObject{Type: "object", Subtype: "array", ClassName: "Array", Description: "Array(2)", Preview: &runtime.ObjectPreview{
+		Type: "object", Subtype: "array", Description: "Array(2)", Properties: []*runtime.PropertyPreview{
+			{Name: "0", Type: "number", Value: "4"},
+			{Name: "1", Type: "number", Value: "5"},
+		},
+	}}
+	cases := []struct {
+		name string
+		args []*runtime.RemoteObject
+		want string
+	}{
+		{"object and array from their previews", []*runtime.RemoteObject{
+			{Type: "string", Value: []byte(`"hello"`)}, object, array,
+			{Type: "object", Subtype: "null", Value: []byte(`null`)},
+			{Type: "undefined"},
+			{Type: "number", Value: []byte(`7`), Description: "7"},
+		}, "hello {a: 1, b: Array(2), s: 'x'} [4, 5] null undefined 7"},
+		{"escaped string is decoded", []*runtime.RemoteObject{{Type: "string", Value: []byte(`"a\nb \"q\""`)}}, "a\nb \"q\""},
+		{"no preview falls back to the description", []*runtime.RemoteObject{{Type: "object", ClassName: "Object", Description: "Object"}}, "Object"},
+		{"error keeps its description", []*runtime.RemoteObject{{Type: "object", Subtype: "error", Description: "Error: boom", Preview: &runtime.ObjectPreview{Type: "object", Subtype: "error", Description: "Error: boom"}}}, "Error: boom"},
+		{"overflow is marked", []*runtime.RemoteObject{{Type: "object", Preview: &runtime.ObjectPreview{Type: "object", Overflow: true, Properties: []*runtime.PropertyPreview{{Name: "a", Type: "number", Value: "1"}}}}}, "{a: 1, …}"},
+		{"unserializable number", []*runtime.RemoteObject{{Type: "number", UnserializableValue: "NaN", Description: "NaN"}}, "NaN"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := consoleMessage(tc.args); got != tc.want {
+				t.Fatalf("consoleMessage() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestRuntimeExceptionMatchesTheStackText(t *testing.T) {
 	tm := &TabManager{logStore: NewConsoleLogStore(10)}
 	tm.recordRuntimeException("tab1", &runtime.EventExceptionThrown{ExceptionDetails: &runtime.ExceptionDetails{
