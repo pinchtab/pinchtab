@@ -68,36 +68,11 @@ func (a *AuthAPI) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req struct {
-		Token string `json:"token"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil {
-		httpx.ErrorCode(w, http.StatusBadRequest, "bad_auth_json", "invalid auth payload", false, nil)
-		return
-	}
-
-	provided := strings.TrimSpace(req.Token)
-	if provided == "" {
-		a.recordAuthFailure(clientIP)
-		authn.AuditWarn(r, "auth.login_failed", "reason", "missing_token")
-		httpx.Unauthorized(w, httpx.CodeMissingToken, "")
-		return
-	}
-
-	if a.requiresHTTPSForDashboardSession(r) {
-		// No remedy: the fix is a choice between three postures, not one command, and an
-		// absent field says that truthfully. The guidance survives in the hint.
-		httpx.ErrorCode(w, http.StatusBadRequest, "secure_cookie_requires_https", "server.cookieSecure=true requires HTTPS for dashboard login", false,
-			remedy.Details("Use HTTPS directly or through a trusted reverse proxy, or set server.cookieSecure back to auto/false for plain HTTP local use. If TLS terminates in front of PinchTab, also enable server.trustProxyHeaders so forwarded https requests are recognized.",
-				remedy.None))
-		return
-	}
-
-	if subtle.ConstantTimeCompare([]byte(provided), []byte(token)) != 1 {
-		a.recordAuthFailure(clientIP)
-		authn.ClearSessionCookie(w, r, cookieTrustsProxy(a.cfg()), cookieSecureSetting(a.cfg()))
-		authn.AuditWarn(r, "auth.login_failed", "reason", "bad_token")
-		httpx.Unauthorized(w, httpx.CodeBadToken, provided)
+	if !a.submittedTokenMatches(w, r, clientIP, token, tokenCheck{
+		action:                 "login",
+		rejectBeforeCompare:    a.rejectInsecureDashboardSession,
+		clearSessionOnMismatch: true,
+	}) {
 		return
 	}
 
@@ -155,25 +130,7 @@ func (a *AuthAPI) HandleElevate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req struct {
-		Token string `json:"token"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil {
-		httpx.ErrorCode(w, http.StatusBadRequest, "bad_auth_json", "invalid auth payload", false, nil)
-		return
-	}
-
-	provided := strings.TrimSpace(req.Token)
-	if provided == "" {
-		a.recordAuthFailure(clientIP)
-		authn.AuditWarn(r, "auth.elevation_failed", "reason", "missing_token")
-		httpx.Unauthorized(w, httpx.CodeMissingToken, "")
-		return
-	}
-	if subtle.ConstantTimeCompare([]byte(provided), []byte(token)) != 1 {
-		a.recordAuthFailure(clientIP)
-		authn.AuditWarn(r, "auth.elevation_failed", "reason", "bad_token")
-		httpx.Unauthorized(w, httpx.CodeBadToken, provided)
+	if !a.submittedTokenMatches(w, r, clientIP, token, tokenCheck{action: "elevation"}) {
 		return
 	}
 	if !a.sessions.Elevate(creds.Value, token) {
@@ -188,6 +145,54 @@ func (a *AuthAPI) HandleElevate(w http.ResponseWriter, r *http.Request) {
 		"status":             "ok",
 		"elevationWindowSec": int(a.sessions.ElevationWindow().Seconds()),
 	})
+}
+
+type tokenCheck struct {
+	action                 string
+	rejectBeforeCompare    func(http.ResponseWriter, *http.Request) bool
+	clearSessionOnMismatch bool
+}
+
+func (a *AuthAPI) submittedTokenMatches(w http.ResponseWriter, r *http.Request, clientIP, token string, check tokenCheck) bool {
+	var req struct {
+		Token string `json:"token"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil {
+		httpx.ErrorCode(w, http.StatusBadRequest, "bad_auth_json", "invalid auth payload", false, nil)
+		return false
+	}
+
+	failedEvent := "auth." + check.action + "_failed"
+	provided := strings.TrimSpace(req.Token)
+	if provided == "" {
+		a.recordAuthFailure(clientIP)
+		authn.AuditWarn(r, failedEvent, "reason", "missing_token")
+		httpx.Unauthorized(w, httpx.CodeMissingToken, "")
+		return false
+	}
+	if check.rejectBeforeCompare != nil && check.rejectBeforeCompare(w, r) {
+		return false
+	}
+	if subtle.ConstantTimeCompare([]byte(provided), []byte(token)) != 1 {
+		a.recordAuthFailure(clientIP)
+		if check.clearSessionOnMismatch {
+			authn.ClearSessionCookie(w, r, cookieTrustsProxy(a.cfg()), cookieSecureSetting(a.cfg()))
+		}
+		authn.AuditWarn(r, failedEvent, "reason", "bad_token")
+		httpx.Unauthorized(w, httpx.CodeBadToken, provided)
+		return false
+	}
+	return true
+}
+
+func (a *AuthAPI) rejectInsecureDashboardSession(w http.ResponseWriter, r *http.Request) bool {
+	if !a.requiresHTTPSForDashboardSession(r) {
+		return false
+	}
+	httpx.ErrorCode(w, http.StatusBadRequest, "secure_cookie_requires_https", "server.cookieSecure=true requires HTTPS for dashboard login", false,
+		remedy.Details("Use HTTPS directly or through a trusted reverse proxy, or set server.cookieSecure back to auto/false for plain HTTP local use. If TLS terminates in front of PinchTab, also enable server.trustProxyHeaders so forwarded https requests are recognized.",
+			remedy.None))
+	return true
 }
 
 func (a *AuthAPI) rejectIfRateLimited(w http.ResponseWriter, r *http.Request, clientIP, action string) bool {
