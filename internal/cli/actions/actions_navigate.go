@@ -1,6 +1,7 @@
 package actions
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"net/http"
@@ -250,12 +251,29 @@ func postNavigate(client *http.Client, base, token string, req navigateRequest, 
 		statusCode, respBody, result = apiclient.DoPostQuietWithStatus(client, base, token, "/navigate", req.body)
 	}
 	if statusCode >= 400 {
+		if tabID := keptTabID(respBody); tabID != "" {
+			fmt.Fprintln(os.Stderr, tabID)
+		}
 		apiclient.ExitWithAPIError(statusCode, respBody)
 	}
 	if printResponse {
 		return apiclient.PrintAndDecode(respBody), usedFallback
 	}
 	return result, usedFallback
+}
+
+// keptTabID is the tab an auth_required refusal left open for set credentials.
+func keptTabID(respBody []byte) string {
+	var errResp struct {
+		Code    string `json:"code"`
+		Details struct {
+			TabID string `json:"tabId"`
+		} `json:"details"`
+	}
+	if json.Unmarshal(respBody, &errResp) != nil || errResp.Code != "auth_required" {
+		return ""
+	}
+	return errResp.Details.TabID
 }
 
 // reportFallbackNewTab says so when the fallback left the caller on a second tab.

@@ -110,6 +110,43 @@ func TestHandleNavigate_FailedNavigateClosesBlankTab(t *testing.T) {
 	}
 }
 
+// 502 and never 401: a 401 from PinchTab reads as a rejected PinchTab token.
+func TestHandleNavigate_AuthChallengeKeepsTheNewTabAndNamesTheRemedy(t *testing.T) {
+	stubNavigateHostResolution(t, func(context.Context, string, string) ([]net.IP, error) {
+		return []net.IP{net.ParseIP("93.184.216.34")}, nil
+	})
+	m := &mockBridge{navigateErr: fmt.Errorf("%w net::ERR_INVALID_AUTH_CREDENTIALS", bridge.ErrPageLoadFailed)}
+	h := New(m, &config.RuntimeConfig{}, nil, nil, nil)
+
+	req := httptest.NewRequest("POST", "/navigate", bytes.NewReader([]byte(`{"url":"https://example.com","newTab":true}`)))
+	w := httptest.NewRecorder()
+	h.HandleNavigate(w, req)
+
+	if w.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d %s, want 502", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Code    string `json:"code"`
+		Details struct {
+			TabID  string `json:"tabId"`
+			Remedy string `json:"remedy"`
+			Hint   string `json:"hint"`
+		} `json:"details"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Code != "auth_required" || resp.Details.TabID != "tab_abc12345" {
+		t.Fatalf("code/tabId = %q/%q, want auth_required/tab_abc12345: %s", resp.Code, resp.Details.TabID, w.Body.String())
+	}
+	if !strings.Contains(resp.Details.Remedy, "pinchtab set credentials --tab tab_abc12345 <user> <pass>") {
+		t.Fatalf("remedy = %q, want set credentials on the kept tab", resp.Details.Remedy)
+	}
+	if len(m.closedTabs) != 0 {
+		t.Fatalf("the auth-challenged tab must stay open for set credentials; closedTabs = %v", m.closedTabs)
+	}
+}
+
 func TestHandleNavigate_BrowserParam_Invalid_Returns400(t *testing.T) {
 	h := New(&mockBridge{}, &config.RuntimeConfig{
 		BrowsersAvailable: []string{"chrome"},

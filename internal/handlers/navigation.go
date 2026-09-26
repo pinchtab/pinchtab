@@ -510,6 +510,11 @@ func (h *Handlers) runNavigate(w http.ResponseWriter, r *http.Request, ex navExe
 		DispatchOnly: ex.dispatchOnly,
 	})
 	if navErr != nil {
+		if isAuthRequired(navErr) {
+			h.keepTabForCredentials(w, r, ex)
+			navigateAuthRequired(w, navErr, ex.tabID)
+			return
+		}
 		if ex.isNewTab {
 			// The blank tab never carried the requested URL; keeping it around on
 			// failure only burns a MaxTabs slot until eviction.
@@ -595,6 +600,30 @@ func (h *Handlers) runNavigate(w http.ResponseWriter, r *http.Request, ex navExe
 		status = navResult.Status
 	}
 	httpx.JSON(w, 200, navResponse(ex.tabID, navURL, title, status, route, !ex.isNewTab))
+}
+
+func isAuthRequired(navErr error) bool {
+	return errors.Is(navErr, bridge.ErrPageLoadFailed) && strings.Contains(navErr.Error(), "ERR_INVALID_AUTH_CREDENTIALS")
+}
+
+// The tab stays open so credentials can be set on it; a new tab is filed as this
+// caller's like a successful navigation would.
+func (h *Handlers) keepTabForCredentials(w http.ResponseWriter, r *http.Request, ex navExec) {
+	h.setCurrentTabForRequest(r, ex.tabID)
+	if ex.isNewTab {
+		h.recordResolvedTab(r, ex.tabID)
+		h.markCreatedTab(w, r, ex.tabID)
+	}
+}
+
+var setCredentialsOnTab = remedy.Declare("pinchtab set credentials --tab <id> <user> <pass>")
+
+// 502, never 401: clients read a 401 from PinchTab as a rejected PinchTab token.
+func navigateAuthRequired(w http.ResponseWriter, navErr error, tabID string) {
+	details := remedy.Details("The page answered an HTTP authentication challenge. Set credentials on this tab, then navigate again with --tab "+tabID+".",
+		setCredentialsOnTab.Fill(tabID))
+	details["tabId"] = tabID
+	httpx.ErrorCode(w, http.StatusBadGateway, "auth_required", fmt.Sprintf("navigate: %s", navErr.Error()), false, details)
 }
 
 // classifyNavigateError maps a Navigate error to an HTTP status: 422 for redirect
