@@ -572,6 +572,7 @@ func decodeActionRequest(w http.ResponseWriter, r *http.Request) (bridge.ActionR
 		var hasScrollParam bool
 		d.Bool("hasScroll", &hasScrollParam)
 		req.HasScroll = req.HasScroll || hasScrollParam
+		req.ScrollTo = q.Get("scrollTo")
 		if d.present("deltaX") {
 			d.Int("deltaX", &req.DeltaX)
 			req.HasDelta = true
