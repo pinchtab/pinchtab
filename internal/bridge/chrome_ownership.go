@@ -59,7 +59,31 @@ func (p osProcess) commandLine() string {
 }
 
 func (p osProcess) isPinchtab() bool {
-	return strings.Contains(strings.ToLower(p.commandLine()), "pinchtab")
+	return strings.Contains(strings.ToLower(p.commandLine()), "pinchtab") || runsCurrentExecutable(p.PID)
+}
+
+var executableOfPIDFunc = executableOfPID
+
+func runsCurrentExecutable(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return false
+	}
+	exe, err := executableOfPIDFunc(pid)
+	if err != nil || exe == "" {
+		return false
+	}
+	return resolveSymlinks(exe) == resolveSymlinks(self)
+}
+
+func resolveSymlinks(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	return path
 }
 
 func (p osProcess) isBrowserMain() bool {
