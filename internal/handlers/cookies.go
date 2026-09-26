@@ -130,6 +130,10 @@ type cookieSelector struct {
 func readCookieSelector(w http.ResponseWriter, r *http.Request) (cookieSelector, bool) {
 	q := r.URL.Query()
 	sel := cookieSelector{name: q.Get("name"), url: q.Get("url"), domain: q.Get("domain"), path: q.Get("path")}
+	if q.Has("name") && sel.name == "" {
+		httpx.Error(w, 400, fmt.Errorf("name is blank; give the cookie's name, or omit name to clear every cookie"))
+		return sel, false
+	}
 	if sel.name == "" && (sel.url != "" || sel.domain != "" || sel.path != "") {
 		httpx.Error(w, 400, fmt.Errorf("url, domain and path select one cookie and need name; omit them all to clear every cookie"))
 		return sel, false

@@ -226,7 +226,7 @@ func TestHandleClearCookies_NamedDeleteCallsTheBridgeWithTheSelector(t *testing.
 }
 
 func TestHandleClearCookies_SelectorWithoutNameIs400(t *testing.T) {
-	for _, query := range []string{"url=https://h/x", "domain=h", "path=/x"} {
+	for _, query := range []string{"url=https://h/x", "domain=h", "path=/x", "name=", "name=&domain=h"} {
 		b := &cookieClearMockBridge{}
 		h := New(b, &config.RuntimeConfig{AllowCookies: true}, nil, nil, nil)
 		req := httptest.NewRequest("DELETE", "/cookies?"+query, nil)

@@ -89,8 +89,15 @@ func handleCookies(c *Client) func(context.Context, mcp.CallToolRequest) (*mcp.C
 
 func handleCookiesDelete(c *Client) func(context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	return func(ctx context.Context, r mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		q := url.Values{}
-		for _, key := range []string{"name", "url", "domain", "path", "tabId"} {
+		name, err := r.RequireString("name")
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		if name == "" {
+			return mcp.NewToolResultError("name is blank; give the cookie's name"), nil
+		}
+		q := url.Values{"name": {name}}
+		for _, key := range []string{"url", "domain", "path", "tabId"} {
 			if v := optString(r, key); v != "" {
 				q.Set(key, v)
 			}

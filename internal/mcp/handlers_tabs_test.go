@@ -121,6 +121,19 @@ func TestHandleCookiesDeleteSendsEveryArgumentAsQuery(t *testing.T) {
 	}
 }
 
+func TestHandleCookiesDeleteRefusesAMissingOrBlankNameBeforeAnyRequest(t *testing.T) {
+	for _, args := range []map[string]any{{}, {"name": ""}, {"name": "", "domain": "h"}} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			t.Errorf("args %v reached the server as %s %s", args, r.Method, r.URL.RequestURI())
+		}))
+		r := callTool(t, "pinchtab_cookies_delete", args, srv)
+		srv.Close()
+		if !r.IsError {
+			t.Errorf("args %v: expected a tool error, got %s", args, resultText(t, r))
+		}
+	}
+}
+
 func TestHandleConnectProfileRunning(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/profiles/work/instance" {
