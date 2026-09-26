@@ -127,8 +127,15 @@ func (h *Handlers) respondResolutionFailureFor(w http.ResponseWriter, status int
 		return
 	}
 	if code := selectorFailureCode(err); code != "" {
-		httpx.ErrorCode(w, status, code, err.Error(), false, nil)
+		httpx.ErrorCode(w, status, code, err.Error(), false, selectorFailureDetails(err))
 		return
 	}
 	httpx.Error(w, status, err)
+}
+
+func selectorFailureDetails(err error) map[string]any {
+	if low, ok := errors.AsType[*LowConfidenceMatchError](err); ok {
+		return low.Details()
+	}
+	return nil
 }

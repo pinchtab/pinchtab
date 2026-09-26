@@ -2,8 +2,10 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -84,5 +86,35 @@ func TestSemanticActionSelectorInFrameRefusesALowConfidenceMatch(t *testing.T) {
 	nodeID, err := h.resolveSelectorNodeIDInFrame(context.Background(), "tab1", "semantic:save changes button", "")
 	if nodeID != 0 || !errors.Is(err, ErrElementNotFound) {
 		t.Fatalf("frame path = (%d, %v), want no node and ErrElementNotFound", nodeID, err)
+	}
+}
+
+func TestALowConfidenceRefusalListsTheCandidateInItsDetails(t *testing.T) {
+	h := newSemanticActionHandler(0.497)
+	req := bridge.ActionRequest{Kind: "click", Selector: "semantic:save changes button"}
+	resolution, err := h.resolveActionRequestSelectorInScope(context.Background(), "tab1", "", 0, false, &req)
+	if err == nil {
+		t.Fatal("a low-confidence match was not refused")
+	}
+
+	w := httptest.NewRecorder()
+	h.respondResolutionFailure(w, resolution.httpStatus(), err)
+
+	var body struct {
+		Code    string `json:"code"`
+		Details struct {
+			BestCandidate SemanticResolution `json:"bestCandidate"`
+			Dispatched    *bool              `json:"dispatched"`
+		} `json:"details"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	want := SemanticResolution{Ref: "e0", Role: "button", Name: "Delete account", Score: 0.497, Confidence: "low"}
+	if w.Code != http.StatusNotFound || body.Code != CodeElementNotFound || body.Details.BestCandidate != want {
+		t.Fatalf("reply = %d %s %+v, want 404 element_not_found listing %+v", w.Code, body.Code, body.Details.BestCandidate, want)
+	}
+	if body.Details.Dispatched == nil || *body.Details.Dispatched {
+		t.Fatal("the refusal does not state that nothing was dispatched")
 	}
 }
