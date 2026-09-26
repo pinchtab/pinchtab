@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -293,17 +294,52 @@ type cookieJarBridge struct {
 	mockBridge
 	currentURL string
 	setErr     error
+	drops      func(bridge.SetCookieParams) bool
 	set        []bridge.SetCookieParams
+	stored     []bridge.CookieData
 }
 
 func (b *cookieJarBridge) CurrentURL(context.Context) (string, error) { return b.currentURL, nil }
 
+// SetCookie answers nil like Chrome does, whether or not the cookie is kept.
 func (b *cookieJarBridge) SetCookie(_ context.Context, params bridge.SetCookieParams) error {
 	if b.setErr != nil {
 		return b.setErr
 	}
 	b.set = append(b.set, params)
+	if b.drops != nil && b.drops(params) {
+		return nil
+	}
+	u, _ := url.Parse(params.URL)
+	domain, path := params.Domain, params.Path
+	if domain == "" {
+		domain = u.Hostname()
+	} else {
+		domain = "." + strings.TrimPrefix(domain, ".")
+	}
+	if path == "" {
+		path = "/"
+	}
+	b.stored = append(b.stored, bridge.CookieData{Name: params.Name, Value: params.Value, Domain: domain, Path: path})
 	return nil
+}
+
+// GetCookies filters the jar the way Chrome does for a URL: the host must be the
+// cookie's domain or under it, and the URL path must start with the cookie's path.
+func (b *cookieJarBridge) GetCookies(_ context.Context, urls []string) ([]bridge.CookieData, error) {
+	u, err := url.Parse(urls[0])
+	if err != nil {
+		return nil, err
+	}
+	var out []bridge.CookieData
+	for _, c := range b.stored {
+		host := u.Hostname()
+		hostMatches := host == strings.TrimPrefix(c.Domain, ".") || (strings.HasPrefix(c.Domain, ".") && strings.HasSuffix(host, c.Domain))
+		if hostMatches && strings.HasPrefix(u.Path, c.Path) {
+			out = append(out, c)
+		}
+	}
+	return out, nil
 }
 
 func postCookies(t *testing.T, b *cookieJarBridge, body string) *httptest.ResponseRecorder {
@@ -468,5 +504,63 @@ func TestSetCookiesStoresACookieForAnAllowedURL(t *testing.T) {
 				t.Errorf("stored against %q, want the allowed URL", b.set[0].URL)
 			}
 		})
+	}
+}
+
+func decodeCookieResult(t *testing.T, w *httptest.ResponseRecorder) map[string]any {
+	t.Helper()
+	var resp map[string]any
+	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	return resp
+}
+
+func TestHandleSetCookiesCountsACookieTheBrowserDroppedAsFailed(t *testing.T) {
+	b := &cookieJarBridge{currentURL: "http://example.com/app", drops: func(p bridge.SetCookieParams) bool {
+		return strings.EqualFold(p.SameSite, "none") && !p.Secure
+	}}
+	b.stored = append(b.stored, bridge.CookieData{Name: "b", Value: "old", Domain: "example.com", Path: "/"})
+	w := postCookies(t, b, `{"cookies":[{"name":"b","value":"2","sameSite":"None"},{"name":"ok","value":"1"}]}`)
+
+	resp := decodeCookieResult(t, w)
+	if w.Code != 200 || resp["set"] != float64(1) || resp["failed"] != float64(1) {
+		t.Fatalf("response = %d %+v, want set 1 failed 1: the older cookie b=old must not stand in for the dropped one", w.Code, resp)
+	}
+	failures, _ := resp["failures"].([]any)
+	if len(failures) != 1 {
+		t.Fatalf("failures = %+v, want the dropped cookie", resp["failures"])
+	}
+	failure := failures[0].(map[string]any)
+	if failure["index"] != float64(0) || failure["name"] != "b" || !strings.Contains(failure["error"].(string), "did not store") {
+		t.Fatalf("failure = %+v, want index 0 name b with a reason", failure)
+	}
+}
+
+func TestHandleSetCookiesKeepsACookieWhosePathOrDomainDiffersFromTheTabURL(t *testing.T) {
+	b := &cookieJarBridge{currentURL: "http://app.example.com/"}
+	w := postCookies(t, b, `{"cookies":[{"name":"narrow","value":"1","path":"/admin"},{"name":"wide","value":"2","domain":"example.com"}]}`)
+
+	resp := decodeCookieResult(t, w)
+	if w.Code != 200 || resp["set"] != float64(2) || resp["failed"] != float64(0) {
+		t.Fatalf("response = %d %+v, want set 2 failed 0: a stored cookie outside the tab URL's path or host is not a drop", w.Code, resp)
+	}
+}
+
+func TestHandleSetCookiesRefusesAnUnknownSameSiteBeforeSettingAnything(t *testing.T) {
+	b := &cookieJarBridge{currentURL: "http://example.com/app"}
+	w := postCookies(t, b, `{"cookies":[{"name":"a","value":"1"},{"name":"b","value":"2","sameSite":"Bogus"}]}`)
+
+	if w.Code != 400 || !strings.Contains(w.Body.String(), "Bogus") {
+		t.Fatalf("status = %d %s, want 400 naming the value", w.Code, w.Body.String())
+	}
+	if len(b.set) != 0 {
+		t.Fatalf("browser was asked to store %+v before the refusal", b.set)
+	}
+	for _, accepted := range []string{"strict", "LAX", "None"} {
+		w := postCookies(t, &cookieJarBridge{currentURL: "https://example.com/app"}, `{"cookies":[{"name":"a","value":"1","secure":true,"sameSite":"`+accepted+`"}]}`)
+		if w.Code != 200 {
+			t.Fatalf("sameSite %s = %d %s, want accepted case-insensitively", accepted, w.Code, w.Body.String())
+		}
 	}
 }

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/pinchtab/pinchtab/internal/activity"
@@ -190,6 +192,12 @@ func (h *Handlers) HandleSetCookies(w http.ResponseWriter, r *http.Request) {
 			httpx.Error(w, 400, fmt.Errorf("cookies[%d] has no name; a cookie without a name cannot be set", i))
 			return
 		}
+		if cookie.SameSite != "" {
+			if _, err := bridge.CookieSameSite(cookie.SameSite); err != nil {
+				httpx.Error(w, 400, fmt.Errorf("cookies[%d]: %w", i, err))
+				return
+			}
+		}
 	}
 
 	ctx, _, ok := h.guardedTabContext(w, r, req.TabID, guardDomainPolicy|guardHandoffPause)
@@ -215,6 +223,12 @@ func (h *Handlers) HandleSetCookies(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	target, err := url.Parse(req.URL)
+	if err != nil {
+		httpx.Error(w, 400, fmt.Errorf("url: %w", err))
+		return
+	}
+
 	successCount := 0
 	// The reason each cookie was refused, not just how many were: a domain mismatch, an
 	// invalid SameSite and Secure-on-http are the same count and different remedies, and a
@@ -222,17 +236,7 @@ func (h *Handlers) HandleSetCookies(w http.ResponseWriter, r *http.Request) {
 	// one. Reported per index so a multi-cookie request says WHICH.
 	failures := []map[string]any{}
 	for i, cookie := range req.Cookies {
-		err := h.Bridge.SetCookie(tCtx, bridge.SetCookieParams{
-			Name:     cookie.Name,
-			Value:    cookie.Value,
-			URL:      req.URL,
-			Domain:   cookie.Domain,
-			Path:     cookie.Path,
-			Secure:   cookie.Secure,
-			HTTPOnly: cookie.HTTPOnly,
-			SameSite: cookie.SameSite,
-			Expires:  cookie.Expires,
-		})
+		err := h.setCookieAndConfirm(tCtx, target, cookie)
 		if err == nil {
 			successCount++
 			continue
@@ -264,4 +268,75 @@ func (h *Handlers) HandleTabSetCookies(w http.ResponseWriter, r *http.Request) {
 	// Path id is canonical; reject a conflicting body tabId and forward to the
 	// root handler, which re-decodes the cookieRequest.
 	h.withPathTabIDBody(w, r, h.HandleSetCookies)
+}
+
+// Network.setCookie answers success for a cookie the browser then drops (a
+// sameSite=None cookie without Secure, a domain the URL is not under), so the only
+// proof of a set is reading the cookie back. The probe URL is the one the cookie
+// itself applies to, so a path or domain narrower or wider than the tab's URL is
+// found rather than filtered out.
+func (h *Handlers) setCookieAndConfirm(ctx context.Context, target *url.URL, cookie cookieSetRequest) error {
+	if err := h.Bridge.SetCookie(ctx, bridge.SetCookieParams{
+		Name:     cookie.Name,
+		Value:    cookie.Value,
+		URL:      target.String(),
+		Domain:   cookie.Domain,
+		Path:     cookie.Path,
+		Secure:   cookie.Secure,
+		HTTPOnly: cookie.HTTPOnly,
+		SameSite: cookie.SameSite,
+		Expires:  cookie.Expires,
+	}); err != nil {
+		return err
+	}
+	want := expectedStoredCookie(target, cookie)
+	stored, err := h.Bridge.GetCookies(ctx, []string{want.probeURL})
+	if err != nil {
+		return fmt.Errorf("read back after set: %w", err)
+	}
+	for _, c := range stored {
+		if want.matches(c) {
+			return nil
+		}
+	}
+	return fmt.Errorf("the browser did not store cookie %q for domain %s path %s (a sameSite=None cookie needs secure; the domain must cover the url)", cookie.Name, want.domain, want.path)
+}
+
+type storedCookieExpectation struct {
+	name, value, domain, path, probeURL string
+}
+
+func expectedStoredCookie(target *url.URL, cookie cookieSetRequest) storedCookieExpectation {
+	domain := strings.TrimPrefix(cookie.Domain, ".")
+	if domain == "" {
+		domain = target.Hostname()
+	}
+	path := cookie.Path
+	if path == "" {
+		path = cookieDefaultPath(target.Path)
+	}
+	scheme := target.Scheme
+	if cookie.Secure {
+		scheme = "https"
+	}
+	return storedCookieExpectation{
+		name:     cookie.Name,
+		value:    cookie.Value,
+		domain:   domain,
+		path:     path,
+		probeURL: scheme + "://" + domain + path,
+	}
+}
+
+func (e storedCookieExpectation) matches(c bridge.CookieData) bool {
+	return c.Name == e.name && c.Value == e.value &&
+		strings.TrimPrefix(c.Domain, ".") == e.domain && c.Path == e.path
+}
+
+// RFC 6265 §5.1.4: the default path is the request path up to its last slash.
+func cookieDefaultPath(requestPath string) string {
+	if !strings.HasPrefix(requestPath, "/") || strings.Count(requestPath, "/") == 1 {
+		return "/"
+	}
+	return requestPath[:strings.LastIndex(requestPath, "/")]
 }
