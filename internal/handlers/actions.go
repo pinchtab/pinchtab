@@ -640,7 +640,7 @@ func (h *Handlers) HandleAction(w http.ResponseWriter, r *http.Request) {
 	req.Browser = resolvedBrowser
 
 	if req.Kind == "" {
-		httpx.Error(w, 400, fmt.Errorf("missing required field 'kind'"))
+		respondMissingParameter(w, missingParameter("kind"))
 		return
 	}
 	if req.DialogAction != "" && req.DialogAction != "accept" && req.DialogAction != "dismiss" {
@@ -994,7 +994,8 @@ func (h *Handlers) runBatchStep(
 		return h.failedStep(index, *action, resolvedTabID, resolveErr, nil), ctx, resolvedTabID
 	}
 	if action.Kind == "" {
-		return actionResult{Index: index, Success: false, Error: "missing required field 'kind'"}, ctx, resolvedTabID
+		missing := missingParameter("kind")
+		return actionResult{Index: index, Success: false, Error: missing.Error(), Code: CodeMissingParameter, Details: missing.details()}, ctx, resolvedTabID
 	}
 	return h.runMultiStepActionTail(ctx, tCtx, r, w, action, cfg, resolvedTabID, index, selectorResolution.refMissing)
 }

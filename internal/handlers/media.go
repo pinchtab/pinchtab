@@ -46,7 +46,7 @@ func (h *Handlers) HandleTabSetMedia(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handlers) setMedia(w http.ResponseWriter, r *http.Request, req mediaRequest) {
 	if req.Feature == "" {
-		httpx.Error(w, 400, fmt.Errorf("missing required field: feature"))
+		respondMissingParameter(w, missingParameter("feature"))
 		return
 	}
 	if err := bridge.ValidateMediaFeature(req.Feature, req.Value); err != nil {

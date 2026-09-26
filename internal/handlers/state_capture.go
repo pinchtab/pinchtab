@@ -101,7 +101,7 @@ func (h *Handlers) HandleStateLoad(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Name == "" {
-		httpx.Error(w, 400, fmt.Errorf("name is required"))
+		respondMissingParameter(w, missingParameter("name"))
 		return
 	}
 

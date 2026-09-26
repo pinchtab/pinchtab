@@ -64,7 +64,7 @@ func (h *Handlers) HandleFind(w http.ResponseWriter, r *http.Request) {
 
 	req, err := parseFindRequest(w, r)
 	if err != nil {
-		httpx.Error(w, 400, err)
+		respondBadRequest(w, err)
 		return
 	}
 
@@ -130,7 +130,7 @@ func parseFindRequest(w http.ResponseWriter, r *http.Request) (findRequest, erro
 
 	req.Query = strings.TrimSpace(req.Query)
 	if req.Query == "" {
-		return findRequest{}, fmt.Errorf("missing required field 'query'")
+		return findRequest{}, missingParameter("query")
 	}
 	if req.Threshold <= 0 {
 		req.Threshold = 0.3

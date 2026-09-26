@@ -266,7 +266,7 @@ func (h *Handlers) HandleSetCookies(w http.ResponseWriter, r *http.Request) {
 		req.URL, _ = h.Bridge.CurrentURL(tCtx)
 	}
 	if req.URL == "" {
-		httpx.Error(w, 400, fmt.Errorf("url is required: the tab has no current URL to default to"))
+		respondMissingParameter(w, missingParameter("url").withHint("the tab has no current URL to default to"))
 		return
 	}
 

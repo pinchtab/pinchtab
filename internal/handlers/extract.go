@@ -59,7 +59,7 @@ func (h *Handlers) HandleExtract(w http.ResponseWriter, r *http.Request) {
 
 	req, schema, err := parseExtractRequest(w, r)
 	if err != nil {
-		httpx.Error(w, 400, err)
+		respondBadRequest(w, err)
 		return
 	}
 
@@ -142,7 +142,7 @@ func parseExtractRequest(w http.ResponseWriter, r *http.Request) (extractRequest
 		return extractRequest{}, extract.Schema{}, fmt.Errorf("decode: %w", err)
 	}
 	if len(req.Schema) == 0 {
-		return extractRequest{}, extract.Schema{}, fmt.Errorf("missing required field 'schema'")
+		return extractRequest{}, extract.Schema{}, missingParameter("schema")
 	}
 	var quoted string
 	if json.Unmarshal(req.Schema, &quoted) == nil {

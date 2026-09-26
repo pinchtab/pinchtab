@@ -40,7 +40,7 @@ func (h *Handlers) HandleTabSetHeaders(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handlers) setHeaders(w http.ResponseWriter, r *http.Request, req headersRequest) {
 	if req.Headers == nil {
-		httpx.Error(w, 400, fmt.Errorf("missing required field: headers"))
+		respondMissingParameter(w, missingParameter("headers"))
 		return
 	}
 

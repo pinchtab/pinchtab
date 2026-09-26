@@ -46,7 +46,7 @@ func (h *Handlers) HandleStateShow(w http.ResponseWriter, r *http.Request) {
 
 	name := r.URL.Query().Get("name")
 	if name == "" {
-		httpx.Error(w, 400, fmt.Errorf("name query parameter is required"))
+		respondMissingParameter(w, missingParameter("name"))
 		return
 	}
 
@@ -181,7 +181,7 @@ func (h *Handlers) HandleStateDelete(w http.ResponseWriter, r *http.Request) {
 
 	name := r.URL.Query().Get("name")
 	if name == "" {
-		httpx.Error(w, 400, fmt.Errorf("name query parameter is required"))
+		respondMissingParameter(w, missingParameter("name"))
 		return
 	}
 	if err := state.Delete(h.Config.StateDir, name); err != nil {

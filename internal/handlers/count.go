@@ -8,7 +8,6 @@ import (
 	"net/http"
 
 	"github.com/pinchtab/pinchtab/internal/bridge"
-	"github.com/pinchtab/pinchtab/internal/httpx"
 	"github.com/pinchtab/pinchtab/internal/selector"
 	"github.com/pinchtab/semantic"
 )
@@ -23,9 +22,9 @@ func (h *Handlers) HandleCount(w http.ResponseWriter, r *http.Request) {
 	tabID := r.URL.Query().Get("tabId")
 	h.recordReadRequest(r, "inspect.count", tabID)
 
-	selector := r.URL.Query().Get("selector")
+	selector := inspectSelectorParam(r)
 	if selector == "" {
-		httpx.Error(w, 400, fmt.Errorf("selector query parameter is required"))
+		respondMissingParameter(w, missingParameter("selector").or("ref"))
 		return
 	}
 

@@ -68,7 +68,7 @@ func (h *Handlers) serveElementInspection(w http.ResponseWriter, r *http.Request
 
 	sel := inspectSelectorParam(r)
 	if sel == "" {
-		httpx.Error(w, 400, fmt.Errorf("selector (or ref) query parameter is required"))
+		respondMissingParameter(w, missingParameter("selector").or("ref"))
 		return
 	}
 

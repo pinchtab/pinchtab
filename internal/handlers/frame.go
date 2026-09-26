@@ -425,7 +425,7 @@ func (h *Handlers) HandleFrame(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.TrimSpace(req.Target) == "" {
-		httpx.Error(w, 400, fmt.Errorf("missing required field 'target'"))
+		respondMissingParameter(w, missingParameter("target"))
 		return
 	}
 

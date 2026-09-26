@@ -2,10 +2,7 @@ package handlers
 
 import (
 	"context"
-	"fmt"
 	"net/http"
-
-	"github.com/pinchtab/pinchtab/internal/httpx"
 )
 
 type attrResponse struct {
@@ -24,13 +21,13 @@ func (h *Handlers) HandleGetAttr(w http.ResponseWriter, r *http.Request) {
 
 	sel := inspectSelectorParam(r)
 	if sel == "" {
-		httpx.Error(w, 400, fmt.Errorf("selector (or ref) query parameter is required"))
+		respondMissingParameter(w, missingParameter("selector").or("ref"))
 		return
 	}
 
 	name := r.URL.Query().Get("name")
 	if name == "" {
-		httpx.Error(w, 400, fmt.Errorf("name query parameter is required"))
+		respondMissingParameter(w, missingParameter("name"))
 		return
 	}
 

@@ -141,7 +141,7 @@ func (h *Handlers) handleWaitCore(w http.ResponseWriter, r *http.Request, req wa
 
 	conditions := req.conditions()
 	if len(conditions) == 0 {
-		httpx.Error(w, 400, fmt.Errorf("one of selector, text, notText, url, load, fn, or ms is required"))
+		respondMissingParameter(w, missingParameter("selector").or("text, notText, url, load, fn, or ms"))
 		return
 	}
 	if len(conditions) > 1 {

@@ -126,7 +126,7 @@ func (h *Handlers) HandleTabSetCredentials(w http.ResponseWriter, r *http.Reques
 
 func (h *Handlers) setCredentials(w http.ResponseWriter, r *http.Request, req credentialsRequest) {
 	if req.Username == nil {
-		httpx.Error(w, 400, fmt.Errorf("missing required field: username"))
+		respondMissingParameter(w, missingParameter("username"))
 		return
 	}
 

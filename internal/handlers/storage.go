@@ -118,11 +118,11 @@ func (h *Handlers) handleStorageSet(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.Key == "" {
-		httpx.Error(w, 400, fmt.Errorf("key is required"))
+		respondMissingParameter(w, missingParameter("key"))
 		return
 	}
 	if req.Type == "" {
-		httpx.Error(w, 400, fmt.Errorf("type is required (local or session)"))
+		respondMissingParameter(w, missingParameter("type").withHint("local or session"))
 		return
 	}
 	if req.Type != "local" && req.Type != "session" {

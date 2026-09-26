@@ -566,14 +566,17 @@ func TestHandleSetCookies_EmptyURL(t *testing.T) {
 		t.Errorf("expected 400 for missing url, got %d", w.Code)
 	}
 
-	var resp map[string]string
+	var resp struct {
+		Error string `json:"error"`
+		Code  string `json:"code"`
+	}
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("failed to unmarshal response: %v", err)
 	}
 	// The mock tab reports no current URL, so there is nothing to default to and the
 	// refusal says which of the two it is.
-	if !strings.HasPrefix(resp["error"], "url is required") {
-		t.Errorf("expected url required error, got %v", resp["error"])
+	if !strings.HasPrefix(resp.Error, "url is required") || resp.Code != CodeMissingParameter {
+		t.Errorf("expected url required error with code %s, got %+v", CodeMissingParameter, resp)
 	}
 }
 
