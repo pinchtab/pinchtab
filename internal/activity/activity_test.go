@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -890,5 +891,61 @@ func TestQuerySourcesNormalizationMatchesPredicate(t *testing.T) {
 	}
 	if len(sched) != 1 || sched[0].Path != "/s" {
 		t.Fatalf("capitalised scheduler query returned %v, want the one scheduler event", paths(sched))
+	}
+}
+
+func recorderOn(t *testing.T, dir, identity string) Recorder {
+	t.Helper()
+	rec, err := NewRecorder(Config{Enabled: true, RetentionDays: 1, Events: EventSourceConfig{Server: true, Bridge: true}, Recorder: identity}, dir)
+	if err != nil {
+		t.Fatalf("NewRecorder(%s): %v", identity, err)
+	}
+	return rec
+}
+
+func TestRecordersSharingADirSeeOnlyTheirOwnEventsUnlessAskedForAll(t *testing.T) {
+	dir := t.TempDir()
+	server := recorderOn(t, dir, "127.0.0.1:9895")
+	bridge := recorderOn(t, dir, "127.0.0.1:9893")
+	preexisting, err := NewStore(dir, 1)
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	for _, r := range []struct {
+		rec Recorder
+		evt Event
+	}{
+		{preexisting, Event{Source: "server", Method: "GET", Path: "/legacy"}},
+		{server, Event{Source: "server", Method: "GET", Path: "/tabs", InstanceID: "inst-1"}},
+		{bridge, Event{Source: "bridge", Method: "GET", Path: "/text"}},
+	} {
+		if err := r.rec.Record(r.evt); err != nil {
+			t.Fatalf("Record: %v", err)
+		}
+	}
+
+	paths := func(events []Event) []string {
+		out := make([]string, 0, len(events))
+		for _, e := range events {
+			out = append(out, e.Path)
+		}
+		return out
+	}
+	own, err := server.Query(Filter{})
+	if err != nil {
+		t.Fatalf("Query: %v", err)
+	}
+	if got := paths(own); !reflect.DeepEqual(got, []string{"/tabs"}) {
+		t.Fatalf("default view = %v, want only this recorder's events including its managed instance's", got)
+	}
+	if own[0].Recorder != "127.0.0.1:9895" || own[0].InstanceID != "inst-1" {
+		t.Fatalf("recorder %q instanceId %q: the recorder is stamped beside, not instead of, the instance", own[0].Recorder, own[0].InstanceID)
+	}
+	all, err := server.Query(Filter{AllRecorders: true})
+	if err != nil {
+		t.Fatalf("Query all: %v", err)
+	}
+	if got := paths(all); !reflect.DeepEqual(got, []string{"/legacy", "/tabs", "/text"}) {
+		t.Fatalf("all=true view = %v, want every recorder's events and the unstamped ones", got)
 	}
 }

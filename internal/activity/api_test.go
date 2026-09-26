@@ -1,6 +1,8 @@
 package activity
 
 import (
+	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 )
@@ -35,5 +37,33 @@ func TestFilterFromRequest_RejectsInvalidLimit(t *testing.T) {
 	_, err := filterFromRequest(req)
 	if err == nil {
 		t.Fatal("expected error for invalid limit")
+	}
+}
+
+func TestActivityAPIAllTrueWidensToEveryRecorder(t *testing.T) {
+	dir := t.TempDir()
+	mine := recorderOn(t, dir, "127.0.0.1:9895")
+	if err := recorderOn(t, dir, "127.0.0.1:9893").Record(Event{Source: "bridge", Method: "GET", Path: "/text"}); err != nil {
+		t.Fatalf("Record: %v", err)
+	}
+	mux := http.NewServeMux()
+	RegisterHandlers(mux, mine)
+
+	count := func(query string) int {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/activity"+query, nil))
+		var resp struct {
+			Count int `json:"count"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("decode %s: %v (%s)", query, err, w.Body.String())
+		}
+		return resp.Count
+	}
+	if got := count(""); got != 0 {
+		t.Fatalf("default view carries %d foreign events", got)
+	}
+	if got := count("?all=true"); got != 1 {
+		t.Fatalf("all=true view carries %d events, want the foreign one", got)
 	}
 }

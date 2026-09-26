@@ -135,6 +135,7 @@ func RunDashboard(cfg *config.RuntimeConfig, version string) {
 			MCP:          cfg.Observability.Activity.Events.MCP,
 			Other:        cfg.Observability.Activity.Events.Other,
 		},
+		Recorder: cfg.Bind + ":" + dashPort,
 	}, cfg.ActivityLogDir())
 	if err != nil {
 		fatalStartup("activity store", err)

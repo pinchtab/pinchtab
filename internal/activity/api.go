@@ -99,6 +99,7 @@ func filterFromRequest(r *http.Request) (Filter, error) {
 	if source := strings.TrimSpace(q.Get("source")); source != "" {
 		filter.Sources = []string{source}
 	}
+	filter.AllRecorders = strings.EqualFold(strings.TrimSpace(q.Get("all")), "true")
 
 	if limit := strings.TrimSpace(q.Get("limit")); limit != "" {
 		n, err := strconv.Atoi(limit)

@@ -44,6 +44,7 @@ func RunBridgeServer(cfg *config.RuntimeConfig, version string) {
 			MCP:          cfg.Observability.Activity.Events.MCP,
 			Other:        cfg.Observability.Activity.Events.Other,
 		},
+		Recorder: listenAddr,
 	}, cfg.ActivityLogDir())
 	if err != nil {
 		fatalStartup("activity store", err)
