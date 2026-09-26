@@ -31,7 +31,7 @@ Structured semantic locators are matched by the semantic engine; CSS, XPath, ref
 
 Most browser-facing tools also declare an optional `browser` argument (e.g. `chrome`, `cloak`, `ghost-chrome`) that selects the browser for that one request; the tables below list it only where it changes behaviour.
 
-Ref vocabulary: the MCP server remembers the `X-PinchTab-Vocab` token returned by `pinchtab_snapshot`, `pinchtab_find`, `pinchtab_extract`, `pinchtab_a11y_audit` and any `snap=true` follow-up snapshot, keyed by the `tabId` argument, and sends it as `vocab` on the element-action tools (`pinchtab_click`, `pinchtab_type`, `pinchtab_hover`, `pinchtab_focus`, `pinchtab_select`, `pinchtab_scroll`, `pinchtab_scroll_into_view`, `pinchtab_fill`). A ref from a snapshot that a newer one has renumbered is refused with `409 vocab_superseded`; re-snapshot and use the new refs.
+Ref vocabulary: the MCP server remembers the `X-PinchTab-Vocab` token returned by `pinchtab_snapshot`, `pinchtab_find`, `pinchtab_extract`, `pinchtab_a11y_audit` and any `snap=true` follow-up snapshot, keyed by the `tabId` argument, and sends it as `vocab` on the element-action tools (`pinchtab_click`, `pinchtab_type`, `pinchtab_hover`, `pinchtab_focus`, `pinchtab_select`, `pinchtab_scroll`, `pinchtab_scroll_into_view`, `pinchtab_fill`, `pinchtab_check`, `pinchtab_uncheck`). A ref from a snapshot that a newer one has renumbered is refused with `409 vocab_superseded`; re-snapshot and use the new refs.
 
 ## Navigation
 
@@ -61,6 +61,8 @@ All element-action tools accept the unified `selector`, its deprecated aliases `
 | `pinchtab_scroll` | non-destructive | `selector`, `ref`, `query`, `nodeId`, `pixels`, `deltaX`, `deltaY`, `direction`, `steps`, `x`, `y`, `tabId` | Omit every target to scroll the page; element + `pixels` uses wheel semantics; `direction` accepts `down`/`left`/`right`/`up` and moves 800px per step — the same distance as the CLI's `pinchtab scroll <direction>`, multiplied by `steps` or overridden by `pixels` |
 | `pinchtab_scroll_into_view` | non-destructive | `selector`, `ref`, `query`, `nodeId`, `tabId` | Scrolls the target into view and returns geometry for stable follow-up actions; target with `selector` or `nodeId` |
 | `pinchtab_fill` | destructive | `selector`, `ref`, `query`, `nodeId`, `value` required, `tabId`, `snap` | Direct fill via JS dispatch instead of keystrokes; target with `selector` or `nodeId`. An empty `value` clears the field; omitting it entirely is refused |
+| `pinchtab_check` | destructive | `selector`, `ref`, `query`, `nodeId`, `tabId` | Check a checkbox, radio, switch or ARIA checkable and verify the state (`checked`, `controlType`, `verified`); an already-checked control stays checked, unlike a click; a text input is refused `422 not_checkable` |
+| `pinchtab_uncheck` | destructive | `selector`, `ref`, `query`, `nodeId`, `tabId` | Uncheck a checkbox, switch or ARIA checkable and verify the state; an already-unchecked control stays unchecked; a checked radio is refused `422 not_uncheckable` (check another option in its group) |
 
 ## Keyboard
 

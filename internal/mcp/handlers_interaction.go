@@ -180,7 +180,7 @@ func handleAction(c *Client, kind string) func(context.Context, mcp.CallToolRequ
 				return refusal, nil
 			}
 
-		case "scrollintoview":
+		case "scrollintoview", "check", "uncheck":
 			if _, refusal := resolveSelector(!hasNodeID); refusal != nil {
 				return refusal, nil
 			}

@@ -114,10 +114,10 @@ PINCHTAB_TOKEN=<that-host-token> pinchtab --server http://remote:9867 mcp
 
 ## Available Tools
 
-PinchTab currently exposes 48 tools:
+PinchTab currently exposes 50 tools:
 
 - Navigation: 9
-- Interaction: 8
+- Interaction: 10
 - Keyboard: 1
 - Content: 4
 - Recording: 1
@@ -151,6 +151,8 @@ PinchTab currently exposes 48 tools:
 - `pinchtab_scroll`
 - `pinchtab_scroll_into_view`
 - `pinchtab_fill`
+- `pinchtab_check` — check a checkbox, radio or ARIA checkable and verify it; an already-checked control stays checked
+- `pinchtab_uncheck` — uncheck a checkbox or ARIA checkable and verify it; a checked radio is refused with `not_uncheckable`
 
 ### Keyboard
 

@@ -45,6 +45,8 @@ func rawHandlerMap(c *Client) map[string]func(context.Context, mcp.CallToolReque
 		"pinchtab_scroll":           handleAction(c, "scroll"),
 		"pinchtab_scroll_into_view": handleAction(c, "scrollintoview"),
 		"pinchtab_fill":             handleAction(c, "fill"),
+		"pinchtab_check":            handleAction(c, "check"),
+		"pinchtab_uncheck":          handleAction(c, "uncheck"),
 
 		"pinchtab_key": handleKeyboard(c),
 

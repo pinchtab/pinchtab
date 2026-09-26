@@ -50,6 +50,8 @@ var toolClasses = map[string]toolClass{
 	"pinchtab_memory_snapshot":  nonDestructiveTool,
 	"pinchtab_click":            destructiveTool,
 	"pinchtab_fill":             destructiveTool,
+	"pinchtab_check":            destructiveTool,
+	"pinchtab_uncheck":          destructiveTool,
 	"pinchtab_type":             destructiveTool,
 	"pinchtab_key":              destructiveTool,
 	"pinchtab_select":           destructiveTool,
