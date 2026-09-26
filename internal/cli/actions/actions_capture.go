@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/pinchtab/pinchtab/internal/cli"
 	"github.com/pinchtab/pinchtab/internal/cli/apiclient"
 	"github.com/pinchtab/pinchtab/internal/cli/output"
 	"github.com/spf13/cobra"
@@ -26,16 +26,10 @@ func Capture(client *http.Client, base, token string, cmd *cobra.Command) {
 	jsonOutput, _ := cmd.Flags().GetBool("json")
 	outFileExplicit := cmd.Flags().Changed("output")
 
-	format, _ := cmd.Flags().GetString("format")
-	if format == "" {
-		// Infer from the -o extension when --format is unset, matching screenshot,
-		// so `capture -o x.png` writes a real PNG rather than JPEG-in-.png. An
-		// explicit --format stays authoritative because it makes format non-empty.
-		if strings.EqualFold(filepath.Ext(outFile), ".png") {
-			format = "png"
-		} else {
-			format = "jpeg"
-		}
+	formatFlag, _ := cmd.Flags().GetString("format")
+	format, err := resolveImageFormat(formatFlag, outFile)
+	if err != nil {
+		cli.Fatal("%v", err)
 	}
 	if format != "jpeg" {
 		params.Set("format", format)
