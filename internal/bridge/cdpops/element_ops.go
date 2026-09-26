@@ -42,6 +42,29 @@ const (
 	ElementReplaced     ElementState = "element_replaced"
 )
 
+// ElementStates lists every state above; a client keyed on the wire code reads
+// this list rather than retyping it.
+func ElementStates() []ElementState {
+	return []ElementState{
+		ElementNotCheckable,
+		ElementNotFillable,
+		ElementNotEditable,
+		ElementNotVisible,
+		ElementNotFocusable,
+		ElementNotSelect,
+		ElementReplaced,
+	}
+}
+
+func IsElementState(code string) bool {
+	for _, state := range ElementStates() {
+		if string(state) == code {
+			return true
+		}
+	}
+	return false
+}
+
 // ElementStateError reports an element that cannot take an action because of
 // what it is or the state it is in, as opposed to a browser or server fault.
 type ElementStateError struct {

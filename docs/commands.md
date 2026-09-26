@@ -613,3 +613,16 @@ pinchtab network --json                 # JSON: {"entries":[...],"count":5}
 **For scripts and automation**: Always use `--json` when piping output or parsing programmatically. Human-readable formats may change between versions and are not guaranteed to be stable. The JSON schema is the stable contract.
 
 Commands with `--json` include: `tab`, `frame`, `network`, `click`, `type`, `scroll`, `nav`, `back`, `forward`, `reload`, `wait`, `find`, `extract`, `eval`, and most action commands.
+
+## Exit Codes
+
+Every command exits with the code its failure class documents, so a script can branch on `$?` without parsing stderr:
+
+| Exit | Meaning |
+| ---- | ------- |
+| 0 | Success |
+| 1 | Usage: a bad flag, a missing argument or an unknown command. The CLI's own check, never a server reply |
+| 2 | Runtime: the server answered 4xx/5xx with any other code (401, 500, tab_not_found, ...), or the request never reached it (connection refused) |
+| 3 | Not found: the ref or selector did not resolve (`element_not_found`), or the element cannot take the action (`not_fillable`, `not_focusable`, `not_checkable`, `not_editable`, `not_visible`, `not_a_select`, `element_replaced`) |
+| 4 | Timeout: a 504, or an error code of `timeout` |
+| 5 | IDPI: blocked by the prompt-injection guard (`idpi_blocked`, `idpi_domain_blocked`) |

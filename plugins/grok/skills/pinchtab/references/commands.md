@@ -465,6 +465,19 @@ pinchtab state save <name> | load <name> | show <name> | delete <name> | list | 
 
 ---
 
+## Exit Codes
+
+Branch on the exit code before reading stderr: 3 means re-snapshot and pick another ref, 4 means retry or raise the budget, 5 means the page is blocked by policy, 2 means the server or the connection failed, 1 means your own invocation is wrong.
+
+| Exit | Meaning |
+| ---- | ------- |
+| 0 | Success |
+| 1 | Usage: a bad flag, a missing argument or an unknown command. The CLI's own check, never a server reply |
+| 2 | Runtime: the server answered 4xx/5xx with any other code (401, 500, tab_not_found, ...), or the request never reached it (connection refused) |
+| 3 | Not found: the ref or selector did not resolve (`element_not_found`), or the element cannot take the action (`not_fillable`, `not_focusable`, `not_checkable`, `not_editable`, `not_visible`, `not_a_select`, `element_replaced`) |
+| 4 | Timeout: a 504, or an error code of `timeout` |
+| 5 | IDPI: blocked by the prompt-injection guard (`idpi_blocked`, `idpi_domain_blocked`) |
+
 ## Known Quirks Summary
 
 | Wrong | Right | Note |

@@ -5,6 +5,10 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -261,5 +265,45 @@ func TestFillByNodeIDRefusesANodeWhoseIframeWasRerendered(t *testing.T) {
 	}
 	if err := FillByNodeID(ctx, fresh, "fresh-456"); err != nil {
 		t.Fatalf("a live node in the new frame must still fill: %v", err)
+	}
+}
+
+func TestElementStatesListsEveryDeclaredConstant(t *testing.T) {
+	fileSet := token.NewFileSet()
+	file, err := parser.ParseFile(fileSet, "element_ops.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	declared := map[string]bool{}
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			value, ok := spec.(*ast.ValueSpec)
+			if !ok || len(value.Values) != 1 {
+				continue
+			}
+			if ident, ok := value.Type.(*ast.Ident); !ok || ident.Name != "ElementState" {
+				continue
+			}
+			if lit, ok := value.Values[0].(*ast.BasicLit); ok {
+				declared[strings.Trim(lit.Value, `"`)] = true
+			}
+		}
+	}
+	if len(declared) == 0 {
+		t.Fatal("found no ElementState constants; the census matched nothing")
+	}
+	listed := map[string]bool{}
+	for _, state := range ElementStates() {
+		listed[string(state)] = true
+	}
+	if !reflect.DeepEqual(declared, listed) {
+		t.Fatalf("ElementStates() = %v, want every declared constant %v", listed, declared)
+	}
+	if !IsElementState("not_focusable") || IsElementState("element_not_found") {
+		t.Fatal("IsElementState must answer for element states only")
 	}
 }
