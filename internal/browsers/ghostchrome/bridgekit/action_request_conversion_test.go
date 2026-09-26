@@ -182,6 +182,7 @@ var notCarriedToTheStaticRequest = map[string]string{
 	"Browser":                   reasonRoutingDecided,
 	"Vocab":                     reasonHandlerOnly,
 	"VocabTab":                  reasonHandlerOnly,
+	"RequestedSelector":         reasonHandlerOnly,
 }
 
 const (
