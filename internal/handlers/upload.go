@@ -223,11 +223,6 @@ func (h *Handlers) HandleUpload(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, 500, fmt.Errorf("upload: %w", err))
 		return
 	}
-	after, err := bridge.ReadFileInputState(tCtx, h.Bridge, nodeID)
-	if err != nil {
-		httpx.Error(w, 500, fmt.Errorf("upload: read attached files: %w", err))
-		return
-	}
 
 	h.recordActivity(r, activity.Update{Action: "upload", TabID: resolvedTabID})
 
@@ -240,7 +235,7 @@ func (h *Handlers) HandleUpload(w http.ResponseWriter, r *http.Request) {
 
 	httpx.JSON(w, 200, map[string]any{
 		"status": "ok",
-		"files":  after.Files,
+		"files":  len(allPaths),
 	})
 }
 

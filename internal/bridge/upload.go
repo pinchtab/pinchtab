@@ -21,7 +21,6 @@ func (b *Bridge) ResolveSelectorToNodeID(ctx context.Context, raw string, refCac
 
 type FileInputState struct {
 	Multiple bool `json:"multiple"`
-	Files    int  `json:"files"`
 }
 
 type nodeFunctionCaller interface {
@@ -29,7 +28,7 @@ type nodeFunctionCaller interface {
 }
 
 const fileInputStateJS = `function() {
-	return { multiple: !!this.multiple, files: this.files ? this.files.length : 0 };
+	return { multiple: !!this.multiple };
 }`
 
 func ReadFileInputState(ctx context.Context, caller nodeFunctionCaller, backendNodeID int64) (FileInputState, error) {

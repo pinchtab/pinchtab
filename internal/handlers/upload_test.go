@@ -14,9 +14,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/chromedp"
 	"github.com/pinchtab/pinchtab/internal/bridge"
 	"github.com/pinchtab/pinchtab/internal/config"
 	"github.com/pinchtab/pinchtab/internal/selector"
+	"github.com/pinchtab/pinchtab/internal/testbrowser"
 )
 
 type uploadLockBridge struct {
@@ -40,11 +42,7 @@ type recordingUploadBridge struct {
 }
 
 func (m *recordingUploadBridge) CallFunctionOnNode(_ context.Context, _ int64, _ string, _ []map[string]any, result any) error {
-	files := len(m.attachedPaths)
-	if !m.multiple && files > 1 {
-		files = 1
-	}
-	*result.(*bridge.FileInputState) = bridge.FileInputState{Multiple: m.multiple, Files: files}
+	*result.(*bridge.FileInputState) = bridge.FileInputState{Multiple: m.multiple}
 	return nil
 }
 
@@ -826,5 +824,72 @@ func TestHandleUpload_MultipleInputTakesSeveralFilesAndReportsTheAttachedCount(t
 	}
 	if body.Files != 2 || len(rec.attachedPaths) != 2 {
 		t.Fatalf("files = %d, attached %v, want 2 and 2", body.Files, rec.attachedPaths)
+	}
+}
+
+func TestHandleUploadReportsTheSentFilesEvenWhenThePageClearsTheInput(t *testing.T) {
+	alloc, cancelAlloc := chromedp.NewExecAllocator(context.Background(), append(
+		chromedp.DefaultExecAllocatorOptions[:],
+		chromedp.ExecPath(testbrowser.Path(t)),
+		chromedp.UserDataDir(testbrowser.ProfileDir(t)),
+		chromedp.Flag("headless", true),
+		chromedp.Flag("no-sandbox", true),
+	)...)
+	ctx, cancelBrowser := chromedp.NewContext(alloc)
+	ctx, cancelTimeout := context.WithTimeout(ctx, 30*time.Second)
+	t.Cleanup(func() {
+		cancelTimeout()
+		cancelBrowser()
+		cancelAlloc()
+	})
+	page := `<input id="drop" type="file" onchange="document.title = this.files[0].name; this.value = ''">
+<input id="many" type="file" multiple onchange="window.names = Array.from(this.files, f => f.name).join(',')">`
+	if err := chromedp.Run(ctx, chromedp.Navigate("data:text/html;base64,"+base64.StdEncoding.EncodeToString([]byte(page)))); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := &config.RuntimeConfig{AllowUpload: true, StateDir: t.TempDir(), ActionTimeout: 5 * time.Second, DefaultBrowser: config.BrowserChrome}
+	b := bridge.New(context.Background(), ctx, cfg)
+	b.RegisterTab("tab-up", ctx)
+	h := New(b, cfg, nil, nil, nil)
+
+	upload := func(t *testing.T, body string) int {
+		t.Helper()
+		req := httptest.NewRequest("POST", "/upload?tabId=tab-up", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.HandleUpload(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("status = %d: %s", w.Code, w.Body.String())
+		}
+		var resp struct {
+			Files int `json:"files"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		return resp.Files
+	}
+
+	if files := upload(t, `{"selector":"#drop","files":["YQ=="],"fileNames":["a.txt"]}`); files != 1 {
+		t.Errorf("clearing input reported files = %d, want 1", files)
+	}
+	var title string
+	if err := chromedp.Run(ctx, chromedp.Title(&title)); err != nil {
+		t.Fatal(err)
+	}
+	if title != "a.txt" {
+		t.Errorf("page saw %q, want a.txt", title)
+	}
+
+	if files := upload(t, `{"selector":"#many","files":["YQ==","Yg=="],"fileNames":["a.txt","b.txt"]}`); files != 2 {
+		t.Errorf("multiple input reported files = %d, want 2", files)
+	}
+	var names string
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.names`, &names)); err != nil {
+		t.Fatal(err)
+	}
+	if names != "a.txt,b.txt" {
+		t.Errorf("page saw %q, want both files", names)
 	}
 }
