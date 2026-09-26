@@ -2,6 +2,8 @@ package bridge
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/url"
 	"strings"
 	"sync"
@@ -163,10 +165,7 @@ func executionContextSource(ctx *runtime.ExecutionContextDescription) string {
 }
 
 func (tm *TabManager) recordRuntimeException(rawCDPID string, ev *runtime.EventExceptionThrown, contextSource string) {
-	msg := ev.ExceptionDetails.Text
-	if ev.ExceptionDetails.Exception != nil && ev.ExceptionDetails.Exception.Description != "" {
-		msg += ": " + ev.ExceptionDetails.Exception.Description
-	}
+	msg := exceptionMessage(ev.ExceptionDetails)
 
 	var ts time.Time
 	if ev.Timestamp != nil {
@@ -204,6 +203,26 @@ func exceptionLocation(details *runtime.ExceptionDetails) (line, column int64) {
 		return 0, 0
 	}
 	return details.LineNumber + 1, details.ColumnNumber + 1
+}
+
+// V8 fills an Error's description with its whole stack, which the entry keeps
+// in Stack; the message carries only its first line. A thrown primitive has no
+// description, only a JSON value.
+func exceptionMessage(details *runtime.ExceptionDetails) string {
+	summary := ""
+	if ex := details.Exception; ex != nil {
+		summary, _, _ = strings.Cut(ex.Description, "\n")
+		if summary == "" && len(ex.Value) > 0 {
+			var value any
+			if err := json.Unmarshal(ex.Value, &value); err == nil {
+				summary = fmt.Sprint(value)
+			}
+		}
+	}
+	if summary == "" {
+		return details.Text
+	}
+	return details.Text + ": " + summary
 }
 
 func exceptionSource(details *runtime.ExceptionDetails) string {

@@ -64,3 +64,34 @@ func TestRuntimeExceptionWithoutLocationOmitsLineAndColumn(t *testing.T) {
 		t.Fatalf("entry = %s, want no line or column for an exception with no script location", body)
 	}
 }
+
+func TestUncaughtErrorMessageIsTheFirstLineAndStackKeepsTheRest(t *testing.T) {
+	const stack = "Error: boom\n    at https://example.test/app.js:1:139\n    at https://example.test/app.js:9:3"
+	for _, tc := range []struct {
+		name      string
+		details   *runtime.ExceptionDetails
+		message   string
+		wantStack string
+	}{
+		{"thrown Error", &runtime.ExceptionDetails{Text: "Uncaught", Exception: &runtime.RemoteObject{Type: "object", Subtype: "error", ClassName: "Error", Description: stack}},
+			"Uncaught: Error: boom", stack},
+		{"unhandled rejection", &runtime.ExceptionDetails{Text: "Uncaught (in promise)", Exception: &runtime.RemoteObject{Type: "object", Subtype: "error", ClassName: "Error", Description: stack}},
+			"Uncaught (in promise): Error: boom", stack},
+		{"thrown string", &runtime.ExceptionDetails{Text: "Uncaught", Exception: &runtime.RemoteObject{Type: "string", Value: []byte(`"str"`)}},
+			"Uncaught: str", ""},
+		{"rejected string", &runtime.ExceptionDetails{Text: "Uncaught (in promise)", Exception: &runtime.RemoteObject{Type: "string", Value: []byte(`"rejstr"`)}},
+			"Uncaught (in promise): rejstr", ""},
+		{"thrown object", &runtime.ExceptionDetails{Text: "Uncaught", Exception: &runtime.RemoteObject{Type: "object", ClassName: "Object", Description: "Object"}},
+			"Uncaught: Object", "Object"},
+		{"no exception object", &runtime.ExceptionDetails{Text: "Uncaught"}, "Uncaught", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tm := &TabManager{logStore: NewConsoleLogStore(10)}
+			tm.recordRuntimeException("tab1", &runtime.EventExceptionThrown{ExceptionDetails: tc.details}, "")
+			entry := tm.logStore.GetErrorLogs("tab1", 0)[0]
+			if entry.Message != tc.message || entry.Stack != tc.wantStack {
+				t.Fatalf("message = %q stack = %q, want %q and %q", entry.Message, entry.Stack, tc.message, tc.wantStack)
+			}
+		})
+	}
+}
