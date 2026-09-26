@@ -253,6 +253,30 @@ assert_output_contains "cli_keep" "a blank name clears nothing"
 end_test
 
 # ─────────────────────────────────────────────────────────────────
+start_test "pinchtab keydown and keyup resolve key names like press and refuse a typo"
+
+pt_ok nav "${FIXTURES_URL}/key-modifiers.html"
+pt_ok eval "window.codes=[]; document.addEventListener('keydown', e => window.codes.push(e.key + '/' + e.code)); window.keyState=[]; 'reset'"
+
+pt_fail keydown Entr
+if grep -q "unknown_key" <<<"$PT_OUT$PT_ERR" && grep -q "Entr" <<<"$PT_OUT$PT_ERR"; then
+  pass_assert "keydown refusal names unknown_key and the key"
+else
+  fail_assert "keydown refusal names unknown_key and the key: $PT_OUT $PT_ERR"
+fi
+pt_fail keyup Entr
+pt_ok eval "JSON.stringify(window.keyState)"
+assert_output_contains '\[\]' "a refused key dispatches nothing"
+
+pt_ok keydown arrowdown
+pt_ok keyup arrowdown
+pt_ok eval "JSON.stringify(window.codes) + '|' + JSON.stringify(window.keyState)"
+assert_output_contains "ArrowDown/ArrowDown" "lowercase arrowdown is dispatched as ArrowDown with its code"
+assert_output_contains "up:ArrowDown" "keyup resolves the same name"
+
+end_test
+
+# ─────────────────────────────────────────────────────────────────
 start_test "pinchtab keyboard type <text>"
 
 pt_ok nav "${FIXTURES_URL}/form.html"

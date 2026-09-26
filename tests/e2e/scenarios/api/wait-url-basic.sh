@@ -22,3 +22,26 @@ assert_ok "glob url wait request"
 assert_result_eq '.waited' 'true' 'glob URL wait matches the current URL'
 
 end_test
+
+start_test "wait url: a ? in the glob is a literal query delimiter"
+
+pt_post /navigate -d "{\"url\":\"${FIXTURES_URL}/form.html?tab=1\"}"
+assert_ok "navigate to form fixture with a query"
+
+pt_post /wait -d '{"url":"**/form.html?tab=1","timeout":3000}'
+assert_ok "literal query wait request"
+assert_result_eq '.waited' 'true' 'a glob naming the query matches it'
+
+pt_post /wait -d '{"url":"**/form.html?tab=*","timeout":3000}'
+assert_ok "query with a star"
+assert_result_eq '.waited' 'true' 'a star inside the query matches its value'
+
+pt_post /wait -d '{"url":"**/form?html?tab=1","timeout":600}'
+assert_ok "question mark as a would-be wildcard"
+assert_result_eq '.waited' 'false' 'a ? no longer stands for any character'
+
+pt_post /wait -d '{"url":"**/form.html?tab=2","timeout":600}'
+assert_ok "wrong query value"
+assert_result_eq '.waited' 'false' 'a different query value does not match'
+
+end_test
