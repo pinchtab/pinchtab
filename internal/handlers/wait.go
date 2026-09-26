@@ -401,9 +401,7 @@ func globToRegexp(pattern string) string {
 				continue
 			}
 			b.WriteString("[^/]*")
-		case '?':
-			b.WriteByte('.')
-		case '.', '+', '^', '$', '{', '}', '(', ')', '|', '[', ']', '\\':
+		case '?', '.', '+', '^', '$', '{', '}', '(', ')', '|', '[', ']', '\\':
 			b.WriteByte('\\')
 			b.WriteByte(c)
 		default:

@@ -547,6 +547,9 @@ func TestMatchURLPattern(t *testing.T) {
 		{"**/dashboard", "https://h/dashboard#top", true},
 		{"**/dashboard?tab=1", "https://h/dashboard?tab=1", true},
 		{"**/dashboard?tab=1", "https://h/dashboard?tab=2", false},
+		{"**/dashboard?tab=1", "https://h/dashboardXtab=1", false},
+		{"**/page?.html", "https://h/page1.html", false},
+		{"**/page?.html", "https://h/page?.html", true},
 		{"https://example.com", "https://example.com/", true},
 		{"https://example.com", "https://example.com/x", false},
 	}
