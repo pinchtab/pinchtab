@@ -1176,16 +1176,29 @@ func TestParseWaitRetainedTimeout(t *testing.T) {
 	}
 }
 
-func TestHandleNetworkByIDRefusesABadTimeoutMs(t *testing.T) {
-	nm := bridge.NewNetworkMonitor(100)
-	nm.GetOrCreateBufferForTest("tab1").Add(bridge.NetworkEntry{RequestID: "pending", Finished: true, BodyPending: true})
-	h := newNetworkTestHandler(nm)
+func TestHandleNetworkByIDRefusesABadTimeoutMsWhateverTheBodyState(t *testing.T) {
+	cases := map[string]struct {
+		entry bridge.NetworkEntry
+		query string
+	}{
+		"body pending":      {bridge.NetworkEntry{RequestID: "r", Finished: true, BodyPending: true}, "body=true&bodyMode=retained-preferred&timeoutMs=abc"},
+		"body arrived":      {bridge.NetworkEntry{RequestID: "r", Finished: true, BodyRetained: true, ResponseBody: "{}"}, "body=true&bodyMode=retained-preferred&timeoutMs=abc"},
+		"no body requested": {bridge.NetworkEntry{RequestID: "r", Finished: true}, "timeoutMs=abc"},
+		"unknown request":   {bridge.NetworkEntry{RequestID: "other", Finished: true}, "timeoutMs=1.5"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			nm := bridge.NewNetworkMonitor(100)
+			nm.GetOrCreateBufferForTest("tab1").Add(tc.entry)
+			h := newNetworkTestHandler(nm)
 
-	req := httptest.NewRequest("GET", "/network/pending?body=true&bodyMode=retained-preferred&timeoutMs=abc", nil)
-	req.SetPathValue("requestId", "pending")
-	w := httptest.NewRecorder()
-	h.HandleNetworkByID(w, req)
-	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"bad_request"`) || !strings.Contains(w.Body.String(), "timeoutMs") {
-		t.Fatalf("timeoutMs=abc = %d %s, want 400 bad_request naming timeoutMs", w.Code, w.Body.String())
+			req := httptest.NewRequest("GET", "/network/r?"+tc.query, nil)
+			req.SetPathValue("requestId", "r")
+			w := httptest.NewRecorder()
+			h.HandleNetworkByID(w, req)
+			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"bad_request"`) || !strings.Contains(w.Body.String(), "timeoutMs") {
+				t.Fatalf("%s = %d %s, want 400 bad_request naming timeoutMs", tc.query, w.Code, w.Body.String())
+			}
+		})
 	}
 }

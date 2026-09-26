@@ -306,6 +306,11 @@ func (h *Handlers) HandleNetworkByID(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, 400, fmt.Errorf("requestId required"))
 		return
 	}
+	retainedTimeout, err := parseWaitRetainedTimeout(r)
+	if err != nil {
+		respondBadQuery(w, err)
+		return
+	}
 
 	tabCtx, resolvedTabID, ok := h.resolveNetworkTab(w, r)
 	if !ok {
@@ -338,12 +343,7 @@ func (h *Handlers) HandleNetworkByID(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("body") == "true" && entry.Finished && !entry.Failed {
 		bodyMode := parseNetworkBodyMode(r)
 		if bodyMode == networkBodyModeRetainedPreferred && entry.BodyPending {
-			timeout, err := parseWaitRetainedTimeout(r)
-			if err != nil {
-				respondBadQuery(w, err)
-				return
-			}
-			entry, ok = waitForRetainedBody(buf, requestID, timeout)
+			entry, ok = waitForRetainedBody(buf, requestID, retainedTimeout)
 			if !ok {
 				httpx.Error(w, 404, fmt.Errorf("request %s not found", requestID))
 				return
