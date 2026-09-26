@@ -679,6 +679,7 @@ GET  /clipboard/read
 POST /clipboard/write
 POST /clipboard/copy
 GET  /clipboard/paste
+POST /clipboard/paste
 POST /cache/clear
 GET  /cache/status
 ```
@@ -691,6 +692,9 @@ Notes:
 - download automatically decompresses `.gz` files and returns the decompressed content
 - `security.downloadAllowedDomains` can whitelist specific domains (bypasses SSRF checks for matching domains). Setting `["*"]` matches every host and disables private-IP protection for this endpoint, including loopback. Naming a loopback host (`127.0.0.1`, `localhost`) or using `"*"` lets the download endpoint reach services on the server's own machine, including PinchTab's own local endpoints. A host that is neither matched nor public is refused with code `download_host_blocked`, and the response carries the `config set` line that names it.
 - clipboard endpoints are gated by `security.allowClipboard`
+- the clipboard is a store on the server, not the page's clipboard: a copy event in the page never reaches it, and Ctrl+V in the page never reads it. `POST /clipboard/write` and `POST /clipboard/copy` fill it; `GET /clipboard/read` returns it
+- `POST /clipboard/paste` (optional `tabId` in the body or query) pastes the stored text into the focused element of the tab: it fires a `paste` event carrying the text in `clipboardData`, then inserts the text only if the page did not call `preventDefault`. The reply is `{"success":true,"tabId":...,"delivery":"paste-event"|"insert-text","length":N}`; with nothing focused it answers 409 `clipboard_no_focus`, so focus or click a field first
+- `GET /clipboard/paste` is a deprecated read-only alias of `GET /clipboard/read`; it pastes nothing
 - upload uses a JSON body with `selector` (default `input[type=file]`), `files` (base64) and/or `paths` (files already inside `<stateDir>/uploads`), and optional `fileNames`
 - `fileNames` is index-aligned with `files` and sets the name the page sees in `file.name` — send it, or every upload arrives as `upload-<i>.bin` and forms gating on `accept=".csv"` or `file.name.endsWith(...)` reject it. Without a name the extension is sniffed from content, which cannot identify text formats (`.csv`, `.json`, `.txt`, `.md`, `.html`) because they have no magic bytes. A supplied name wins over the sniffed type even when the two disagree, matching what a browser sends. Only the basename is used: any directory part is dropped.
 
