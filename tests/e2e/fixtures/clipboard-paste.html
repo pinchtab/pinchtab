@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html>
+<head><title>Clipboard Paste</title></head>
+<body>
+  <label for="plain">Plain</label>
+  <input id="plain" type="text">
+  <label for="guarded">Guarded</label>
+  <textarea id="guarded"></textarea>
+  <label for="sink">Sink</label>
+  <input id="sink" type="text">
+  <button id="btn">Button</button>
+  <script>
+    document.getElementById('guarded').addEventListener('paste', function (e) {
+      e.preventDefault();
+      var sink = document.getElementById('sink');
+      sink.value = sink.value + e.clipboardData.getData('text/plain');
+    });
+  </script>
+</body>
+</html>

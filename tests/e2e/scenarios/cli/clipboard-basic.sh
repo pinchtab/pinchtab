@@ -33,8 +33,26 @@ end_test
 # ─────────────────────────────────────────────────────────────────
 start_test "pinchtab clipboard paste"
 
-pt_ok clipboard paste
-assert_output_contains "$COPY_TEXT" "paste returns clipboard text"
+pt nav "${FIXTURES_URL}/clipboard-paste.html" --new-tab --print-tab-id
+assert_cli_ok "open paste fixture"
+PASTE_TAB=$(tail -1 <<< "$PT_OUT")
+
+pt clipboard paste --tab "$PASTE_TAB"
+assert_exit_code 1 "paste with nothing focused fails"
+if grep -qF "Nothing is focused" <<< "$PT_ERR"; then
+  pass_assert "stderr says nothing is focused"
+else
+  fail_assert "stderr says nothing is focused (was: $PT_ERR)"
+fi
+
+pt focus "#plain" --tab "$PASTE_TAB"
+assert_cli_ok "focus the plain input"
+pt_ok clipboard paste --tab "$PASTE_TAB"
+assert_output_contains "into tab $PASTE_TAB" "paste reports the target tab"
+pt_ok clipboard read
+assert_output_contains "$COPY_TEXT" "read still returns the stored text"
+pt value "#plain" --tab "$PASTE_TAB"
+assert_output_contains "$COPY_TEXT" "the focused input received the text"
 
 end_test
 
