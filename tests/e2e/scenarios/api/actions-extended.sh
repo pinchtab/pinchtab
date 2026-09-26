@@ -490,6 +490,30 @@ require_ref "textbox" "Legacy field" LEGACY_REF && {
 end_test
 
 # ─────────────────────────────────────────────────────────────────
+start_test "iframe: a stale fill after rerender is element_replaced and writes into no field"
+
+navigate_fixture "iframe-rerender.html" 0
+fresh_snapshot
+
+require_ref "textbox" "Legacy field" LEGACY_REF && {
+  pt_post /evaluate -d '{"expression":"window.replaceTestFrame()"}'
+  assert_ok "trigger iframe rerender"
+  assert_eval_poll '(() => { const frame = document.getElementById("live-frame"); const doc = frame && frame.contentDocument; return !!(doc && doc.getElementById("fresh-field")); })()' "true" "fresh iframe loaded after rerender" 10 0.05
+
+  pt_post /action -d "{\"kind\":\"fill\",\"ref\":\"${LEGACY_REF}\",\"text\":\"stale-write\"}"
+  assert_http_status 422 "stale fill answers 422"
+  assert_json_eq "$RESULT" '.code' 'element_replaced' "stale fill names element_replaced"
+  assert_json_not_exists "$RESULT" '.recovery' "stale fill claims no recovery"
+  assert_contains "$(echo "$RESULT" | jq -r '.error')" "fresh snapshot" "stale fill hints at a fresh snapshot"
+
+  pt_post /evaluate -d '{"expression":"(() => { const doc = document.getElementById(\"live-frame\").contentDocument; return Array.from(doc.querySelectorAll(\"input,textarea\")).map(e => e.value).join(\"|\"); })()"}'
+  assert_ok "read every field in the rerendered iframe"
+  assert_not_contains "$(echo "$RESULT" | jq -r '.result')" "stale-write" "the stale text landed in no field"
+}
+
+end_test
+
+# ─────────────────────────────────────────────────────────────────
 start_test "iframe: cross-origin selector scope is not claimed as supported"
 
 navigate_fixture "cross-origin-iframe.html" 0
