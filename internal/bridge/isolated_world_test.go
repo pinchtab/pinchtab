@@ -174,7 +174,6 @@ var mainWorldResolvers = map[string]string{
 	"internal/bridge/semantic_metadata.go":  "metadata enrichment reads an already-chosen node",
 	"internal/bridge/tab_auto_switch.go":    "tab switching acts on an already-chosen target",
 	"internal/bridge/cdpops/element_ops.go": "element ops act on an already-chosen node",
-	"internal/bridge/cdpops/frame_dom.go":   "callFunctionOn helper for an already-chosen node",
 	"internal/bridge/cdpops/pointer.go":     "pointer actions act on an already-chosen node",
 }
 

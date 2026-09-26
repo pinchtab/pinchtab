@@ -330,6 +330,29 @@ func TestCallFunctionOnNodeMarksARerenderedFrameNodeDetached(t *testing.T) {
 	}
 }
 
+func TestResolveNodeObjectIDMarksARerenderedFrameNodeDetached(t *testing.T) {
+	ctx := browserTab(t)
+	dataURL := "data:text/html;base64," + base64.StdEncoding.EncodeToString([]byte(rerenderedFrameHTML))
+	if err := chromedp.Run(ctx, chromedp.Navigate(dataURL)); err != nil {
+		t.Fatal(err)
+	}
+	legacy := frameInputNodeID(t, ctx, "legacy")
+	if err := chromedp.Run(ctx, chromedp.Evaluate("window.replaceTestFrame()", nil)); err != nil {
+		t.Fatal(err)
+	}
+
+	var err error
+	if runErr := chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
+		_, err = resolveNodeObjectID(ctx, legacy)
+		return nil
+	})); runErr != nil {
+		t.Fatal(runErr)
+	}
+	if !errors.Is(err, ErrNodeDetached) || !strings.Contains(err.Error(), "does not belong to the document") {
+		t.Fatalf("resolveNodeObjectID(rerendered iframe node) = %v, want ErrNodeDetached keeping the CDP message", err)
+	}
+}
+
 func TestElementStatesAreDocumentedWithTheirRemedy(t *testing.T) {
 	references := map[string]string{
 		"../../../docs/endpoints.md":                 "| `%s` |",

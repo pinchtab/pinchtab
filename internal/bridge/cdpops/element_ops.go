@@ -162,7 +162,7 @@ func fillByNodeID(ctx context.Context, nodeID int64, value string) error {
 			"arguments":           []map[string]any{{"value": value}},
 			"returnByValue":       true,
 		}, &raw); err != nil {
-			return err
+			return MarkDetachedNode(err)
 		}
 		var prepared struct {
 			Result struct {
@@ -195,7 +195,7 @@ func resolveNodeObjectID(ctx context.Context, nodeID int64) (string, error) {
 	if err := chromedp.FromContext(ctx).Target.Execute(ctx, "DOM.resolveNode", map[string]any{
 		"backendNodeId": nodeID,
 	}, &result); err != nil {
-		return "", err
+		return "", fmt.Errorf("resolve node: %w", MarkDetachedNode(err))
 	}
 	var resolved struct {
 		Object struct {
@@ -203,7 +203,10 @@ func resolveNodeObjectID(ctx context.Context, nodeID int64) (string, error) {
 		} `json:"object"`
 	}
 	if err := json.Unmarshal(result, &resolved); err != nil {
-		return "", err
+		return "", fmt.Errorf("parse resolved node: %w", err)
+	}
+	if resolved.Object.ObjectID == "" {
+		return "", fmt.Errorf("element not found in DOM (backendNodeId=%d)", nodeID)
 	}
 	return resolved.Object.ObjectID, nil
 }

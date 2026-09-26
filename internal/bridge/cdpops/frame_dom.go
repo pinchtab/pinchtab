@@ -43,8 +43,6 @@ func FrameExecutionContextID(ctx context.Context, frameID string) (int64, error)
 	return cdptk.IsolatedContextID(ctx, frameID)
 }
 
-// ErrNodeDetached marks a node whose document the page has replaced, such as an
-// input inside a rerendered iframe.
 var ErrNodeDetached = errors.New("node detached from its document")
 
 type detachedNodeError struct{ err error }
@@ -53,7 +51,6 @@ func (e detachedNodeError) Error() string        { return e.err.Error() }
 func (e detachedNodeError) Unwrap() error        { return e.err }
 func (e detachedNodeError) Is(target error) bool { return target == ErrNodeDetached }
 
-// CDP names a detached node only in prose; this is the one place that reads it.
 func MarkDetachedNode(err error) error {
 	if strings.Contains(err.Error(), "does not belong to the document") {
 		return detachedNodeError{err}
@@ -66,28 +63,14 @@ func MarkDetachedNode(err error) error {
 // when non-nil.
 func CallFunctionOnNode(ctx context.Context, backendNodeID int64, functionDecl string, args []map[string]any, result any) error {
 	return chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
-		var resolveResult json.RawMessage
-		if err := chromedp.FromContext(ctx).Target.Execute(ctx, "DOM.resolveNode", map[string]any{
-			"backendNodeId": backendNodeID,
-		}, &resolveResult); err != nil {
-			return fmt.Errorf("resolve node: %w", MarkDetachedNode(err))
-		}
-
-		var resolved struct {
-			Object struct {
-				ObjectID string `json:"objectId"`
-			} `json:"object"`
-		}
-		if err := json.Unmarshal(resolveResult, &resolved); err != nil {
-			return fmt.Errorf("parse resolved node: %w", err)
-		}
-		if resolved.Object.ObjectID == "" {
-			return fmt.Errorf("element not found in DOM (backendNodeId=%d)", backendNodeID)
+		objectID, err := resolveNodeObjectID(ctx, backendNodeID)
+		if err != nil {
+			return err
 		}
 
 		params := map[string]any{
 			"functionDeclaration": functionDecl,
-			"objectId":            resolved.Object.ObjectID,
+			"objectId":            objectID,
 			"returnByValue":       true,
 		}
 		if len(args) > 0 {
