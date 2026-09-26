@@ -105,30 +105,63 @@ func staleSubmitTargetDetails() map[string]any {
 	return details
 }
 
-// writeTargetNotFound is the one response for a target that cannot be resolved, whichever
-// path exhausted it. 404 rather than 500 because the request named something that is not
-// there; retryable is absent because an absent target stays absent. The recovery record
-// carries the matcher's score and threshold when there is one — diagnosis belongs in
-// details, never in the sentence a caller reads as the reason.
-func writeTargetNotFound(w http.ResponseWriter, err error, rr *recovery.RecoveryResult) {
+// The single route's HTTP error and a batch or macro step's entry are the same
+// classification, so a stale submit target's doNotRetry reaches the agent from both.
+type actionErrorReply struct {
+	status    int
+	code      string
+	message   string
+	retryable bool
+	details   map[string]any
+}
+
+func (f actionErrorReply) write(w http.ResponseWriter) {
+	httpx.ErrorCode(w, f.status, f.code, f.message, f.retryable, f.details)
+}
+
+func (h *Handlers) classifyActionError(err error, req bridge.ActionRequest, tabID string, rr *recovery.RecoveryResult, dispatchMayHaveLanded bool) actionErrorReply {
+	prefixed := fmt.Sprintf("action %s: %v", req.Kind, err)
+	var noOption *bridgecdpops.NoOptionMatchError
+	switch {
+	case errors.Is(err, bridge.ErrUnknownAction):
+		return h.unknownActionKind(req.Kind)
+	case errors.Is(err, bridge.ErrInvalidActionRequest):
+		return actionErrorReply{status: http.StatusBadRequest, code: "invalid_action_request", message: prefixed}
+	case errors.Is(err, ErrStaleSubmitTarget):
+		return actionErrorReply{status: http.StatusNotFound, code: "submit_target_not_found", message: refNotFound(req.Ref).Error(), details: staleSubmitTargetDetails()}
+	case browserops.IsIDPIBlocked(err):
+		return actionErrorReply{status: http.StatusForbidden, code: "idpi_blocked", message: err.Error()}
+	}
+	if message, dialog, ok := h.mapDialogBlockingError(err, req.Kind, tabID); ok {
+		return actionErrorReply{status: http.StatusConflict, code: dialogBlockedCode, message: message, details: dialogBlockedDetails(tabID, dialog)}
+	}
+	switch {
+	case errors.Is(err, ErrTargetNotFound):
+		return refNotFoundFailure(err, rr)
+	case errors.As(err, &noOption):
+		return actionErrorReply{status: http.StatusUnprocessableEntity, code: "option_not_found", message: prefixed, details: map[string]any{
+			"available": noOption.Available,
+			"hint":      availableOptionsHint(noOption.Available),
+		}}
+	}
+	var details map[string]any
+	if dispatchMayHaveLanded {
+		details = map[string]any{
+			"dispatch":   "unconfirmed",
+			"doNotRetry": true,
+		}
+	}
+	return actionErrorReply{status: http.StatusInternalServerError, code: "action_failed", message: prefixed, retryable: actionFailureIsRetryable(err, dispatchMayHaveLanded), details: details}
+}
+
+// Never retryable: an absent target stays absent. The matcher's diagnosis rides in
+// details, not in the sentence a caller reads as the reason.
+func refNotFoundFailure(err error, rr *recovery.RecoveryResult) actionErrorReply {
 	details := map[string]any{"dispatched": false}
 	if rr != nil {
 		details["recovery"] = rr
 	}
-	httpx.ErrorCode(w, http.StatusNotFound, "ref_not_found", err.Error(), false, details)
-}
-
-// writeNoOptionMatch classifies a select whose value matched no option as a
-// client error: the element was found and resolved, so retrying the identical
-// request can never succeed. details.available carries the structured option
-// list, and details.hint renders it through the CLI's generic guidance path so
-// the caller sees the choices without re-inspecting the page.
-func writeNoOptionMatch(w http.ResponseWriter, kind string, err error, noOption *bridgecdpops.NoOptionMatchError) {
-	httpx.ErrorCode(w, http.StatusUnprocessableEntity, "option_not_found",
-		fmt.Sprintf("action %s: %v", kind, err), false, map[string]any{
-			"available": noOption.Available,
-			"hint":      availableOptionsHint(noOption.Available),
-		})
+	return actionErrorReply{status: http.StatusNotFound, code: "ref_not_found", message: err.Error(), details: details}
 }
 
 func availableOptionsHint(options []bridgecdpops.SelectOption) string {
@@ -171,11 +204,12 @@ func (h *Handlers) mapDialogBlockingError(err error, kind, tabID string) (string
 	return "", nil, false
 }
 
-func (h *Handlers) failedStep(index int, kind, tabID string, err error, fallback string) actionResult {
-	if message, _, ok := h.mapDialogBlockingError(err, kind, tabID); ok {
-		fallback = dialogBlockedStepError(message)
+func (h *Handlers) failedStep(index int, req bridge.ActionRequest, tabID string, err error, rr *recovery.RecoveryResult) actionResult {
+	failure := h.classifyActionError(err, req, tabID, rr, false)
+	if failure.code == dialogBlockedCode {
+		failure.message = dialogBlockedStepError(failure.message)
 	}
-	return actionResult{Index: index, Success: false, Error: fallback}
+	return actionResult{Index: index, Success: false, Error: failure.message, Code: failure.code, Details: failure.details}
 }
 
 // runResolvedActionStep executes one already-resolved action (selector resolution,
@@ -192,9 +226,8 @@ func (h *Handlers) runResolvedActionStep(
 	tabID string,
 	index int,
 	refMissing bool,
-	errFallback func(error) string,
 ) (actionResult, context.Context, string) {
-	res, _, _, err := h.executeActionResilient(tCtx, step, cfg, tabID, refMissing)
+	res, _, rr, err := h.executeActionResilient(tCtx, step, cfg, tabID, refMissing)
 	nextCtx := ctx
 	nextTabID := tabID
 	if err == nil {
@@ -211,7 +244,7 @@ func (h *Handlers) runResolvedActionStep(
 		}
 	}
 	if err != nil {
-		return h.failedStep(index, step.Kind, nextTabID, err, errFallback(err)), nextCtx, nextTabID
+		return h.failedStep(index, *step, nextTabID, err, rr), nextCtx, nextTabID
 	}
 	return actionResult{Index: index, Success: true, Result: res}, nextCtx, nextTabID
 }
@@ -549,7 +582,7 @@ func (h *Handlers) HandleAction(w http.ResponseWriter, r *http.Request) {
 	}
 	h.recordActionRequest(r, req)
 	if !h.actionKindKnown(req.Kind) {
-		h.writeUnknownActionKind(w, req.Kind)
+		h.unknownActionKind(req.Kind).write(w)
 		return
 	}
 
@@ -631,7 +664,7 @@ func (h *Handlers) HandleAction(w http.ResponseWriter, r *http.Request) {
 	if destinationResolution.refMissing {
 		h.refreshRefCache(tCtx, resolvedTabID)
 		if err := h.refreshActionSecondaryTargets(tCtx, resolvedTabID, &req); err != nil {
-			writeTargetNotFound(w, err, nil)
+			refNotFoundFailure(err, nil).write(w)
 			return
 		}
 	} else if req.ToSelector != "" && req.ToNodeID != 0 && h.Recovery != nil {
@@ -657,7 +690,7 @@ func (h *Handlers) HandleAction(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if refMissing && h.Recovery == nil {
-		writeTargetNotFound(w, refNotFound(req.Ref), nil)
+		refNotFoundFailure(refNotFound(req.Ref), nil).write(w)
 		return
 	}
 
@@ -675,8 +708,8 @@ func (h *Handlers) HandleAction(w http.ResponseWriter, r *http.Request) {
 	result, actionBackend, recoveryResult, actionErr := h.executeActionResilient(tCtx, &req, effectiveCfg, resolvedTabID, refMissing)
 	h.publishVocabIfReepoched(w, resolvedTabID, vocabBefore)
 	submitTimeoutWithDialog := submitClick && isTimeoutWithPendingDialog(actionErr, resolvedTabID, h.Bridge)
-	if submitClick && !submitTimeoutWithDialog && (actionErr == nil || errors.Is(actionErr, context.DeadlineExceeded)) {
-		actionTimedOut := errors.Is(actionErr, context.DeadlineExceeded)
+	actionTimedOut := errors.Is(actionErr, context.DeadlineExceeded)
+	if submitClick && !submitTimeoutWithDialog && (actionErr == nil || actionTimedOut) {
 		dispatch := "acknowledged"
 		if actionTimedOut {
 			dispatch = "unconfirmed"
@@ -703,45 +736,8 @@ func (h *Handlers) HandleAction(w http.ResponseWriter, r *http.Request) {
 		actionErr = nil
 	}
 	if actionErr != nil {
-		if errors.Is(actionErr, bridge.ErrUnknownAction) {
-			h.writeUnknownActionKind(w, req.Kind)
-			return
-		}
-		if errors.Is(actionErr, bridge.ErrInvalidActionRequest) {
-			httpx.ErrorCode(w, http.StatusBadRequest, "invalid_action_request", fmt.Sprintf("action %s: %v", req.Kind, actionErr), false, nil)
-			return
-		}
-		if errors.Is(actionErr, ErrStaleSubmitTarget) {
-			httpx.ErrorCode(w, http.StatusNotFound, "submit_target_not_found",
-				refNotFound(req.Ref).Error(), false, staleSubmitTargetDetails())
-			return
-		}
-		if browserops.IsIDPIBlocked(actionErr) {
-			httpx.ErrorCode(w, http.StatusForbidden, "idpi_blocked", actionErr.Error(), false, nil)
-			return
-		}
-		if message, dialog, ok := h.mapDialogBlockingError(actionErr, req.Kind, resolvedTabID); ok {
-			writeDialogBlocked(w, resolvedTabID, dialog, message)
-			return
-		}
-		if errors.Is(actionErr, ErrTargetNotFound) {
-			writeTargetNotFound(w, actionErr, recoveryResult)
-			return
-		}
-		var noOption *bridgecdpops.NoOptionMatchError
-		if errors.As(actionErr, &noOption) {
-			writeNoOptionMatch(w, req.Kind, actionErr, noOption)
-			return
-		}
-		dispatchMayHaveLanded := submitClick
-		var details map[string]any
-		if dispatchMayHaveLanded {
-			details = map[string]any{
-				"dispatch":   "unconfirmed",
-				"doNotRetry": true,
-			}
-		}
-		h.errorCodeWithCrashContext(w, 500, "action_failed", fmt.Sprintf("action %s: %v", req.Kind, actionErr), actionFailureIsRetryable(actionErr, dispatchMayHaveLanded), details)
+		failure := h.classifyActionError(actionErr, req, resolvedTabID, recoveryResult, submitClick)
+		h.errorCodeWithCrashContext(w, failure.status, failure.code, failure.message, failure.retryable, failure.details)
 		return
 	}
 
@@ -786,7 +782,7 @@ func (h *Handlers) actionKindKnown(kind string) bool {
 	return false
 }
 
-func (h *Handlers) writeUnknownActionKind(w http.ResponseWriter, kind string) {
+func (h *Handlers) unknownActionKind(kind string) actionErrorReply {
 	message := fmt.Sprintf("%s: %s", bridge.ErrUnknownAction, kind)
 	var details map[string]any
 	if available := h.Bridge.AvailableActions(); len(available) > 0 {
@@ -795,7 +791,7 @@ func (h *Handlers) writeUnknownActionKind(w http.ResponseWriter, kind string) {
 		message += " - valid values: " + strings.Join(kinds, ", ")
 		details = map[string]any{"validKinds": kinds}
 	}
-	httpx.ErrorCode(w, http.StatusBadRequest, "unknown_action_kind", message, false, details)
+	return actionErrorReply{status: http.StatusBadRequest, code: "unknown_action_kind", message: message, details: details}
 }
 
 func (h *Handlers) HandleActions(w http.ResponseWriter, r *http.Request) {
@@ -915,14 +911,12 @@ func (h *Handlers) runBatchStep(
 ) (actionResult, context.Context, string) {
 	selectorResolution, resolveErr := h.resolveActionRequestSelector(tCtx, resolvedTabID, action)
 	if resolveErr != nil {
-		return h.failedStep(index, action.Kind, resolvedTabID, resolveErr, resolveErr.Error()), ctx, resolvedTabID
+		return h.failedStep(index, *action, resolvedTabID, resolveErr, nil), ctx, resolvedTabID
 	}
 	if action.Kind == "" {
 		return actionResult{Index: index, Success: false, Error: "missing required field 'kind'"}, ctx, resolvedTabID
 	}
-	return h.runMultiStepActionTail(ctx, tCtx, r, w, action, cfg, resolvedTabID, index, selectorResolution.refMissing, func(err error) string {
-		return fmt.Sprintf("action %s: %v", action.Kind, err)
-	})
+	return h.runMultiStepActionTail(ctx, tCtx, r, w, action, cfg, resolvedTabID, index, selectorResolution.refMissing)
 }
 
 type multiStepRun struct {
@@ -965,7 +959,6 @@ func (h *Handlers) runMultiStepActionTail(
 	r *http.Request, w http.ResponseWriter,
 	step *bridge.ActionRequest, cfg *config.RuntimeConfig,
 	resolvedTabID string, index int, refMissing bool,
-	errFmt func(error) string,
 ) (actionResult, context.Context, string) {
 	if step.Ref != "" && h.Recovery != nil && !refMissing {
 		h.cacheActionIntent(resolvedTabID, *step)
@@ -973,7 +966,7 @@ func (h *Handlers) runMultiStepActionTail(
 	if refMissing && h.Recovery == nil {
 		return actionResult{Index: index, Success: false, Error: refNotFound(step.Ref).Error()}, ctx, resolvedTabID
 	}
-	return h.runResolvedActionStep(ctx, tCtx, r, w, step, cfg, resolvedTabID, index, refMissing, errFmt)
+	return h.runResolvedActionStep(ctx, tCtx, r, w, step, cfg, resolvedTabID, index, refMissing)
 }
 
 // writeMultiStepActionResult finalizes a multi-step run shared by the /actions
@@ -1171,15 +1164,13 @@ func (h *Handlers) HandleMacro(w http.ResponseWriter, r *http.Request) {
 		selectorResolution, resolveErr := h.resolveActionRequestSelector(selectorCtx, resolvedTabID, &step)
 		selectorCancel()
 		if resolveErr != nil {
-			run.record(h.failedStep(i, step.Kind, resolvedTabID, resolveErr, resolveErr.Error()))
+			run.record(h.failedStep(i, step, resolvedTabID, resolveErr, nil))
 			continue
 		}
 
 		tCtx, cancel := context.WithTimeout(ctx, stepTimeout)
 		var result actionResult
-		result, ctx, resolvedTabID = h.runMultiStepActionTail(ctx, tCtx, r, w, &step, macroEffectiveCfg, resolvedTabID, i, selectorResolution.refMissing, func(err error) string {
-			return err.Error()
-		})
+		result, ctx, resolvedTabID = h.runMultiStepActionTail(ctx, tCtx, r, w, &step, macroEffectiveCfg, resolvedTabID, i, selectorResolution.refMissing)
 		cancel()
 		run.record(result)
 	}

@@ -348,7 +348,6 @@ func TestTheStepPathTurnsTheRefusalIntoAFailedStepNamingTheSnapshot(t *testing.T
 		httptest.NewRequest(http.MethodPost, "/actions", strings.NewReader("{}")),
 		httptest.NewRecorder(),
 		step, h.Config, tabID, 0, true,
-		func(err error) string { return err.Error() },
 	)
 
 	if result.Success {

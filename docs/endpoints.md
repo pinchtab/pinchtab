@@ -225,7 +225,10 @@ compare routes need `security.allowMemory` — see [reference/memory.md](referen
 
 `POST /actions` and `POST /macro` answer **200 whatever their steps did**: the envelope
 reports the run, and each step's outcome is its own entry — `{"index", "success", "code",
-"error"}` — beside the top-level `total`, `successful` and `failed` counts. Read `failed`
+"error", "details"}` — beside the top-level `total`, `successful` and `failed` counts. A
+failed step carries the same `code` and `details` the single `POST /action` route answers
+with for that failure, so a stale submit target's `doNotRetry`, an IDPI block or the
+`available` options of an unmatched select are read the same way from both. Read `failed`
 and the per-item entries; a 2xx does not mean the steps worked. A 4xx from these endpoints
 is about the request itself (an empty array, a bad body, a refused capability), never about
 a step.
