@@ -125,7 +125,7 @@ func ElementBorderBox(ctx context.Context, backendNodeID int64) (BoundingBox, er
 	}))
 	if err != nil {
 		if strings.Contains(err.Error(), "Could not compute box model") {
-			return BoundingBox{}, ErrNoBoxModel
+			return BoundingBox{}, noBoxOrDetached(ctx, backendNodeID)
 		}
 		return BoundingBox{}, bridgecdpops.MarkDetachedNode(err)
 	}
@@ -159,6 +159,20 @@ func ElementBorderBox(ctx context.Context, backendNodeID int64) (BoundingBox, er
 		}
 	}
 	return BoundingBox{X: minX, Y: minY, W: maxX - minX, H: maxY - minY}, nil
+}
+
+// CDP answers "Could not compute box model" for both display:none and a node
+// whose document was replaced; only the node itself can tell the two apart.
+func noBoxOrDetached(ctx context.Context, backendNodeID int64) error {
+	var connected bool
+	err := bridgecdpops.CallFunctionOnNode(ctx, backendNodeID, "function(){return this.isConnected}", nil, &connected)
+	if errors.Is(err, bridgecdpops.ErrNodeDetached) {
+		return err
+	}
+	if err == nil && !connected {
+		return bridgecdpops.ErrNodeDetached
+	}
+	return ErrNoBoxModel
 }
 
 // IsOnScreen is the one owner of the on-screen question: positive area AND

@@ -5,11 +5,13 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"github.com/chromedp/cdproto/cdp"
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/dom"
 	"github.com/chromedp/chromedp"
+	bridgecdpops "github.com/pinchtab/pinchtab/internal/bridge/cdpops"
 	"github.com/pinchtab/pinchtab/internal/testbrowser"
 )
 
@@ -324,5 +326,80 @@ func TestElementBorderBoxNamesNoBoxAndReturnsTheContextFailure(t *testing.T) {
 	_, err := ElementBorderBox(cancelled, hidden)
 	if !errors.Is(err, context.Canceled) || errors.Is(err, ErrNoBoxModel) {
 		t.Fatalf("cancelled context = %v, want the context error and not the no-box sentinel", err)
+	}
+}
+
+const rerenderedFrameHTML = `<body><button id="target">target</button><iframe id="f" srcdoc="<button id='legacy'>legacy</button>"></iframe>
+<script>window.replaceTestFrame=function(){var n=document.createElement('iframe');n.id='f';n.srcdoc="<button id='fresh'>fresh</button>";document.getElementById('f').replaceWith(n);}</script></body>`
+
+func frameNodeID(t *testing.T, ctx context.Context, id string) int64 {
+	t.Helper()
+	var find func(n *cdp.Node) *cdp.Node
+	find = func(n *cdp.Node) *cdp.Node {
+		if n.AttributeValue("id") == id {
+			return n
+		}
+		children := n.Children
+		if n.ContentDocument != nil {
+			children = append(children, n.ContentDocument)
+		}
+		for _, c := range children {
+			if f := find(c); f != nil {
+				return f
+			}
+		}
+		return nil
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var nodeID int64
+		if err := chromedp.Run(ctx, chromedp.ActionFunc(func(c context.Context) error {
+			root, err := dom.GetDocument().WithDepth(-1).WithPierce(true).Do(c)
+			if err != nil {
+				return err
+			}
+			if node := find(root); node != nil {
+				nodeID = int64(node.BackendNodeID)
+			}
+			return nil
+		})); err != nil {
+			t.Fatal(err)
+		}
+		if nodeID != 0 {
+			return nodeID
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no #%s in any frame", id)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func TestElementBorderBoxMarksARerenderedFrameNodeDetached(t *testing.T) {
+	f := newScrollFixtureFrom(t, rerenderedFrameHTML, 0, 0)
+	legacy := frameNodeID(t, f.ctx, "legacy")
+	if _, err := ElementBorderBox(f.ctx, legacy); err != nil {
+		t.Fatalf("live frame node = %v, want a box", err)
+	}
+	if err := chromedp.Run(f.ctx, chromedp.Evaluate("window.replaceTestFrame()", nil)); err != nil {
+		t.Fatal(err)
+	}
+	frameNodeID(t, f.ctx, "fresh")
+
+	_, err := ElementBorderBox(f.ctx, legacy)
+	if !errors.Is(err, bridgecdpops.ErrNodeDetached) || errors.Is(err, ErrNoBoxModel) {
+		t.Fatalf("rerendered frame node = %v, want ErrNodeDetached and not the no-box sentinel", err)
+	}
+}
+
+func TestElementBorderBoxMarksARemovedNodeDetached(t *testing.T) {
+	f := newScrollFixtureFrom(t, `<body><button id="target">target</button></body>`, 0, 0)
+	if err := chromedp.Run(f.ctx, chromedp.Evaluate("document.getElementById('target').remove()", nil)); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := ElementBorderBox(f.ctx, f.nodeID)
+	if !errors.Is(err, bridgecdpops.ErrNodeDetached) || errors.Is(err, ErrNoBoxModel) {
+		t.Fatalf("removed node = %v, want ErrNodeDetached and not the no-box sentinel", err)
 	}
 }
