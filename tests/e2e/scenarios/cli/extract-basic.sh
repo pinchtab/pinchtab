@@ -160,10 +160,11 @@ else
   fail_assert "--explain has no six-column price row: $PT_OUT"
 fi
 
-pt_ok extract --schema "$SCHEMAS/product.schema.json" --tab "$PRODUCT_TAB" --scope ref:e99999
+pt extract --schema "$SCHEMAS/product.schema.json" --tab "$PRODUCT_TAB" --scope ref:e99999
+assert_exit_code 3 "a scope that matches nothing exits 3"
 assert_out_jq '. == {}' 'true' "a scope that matches nothing extracts no data"
 if grep -q "missing required fields: inStock, name, price" <<<"$PT_ERR"; then
-  pass_assert "missing required fields reported on stderr with exit 0"
+  pass_assert "missing required fields reported on stderr"
 else
   fail_assert "no missing-required note on stderr: $PT_ERR"
 fi
