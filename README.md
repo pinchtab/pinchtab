@@ -256,7 +256,7 @@ docker run -d \
   pinchtab/pinchtab
 ```
 
-The bundled container persists its managed config at `/data/.config/pinchtab/config.json`.
+The bundled container persists its managed config at `/data/.pinchtab/config.json` (`docker exec pinchtab pinchtab config path` prints it).
 If you want to supply your own config file instead, mount it and point `PINCHTAB_CONFIG` at it:
 
 ```bash
