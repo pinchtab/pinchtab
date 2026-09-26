@@ -73,7 +73,8 @@ var serverListCmd = &cobra.Command{
 	Short: "List detached servers recorded in the state dir, alive or stale",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		jsonOutput, _ := cmd.Flags().GetBool("json")
-		servers, err := listDetachedServers(stateDirForConfig(loadConfig()))
+		prune, _ := cmd.Flags().GetBool("prune")
+		servers, err := listDetachedServers(stateDirForConfig(loadConfig()), prune)
 		if err != nil {
 			return err
 		}
@@ -511,6 +512,7 @@ type detachedServer struct {
 	StartedAt string `json:"startedAt"`
 	Alive     bool   `json:"alive"`
 	PIDFile   string `json:"pidFile"`
+	Pruned    bool   `json:"pruned,omitempty"`
 }
 
 func (s detachedServer) status() string {
@@ -520,7 +522,7 @@ func (s detachedServer) status() string {
 	return "stale"
 }
 
-func listDetachedServers(stateDir string) ([]detachedServer, error) {
+func listDetachedServers(stateDir string, prune bool) ([]detachedServer, error) {
 	pidFiles, err := filepath.Glob(filepath.Join(stateDir, "server*.pid"))
 	if err != nil {
 		return nil, err
@@ -535,17 +537,34 @@ func listDetachedServers(stateDir string) ([]detachedServer, error) {
 		if port == config.DefaultPort {
 			port = recordedServerPort(info.URL)
 		}
-		servers = append(servers, detachedServer{
+		server := detachedServer{
 			Port:      port,
 			PID:       info.PID,
 			URL:       info.URL,
 			StartedAt: info.StartedAt,
 			Alive:     processAlive(info.PID) && verifyServerPIDInfo(info) == nil,
 			PIDFile:   pidFile,
-		})
+		}
+		if prune && recordConclusivelyStale(info) {
+			server.Pruned = os.Remove(pidFile) == nil
+		}
+		servers = append(servers, server)
 	}
 	slices.SortFunc(servers, func(a, b detachedServer) int { return strings.Compare(a.Port, b.Port) })
 	return servers, nil
+}
+
+// A live pid whose record carries no metadata cannot be told from a live server,
+// so only a dead pid or a verified command mismatch (the pid was reused) is pruned.
+func recordConclusivelyStale(info serverPIDInfo) bool {
+	if !processAlive(info.PID) {
+		return true
+	}
+	if strings.TrimSpace(info.Executable) == "" || strings.TrimSpace(info.Marker) == "" {
+		return false
+	}
+	command, err := readProcessCommand(info.PID)
+	return err == nil && !serverPIDCommandMatches(command, info)
 }
 
 func detachedServerPort(pidFile string) string {
@@ -573,7 +592,15 @@ func writeDetachedServers(w io.Writer, servers []detachedServer, jsonOutput bool
 		return enc.Encode(servers)
 	}
 	for _, s := range servers {
-		if _, err := fmt.Fprintf(w, "%s\t%d\t%s\t%s\t%s\n", s.Port, s.PID, s.URL, s.StartedAt, s.status()); err != nil {
+		if _, err := fmt.Fprintf(w, "%s\t%d\t%s\t%s\t%s", s.Port, s.PID, s.URL, s.StartedAt, s.status()); err != nil {
+			return err
+		}
+		if s.Pruned {
+			if _, err := io.WriteString(w, " pruned=true"); err != nil {
+				return err
+			}
+		}
+		if _, err := io.WriteString(w, "\n"); err != nil {
 			return err
 		}
 	}

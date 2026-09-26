@@ -187,5 +187,6 @@ func init() {
 	serverCmd.AddCommand(serverRestartCmd)
 	serverCmd.AddCommand(serverListCmd)
 	serverListCmd.Flags().Bool("json", false, "Print the list as JSON")
+	serverListCmd.Flags().Bool("prune", false, "Remove pid files whose process is conclusively gone or reused (never signals processes)")
 	rootCmd.AddCommand(serverCmd)
 }

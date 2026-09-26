@@ -8,6 +8,7 @@ pinchtab server -b                      # Start it detached; logs go to <stateDi
 pinchtab server -v                      # Full startup banner, and log at debug level
 pinchtab server --log-level warn        # Record warnings and errors only
 pinchtab server list [--json]           # List detached servers from their pid files: port, pid, URL, started-at, alive|stale
+pinchtab server list --prune            # Also remove pid files whose process is gone or reused (never signals a process); rows print pruned=true
 pinchtab server stop [--port <port>]    # Stop the running server (foreground or background)
 pinchtab server restart                 # Stop + restart in background (applies config changes)
 pinchtab bridge                         # Start the bridge-only runtime

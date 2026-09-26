@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -627,7 +628,7 @@ func TestServerListReportsLiveAndStaleDetachedServers(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	servers, err := listDetachedServers(stateDir)
+	servers, err := listDetachedServers(stateDir, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -670,7 +671,7 @@ func TestServerListReportsLiveAndStaleDetachedServers(t *testing.T) {
 }
 
 func TestServerListWithNoDetachedServersPrintsNothing(t *testing.T) {
-	servers, err := listDetachedServers(t.TempDir())
+	servers, err := listDetachedServers(t.TempDir(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -687,8 +688,74 @@ func TestServerListReadsTheDefaultServerPortFromItsRecordedURL(t *testing.T) {
 	if err := recordServerPID(stateDir, config.DefaultPort, 1, "/bin/pinchtab", nil, "http://127.0.0.1:9123", "m3"); err != nil {
 		t.Fatal(err)
 	}
-	servers, err := listDetachedServers(stateDir)
+	servers, err := listDetachedServers(stateDir, false)
 	if err != nil || len(servers) != 1 || servers[0].Port != "9123" {
 		t.Fatalf("servers = %+v (%v), want port 9123 from the URL", servers, err)
+	}
+}
+
+func TestServerListPruneRemovesStaleRecordsAndKeepsLiveOnes(t *testing.T) {
+	stateDir := t.TempDir()
+	livePID := liveDetachedServerOnDefaultPort(t, stateDir)
+
+	dead := exec.Command("sleep", "30")
+	if err := dead.Start(); err != nil {
+		t.Fatal(err)
+	}
+	_ = dead.Process.Kill()
+	_ = dead.Wait()
+	if err := recordServerPID(stateDir, "18778", dead.Process.Pid, "/bin/pinchtab", []string{"server", backgroundChildFlag, "m2"}, "http://127.0.0.1:18778", "m2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := recordServerPID(stateDir, "18779", livePID, "/bin/pinchtab", []string{"server", backgroundChildFlag, "other"}, "http://127.0.0.1:18779", "other"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(serverPIDFilePath(stateDir, "18780"), []byte(strconv.Itoa(livePID)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	servers, err := listDetachedServers(stateDir, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byPort := map[string]detachedServer{}
+	for _, s := range servers {
+		byPort[s.Port] = s
+	}
+	if !byPort["18778"].Pruned || byPort["18778"].Alive {
+		t.Fatalf("dead pid must be pruned, got %+v", byPort["18778"])
+	}
+	if !byPort["18779"].Pruned || byPort["18779"].Alive {
+		t.Fatalf("a live pid that no longer runs the recorded server is reused and must be pruned, got %+v", byPort["18779"])
+	}
+	if byPort["18780"].Pruned || byPort["18780"].Alive {
+		t.Fatalf("a bare-pid record on a live process is stale but not conclusively so and must stay, got %+v", byPort["18780"])
+	}
+	if byPort[config.DefaultPort].Pruned || !byPort[config.DefaultPort].Alive {
+		t.Fatalf("live entry must be kept, got %+v", byPort[config.DefaultPort])
+	}
+	for port, wantGone := range map[string]bool{"18778": true, "18779": true, "18780": false, config.DefaultPort: false} {
+		_, err := os.Stat(serverPIDFilePath(stateDir, port))
+		if gone := os.IsNotExist(err); gone != wantGone {
+			t.Fatalf("pid file for port %s: gone=%t, want %t", port, gone, wantGone)
+		}
+	}
+	if !processAlive(livePID) {
+		t.Fatal("prune must never signal a process")
+	}
+
+	var text strings.Builder
+	if err := writeDetachedServers(&text, servers, false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text.String(), "18778\t"+strconv.Itoa(dead.Process.Pid)+"\thttp://127.0.0.1:18778\t") || !strings.Contains(text.String(), "\tstale pruned=true\n") {
+		t.Fatalf("text output = %q", text.String())
+	}
+	var asJSON strings.Builder
+	if err := writeDetachedServers(&asJSON, servers, true); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(asJSON.String(), `"pruned": true`) {
+		t.Fatalf("json output lacks pruned: %s", asJSON.String())
 	}
 }
