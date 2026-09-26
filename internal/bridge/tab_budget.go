@@ -1,13 +1,10 @@
 package bridge
 
 import (
-	"context"
 	"log/slog"
 	"time"
 
-	cdp "github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/target"
-	"github.com/chromedp/chromedp"
 )
 
 func (tm *TabManager) trackedCDPIDs() map[string]bool {
@@ -41,13 +38,7 @@ func selectOrphanTargets(tracked map[string]bool, pages []*target.Info, limit in
 }
 
 func (tm *TabManager) closeTarget(id target.ID) bool {
-	closeCtx, cancel := context.WithTimeout(tm.browserCtx, 5*time.Second)
-	defer cancel()
-	c := chromedp.FromContext(closeCtx)
-	if c == nil || c.Browser == nil {
-		return false
-	}
-	if err := target.CloseTarget(id).Do(cdp.WithExecutor(closeCtx, c.Browser)); err != nil {
+	if err := tm.closeCDPTarget(id); err != nil {
 		slog.Debug("tab budget: orphan close failed", "targetId", id, "err", err)
 		return false
 	}

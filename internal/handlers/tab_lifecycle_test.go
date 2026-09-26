@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -25,6 +26,7 @@ func TestCloseTabClassifiesBridgeErrors(t *testing.T) {
 		{name: "missing tab is 404", err: &bridge.TabNotFoundError{TabID: "DEADBEEF00000000"}, want: http.StatusNotFound},
 		{name: "last tab precondition is 409", err: bridge.ErrCannotCloseLastTab, want: http.StatusConflict},
 		{name: "internal failure stays 500", err: fmt.Errorf("tab manager not initialized"), want: http.StatusInternalServerError},
+		{name: "close that left the tab open is 500", err: fmt.Errorf("close tab DEADBEEF00000000: %w", context.DeadlineExceeded), want: http.StatusInternalServerError},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := New(&mockBridge{closeTabErr: tc.err}, &config.RuntimeConfig{}, nil, nil, nil)

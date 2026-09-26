@@ -53,6 +53,8 @@ type TabManager struct {
 	mu                sync.RWMutex
 	freezeVeto        func(tabID string) bool
 	setFrozen         func(ctx context.Context, frozen bool) error
+	closeTargetFn     func(cdpTargetID target.ID) error
+	listTargetsFn     func() ([]*target.Info, error)
 
 	// pendingClicks tracks in-flight click actions that may open a popup.
 	// Keyed by the opener tab's raw CDP target ID. Read by the popup guard
@@ -68,7 +70,7 @@ func NewTabManager(browserCtx context.Context, cfg *config.RuntimeConfig, idMgr 
 	if cfg != nil {
 		maxParallel = cfg.MaxParallelTabs
 	}
-	return &TabManager{
+	tm := &TabManager{
 		browserCtx: browserCtx,
 		config:     cfg,
 		idMgr:      idMgr,
@@ -81,6 +83,9 @@ func NewTabManager(browserCtx context.Context, cfg *config.RuntimeConfig, idMgr 
 		executor:   NewTabExecutor(maxParallel),
 		setFrozen:  setTabFrozen,
 	}
+	tm.closeTargetFn = tm.closeCDPTarget
+	tm.listTargetsFn = tm.ListTargets
+	return tm
 }
 
 func (tm *TabManager) SetDialogManager(dm *DialogManager) {
@@ -324,7 +329,7 @@ func (tm *TabManager) CloseTab(tabID string) error {
 		return fmt.Errorf("tab manager not initialized")
 	}
 	// Guard against closing the last tab to prevent Chrome from exiting
-	targets, err := tm.ListTargets()
+	targets, err := tm.listTargetsFn()
 	if err != nil {
 		return fmt.Errorf("list targets: %w", err)
 	}
@@ -332,40 +337,49 @@ func (tm *TabManager) CloseTab(tabID string) error {
 		return ErrCannotCloseLastTab
 	}
 
-	tm.mu.Lock()
+	tm.mu.RLock()
 	entry, tracked := tm.tabs[tabID]
-	tm.mu.Unlock()
-
-	if tracked && entry.Cancel != nil {
-		entry.Cancel()
-	}
+	tm.mu.RUnlock()
 
 	cdpTargetID := tabID
 	if tracked && entry.CDPID != "" {
 		cdpTargetID = entry.CDPID
 	}
 
-	closeCtx, closeCancel := context.WithTimeout(tm.browserCtx, 5*time.Second)
-	defer closeCancel()
-
-	execCtx, execErr := browserExecutorContext(closeCtx)
-	if execErr != nil {
+	if err := tm.closeTargetFn(target.ID(cdpTargetID)); err != nil {
 		if !tracked {
 			return tabNotFound(tabID)
 		}
-		slog.Debug("close target skipped", "tabId", tabID, "cdpId", cdpTargetID, "err", execErr)
-		tm.purgeTrackedTabState(tabID, cdpTargetID)
-		return nil
-	}
-
-	if err := target.CloseTarget(target.ID(cdpTargetID)).Do(execCtx); err != nil {
-		if !tracked {
-			return tabNotFound(tabID)
+		if tm.targetStillOpen(cdpTargetID) {
+			return fmt.Errorf("close tab %s: %w", tabID, err)
 		}
-		slog.Debug("close target CDP", "tabId", tabID, "cdpId", cdpTargetID, "err", err)
+		slog.Debug("close target CDP: target already gone", "tabId", tabID, "cdpId", cdpTargetID, "err", err)
 	}
 	tm.purgeTrackedTabState(tabID, cdpTargetID)
 	return nil
+}
+
+func (tm *TabManager) closeCDPTarget(cdpTargetID target.ID) error {
+	closeCtx, closeCancel := context.WithTimeout(tm.browserCtx, 5*time.Second)
+	defer closeCancel()
+	execCtx, err := browserExecutorContext(closeCtx)
+	if err != nil {
+		return err
+	}
+	return target.CloseTarget(cdpTargetID).Do(execCtx)
+}
+
+func (tm *TabManager) targetStillOpen(cdpTargetID string) bool {
+	targets, err := tm.listTargetsFn()
+	if err != nil {
+		return true
+	}
+	for _, t := range targets {
+		if string(t.TargetID) == cdpTargetID {
+			return true
+		}
+	}
+	return false
 }
 
 func (tm *TabManager) FocusTab(tabID string) error {
