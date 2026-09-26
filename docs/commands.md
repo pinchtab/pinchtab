@@ -296,7 +296,7 @@ pinchtab wait <selector> --state hidden # Wait for selector to disappear
 pinchtab wait <ms>                      # Fixed duration sleep (escape hatch; max 30000ms — prefer condition-based waits)
 pinchtab wait --text <text>             # Wait for page text to appear
 pinchtab wait --not-text <text>         # Wait for page text to disappear
-pinchtab wait --url <glob>              # Wait for URL match (glob: **, *, ?; must match the URL's end: **/dashboard, not ?next=/dashboard)
+pinchtab wait --url <glob>              # Wait for URL match (glob: **, *, ?; must match the URL's end, query ignored unless the glob has one: **/dashboard fits /dashboard?tab=1, not ?next=/dashboard)
 pinchtab wait --load <state>            # state: ready-state | content-loaded | network-idle
                                         #   ready-state    → document.readyState === 'complete'
                                         #   content-loaded → readyState in {interactive, complete}

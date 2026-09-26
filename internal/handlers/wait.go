@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -371,23 +372,35 @@ func (h *Handlers) probeWaitSelector(ctx context.Context, js string) (bool, erro
 	return probe.Matched, nil
 }
 
-// The glob must match through the end of the URL, and neither wildcard crosses
-// into the query or fragment: "**/dashboard" is a page, so a login page carrying
-// ?next=/dashboard must keep the caller waiting. A pattern may still start
-// anywhere before the query, which is what keeps "*page2.html" matching a full URL.
-func matchURLPattern(pattern, url string) bool {
+// The glob must match through the end of the URL, and a pattern that names no
+// query or fragment is matched against the URL without them: "**/dashboard" is a
+// page, so a login page carrying ?next=/dashboard keeps the caller waiting while a
+// landing on /dashboard?welcome=1 does not. A pattern may still start anywhere,
+// which is what keeps "*page2.html" matching a full URL.
+func matchURLPattern(pattern, rawURL string) bool {
+	re, err := regexp.Compile(globToRegexp(pattern) + "$")
+	if err != nil {
+		return false
+	}
+	target := rawURL
+	if !strings.ContainsAny(pattern, "?#") {
+		target = withoutQueryAndFragment(rawURL)
+	}
+	return re.MatchString(target) || re.MatchString(withoutRootSlash(target))
+}
+
+func globToRegexp(pattern string) string {
 	var b strings.Builder
-	b.WriteString("^[^?#]*")
 	for i := 0; i < len(pattern); i++ {
 		c := pattern[i]
 		switch c {
 		case '*':
 			if i+1 < len(pattern) && pattern[i+1] == '*' {
-				b.WriteString("[^?#]*")
+				b.WriteString(".*")
 				i++
 				continue
 			}
-			b.WriteString("[^/?#]*")
+			b.WriteString("[^/]*")
 		case '?':
 			b.WriteByte('.')
 		case '.', '+', '^', '$', '{', '}', '(', ')', '|', '[', ']', '\\':
@@ -397,11 +410,24 @@ func matchURLPattern(pattern, url string) bool {
 			b.WriteByte(c)
 		}
 	}
-	re, err := regexp.Compile(b.String() + "$")
-	if err != nil {
-		return false
+	return b.String()
+}
+
+func withoutQueryAndFragment(rawURL string) string {
+	if i := strings.IndexAny(rawURL, "?#"); i >= 0 {
+		return rawURL[:i]
 	}
-	return re.MatchString(url)
+	return rawURL
+}
+
+// Chrome reports an origin as "https://h/", so a pattern naming the bare origin
+// must match it.
+func withoutRootSlash(target string) string {
+	u, err := url.Parse(target)
+	if err != nil || u.Path != "/" {
+		return target
+	}
+	return strings.TrimSuffix(target, "/")
 }
 
 func jsonStr(s string) string {
