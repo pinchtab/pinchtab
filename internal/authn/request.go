@@ -6,6 +6,17 @@ import (
 	"strings"
 )
 
+func AuthorizationHeaderValue(token string) string {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return ""
+	}
+	if strings.HasPrefix(token, "ses_") {
+		return "Session " + token
+	}
+	return "Bearer " + token
+}
+
 type Method string
 
 const (

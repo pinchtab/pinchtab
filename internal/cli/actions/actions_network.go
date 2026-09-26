@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/pinchtab/pinchtab/internal/authn"
 	"github.com/pinchtab/pinchtab/internal/cli/apiclient"
 	"github.com/pinchtab/pinchtab/internal/sanitize"
 	"github.com/spf13/cobra"
@@ -145,8 +146,8 @@ func NetworkStream(client *http.Client, base, token string, cmd *cobra.Command) 
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
+	if auth := authn.AuthorizationHeaderValue(token); auth != "" {
+		req.Header.Set("Authorization", auth)
 	}
 	req.Header.Set("Accept", "text/event-stream")
 

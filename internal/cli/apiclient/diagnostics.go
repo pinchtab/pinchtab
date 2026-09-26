@@ -6,13 +6,15 @@ import (
 	"net/http"
 	"os"
 	"strings"
+
+	"github.com/pinchtab/pinchtab/internal/authn"
 )
 
 // CheckServerAndGuide checks if pinchtab server is running and provides guidance
 func CheckServerAndGuide(client *http.Client, base, token string) bool {
 	req, _ := http.NewRequest("GET", base+"/health", nil)
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
+	if auth := authn.AuthorizationHeaderValue(token); auth != "" {
+		req.Header.Set("Authorization", auth)
 	}
 
 	resp, err := client.Do(req)
