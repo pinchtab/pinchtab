@@ -18,6 +18,13 @@ import (
 const fillFixtureHTML = `<!doctype html><html><body>
 <input id="in" value="old">
 <input id="ro" readonly value="old">
+<input id="em" type="email" value="old@x.io">
+<input id="num" type="number" value="1">
+<input id="unk" type="bogus" value="old">
+<input id="chk" type="checkbox" name="a">
+<input id="rad" type="radio" name="r" value="r1">
+<input id="ibtn" type="button" value="Go">
+<button id="btn">Send</button>
 <textarea id="ta">old</textarea>
 <select id="sel"><option value="a">A</option><option value="b">B</option></select>
 <div id="ed" contenteditable="true">old <b>bold</b></div>
@@ -52,6 +59,9 @@ func TestFillByNodeIDReplacesTheValueOfEachFillableKind(t *testing.T) {
 	}{
 		{"#in", "new"},
 		{"#ro", "new"},
+		{"#em", "new@x.io"},
+		{"#num", "42"},
+		{"#unk", "new"},
 		{"#ta", "new"},
 		{"#sel", "b"},
 		{"#ed", "new"},
@@ -89,6 +99,36 @@ func TestFillByNodeIDRefusesAnElementWithNothingToFill(t *testing.T) {
 	}
 	if text != "old" {
 		t.Errorf("plain div text = %q, want it untouched", text)
+	}
+}
+
+func TestFillByNodeIDRefusesInputsThatHoldNoText(t *testing.T) {
+	ctx := fillFixtureTab(t)
+	tests := []struct {
+		selector string
+		element  string
+		hint     string
+	}{
+		{"#chk", "input#chk", "use check or uncheck"},
+		{"#rad", "input#rad", "use check or uncheck"},
+		{"#ibtn", "input#ibtn", "holds no text"},
+		{"#btn", "button#btn", "is not fillable"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.selector, func(t *testing.T) {
+			err := FillByNodeID(ctx, fixtureNodeID(t, ctx, tt.selector), "hi")
+			var stateErr *ElementStateError
+			if !errors.As(err, &stateErr) || stateErr.State != ElementNotFillable || stateErr.Element != tt.element || !strings.Contains(stateErr.Reason, tt.hint) {
+				t.Fatalf("FillByNodeID(%s) = %v, want not_fillable naming %s with %q", tt.selector, err, tt.element, tt.hint)
+			}
+		})
+	}
+	var submitted string
+	if err := chromedp.Run(ctx, chromedp.Value("#chk", &submitted, chromedp.ByQuery)); err != nil {
+		t.Fatal(err)
+	}
+	if submitted != "on" {
+		t.Errorf("checkbox value = %q, want the browser default on, untouched", submitted)
 	}
 }
 

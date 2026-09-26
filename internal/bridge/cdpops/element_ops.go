@@ -63,10 +63,16 @@ func (e *ElementStateError) Error() string {
 // is left focused with everything selected for the caller to replace.
 const prepareFillJS = `function(v) {
 	var describe = this.tagName.toLowerCase() + (this.id ? '#' + this.id : '');
+	var textLike = ['text', 'search', 'email', 'url', 'tel', 'password', 'number', 'date', 'time', 'datetime-local', 'month', 'week'];
 	var proto = null;
 	if (this instanceof window.HTMLTextAreaElement) {
 		proto = window.HTMLTextAreaElement.prototype;
+	} else if (this instanceof window.HTMLSelectElement) {
+		proto = window.HTMLSelectElement.prototype;
 	} else if (this instanceof window.HTMLInputElement) {
+		if (textLike.indexOf(this.type) < 0) {
+			return {kind: 'none', element: describe, inputType: this.type};
+		}
 		proto = window.HTMLInputElement.prototype;
 	}
 	if (!proto && this.isContentEditable) {
@@ -79,16 +85,25 @@ const prepareFillJS = `function(v) {
 		if (v === '') { document.execCommand('delete'); }
 		return {kind: 'editable', element: describe};
 	}
-	if (!proto && !('value' in this)) {
+	if (!proto) {
 		return {kind: 'none', element: describe};
 	}
 	this.focus();
-	var setter = proto && Object.getOwnPropertyDescriptor(proto, 'value').set;
-	if (setter) { setter.call(this, v); } else { this.value = v; }
+	Object.getOwnPropertyDescriptor(proto, 'value').set.call(this, v);
 	this.dispatchEvent(new Event('input', {bubbles: true}));
 	this.dispatchEvent(new Event('change', {bubbles: true}));
 	return {kind: 'value', element: describe};
 }`
+
+func notFillableReason(inputType string) string {
+	switch inputType {
+	case "":
+		return "is not fillable: use a text-like input, textarea, select or contenteditable element"
+	case "checkbox", "radio":
+		return fmt.Sprintf("is a %s input: use check or uncheck, not fill", inputType)
+	}
+	return fmt.Sprintf("is a %s input, which holds no text: use a text-like input, textarea, select or contenteditable element", inputType)
+}
 
 // FillByNodeID refuses a node whose document the page has replaced rather than
 // letting it read as not-found: ref recovery would otherwise write into whichever
@@ -127,8 +142,9 @@ func fillByNodeID(ctx context.Context, nodeID int64, value string) error {
 		var prepared struct {
 			Result struct {
 				Value struct {
-					Kind    string `json:"kind"`
-					Element string `json:"element"`
+					Kind      string `json:"kind"`
+					Element   string `json:"element"`
+					InputType string `json:"inputType"`
 				} `json:"value"`
 			} `json:"result"`
 		}
@@ -138,7 +154,7 @@ func fillByNodeID(ctx context.Context, nodeID int64, value string) error {
 		switch prepared.Result.Value.Kind {
 		case "none":
 			return &ElementStateError{State: ElementNotFillable, Element: prepared.Result.Value.Element,
-				Reason: "is not fillable: use an input, textarea, select or contenteditable element"}
+				Reason: notFillableReason(prepared.Result.Value.InputType)}
 		case "editable":
 			if value == "" {
 				return nil
