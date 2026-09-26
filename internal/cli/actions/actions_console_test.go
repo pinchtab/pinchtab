@@ -151,3 +151,27 @@ func TestConsoleClearPrintsOnlyItsDoneLine(t *testing.T) {
 		t.Fatalf("stdout must be the done line alone, got %q", out)
 	}
 }
+
+func TestConsoleAndErrorsClear_JSONPrintsOnlyTheReply(t *testing.T) {
+	for _, tc := range []struct {
+		path string
+		run  func(*http.Client, string, string, *cobra.Command)
+	}{
+		{"/console/clear", ConsoleClear},
+		{"/errors/clear", ErrorsClear},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			m := newMockServer()
+			defer m.close()
+			m.responses["POST "+tc.path] = mockResponse{statusCode: 200, body: `{"success":true,"tabId":"t1"}`}
+			cmd := logCommand(t, "--clear", "--json", "--tab", "t1")
+
+			out := captureStdout(t, func() {
+				tc.run(m.server.Client(), m.base(), "", cmd)
+			})
+			if strings.Contains(out, "cleared") || !strings.Contains(out, `"success"`) {
+				t.Fatalf("stdout must be the JSON reply alone, got %q", out)
+			}
+		})
+	}
+}
