@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/pinchtab/pinchtab/internal/bridge"
@@ -65,5 +66,18 @@ func TestCloseTabSucceeds(t *testing.T) {
 func TestErrCannotCloseLastTabIsMatchable(t *testing.T) {
 	if !errors.Is(fmt.Errorf("wrap: %w", bridge.ErrCannotCloseLastTab), bridge.ErrCannotCloseLastTab) {
 		t.Fatal("ErrCannotCloseLastTab is not matchable through errors.Is")
+	}
+}
+
+func TestCloseLastTabNamesTheHiddenBlankTab(t *testing.T) {
+	h := New(&mockBridge{closeTabErr: bridge.ErrCannotCloseLastTab}, &config.RuntimeConfig{}, nil, nil, nil)
+	mux := http.NewServeMux()
+	h.RegisterRoutes(mux, nil)
+
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/tabs/DEADBEEF00000000/close", nil))
+
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "cannot_close_last_tab") || !strings.Contains(w.Body.String(), "about:blank") {
+		t.Fatalf("got %d %s, want 409 cannot_close_last_tab naming a hidden about:blank tab", w.Code, w.Body.String())
 	}
 }

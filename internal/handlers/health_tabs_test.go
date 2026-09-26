@@ -180,13 +180,14 @@ func TestHandleTabs_TransientTabsListedOnlyWhenFlagged(t *testing.T) {
 		{TargetID: "own-port", URL: "http://localhost:9867/dashboard", Type: "page"},
 	}
 	cases := []struct {
-		name  string
-		query string
-		want  []string
+		name       string
+		query      string
+		want       []string
+		wantHidden int
 	}{
-		{name: "default", query: "", want: []string{"real"}},
+		{name: "default", query: "", want: []string{"real"}, wantHidden: 3},
 		{name: "flagged", query: "?" + IncludeTransientTabsQuery + "=1", want: []string{"real", "blank", "file", "own-port"}},
-		{name: "flag off", query: "?" + IncludeTransientTabsQuery + "=0", want: []string{"real"}},
+		{name: "flag off", query: "?" + IncludeTransientTabsQuery + "=0", want: []string{"real"}, wantHidden: 3},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -203,9 +204,16 @@ func TestHandleTabs_TransientTabsListedOnlyWhenFlagged(t *testing.T) {
 				Tabs []struct {
 					ID string `json:"id"`
 				} `json:"tabs"`
+				HiddenTransient *int `json:"hiddenTransient"`
 			}
 			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 				t.Fatalf("decode: %v", err)
+			}
+			switch {
+			case tc.wantHidden == 0 && resp.HiddenTransient != nil:
+				t.Fatalf("hiddenTransient = %d, want the field absent", *resp.HiddenTransient)
+			case tc.wantHidden > 0 && (resp.HiddenTransient == nil || *resp.HiddenTransient != tc.wantHidden):
+				t.Fatalf("hiddenTransient missing or wrong, want %d: %s", tc.wantHidden, w.Body.String())
 			}
 			got := make([]string, 0, len(resp.Tabs))
 			for _, tab := range resp.Tabs {

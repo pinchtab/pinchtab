@@ -113,3 +113,42 @@ func TestTabFocusResolvesOneBasedIndex(t *testing.T) {
 		t.Fatalf("expected resolved tabId in body, got %s", m.requests[1].Body)
 	}
 }
+
+func TestTabListReportsHiddenTransientTabsOnStderrOnly(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		body       string
+		json       bool
+		wantStdout string
+		wantStderr string
+	}{
+		{"hidden only", `{"tabs":[],"hiddenTransient":1}`, false, "", "1 blank or internal tab(s) hidden (such as about:blank)\n"},
+		{"nothing hidden", `{"tabs":[{"id":"tab_1","url":"https://a.example","title":"A"}]}`, false, "tab_1\thttps://a.example\tA\n", ""},
+		{"json", `{"tabs":[],"hiddenTransient":1}`, true, `"hiddenTransient"`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newMockServer()
+			m.response = tc.body
+			defer m.close()
+			cmd := &cobra.Command{}
+			cmd.Flags().Bool("json", tc.json, "")
+
+			var stdout string
+			stderr := captureStderr(t, func() {
+				stdout = captureStdout(t, func() {
+					TabList(http.DefaultClient, m.base(), "", cmd)
+				})
+			})
+			if tc.json {
+				if !strings.Contains(stdout, tc.wantStdout) {
+					t.Fatalf("stdout = %q, want it to carry %s", stdout, tc.wantStdout)
+				}
+			} else if stdout != tc.wantStdout {
+				t.Fatalf("stdout = %q, want %q", stdout, tc.wantStdout)
+			}
+			if stderr != tc.wantStderr {
+				t.Fatalf("stderr = %q, want %q", stderr, tc.wantStderr)
+			}
+		})
+	}
+}

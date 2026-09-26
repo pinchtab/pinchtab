@@ -192,8 +192,10 @@ func (h *Handlers) HandleTabs(w http.ResponseWriter, r *http.Request) {
 	keepTransient := includeTransientTabs(r)
 
 	tabs := make([]map[string]any, 0, len(targets))
+	hiddenTransient := 0
 	appendTab := func(t bridge.TabTarget) {
 		if !keepTransient && bridge.IsTransientURL(t.URL, h.Config.Port) {
+			hiddenTransient++
 			return
 		}
 		tabID := t.TargetID
@@ -236,5 +238,9 @@ func (h *Handlers) HandleTabs(w http.ResponseWriter, r *http.Request) {
 		}
 		appendTab(t)
 	}
-	httpx.JSON(w, 200, map[string]any{"tabs": tabs})
+	resp := map[string]any{"tabs": tabs}
+	if hiddenTransient > 0 {
+		resp["hiddenTransient"] = hiddenTransient
+	}
+	httpx.JSON(w, 200, resp)
 }

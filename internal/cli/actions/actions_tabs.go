@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 
 	"github.com/pinchtab/pinchtab/internal/cli"
 	"github.com/pinchtab/pinchtab/internal/cli/apiclient"
@@ -18,14 +19,15 @@ type listedTab struct {
 	Current bool   `json:"current"`
 }
 
-func decodeTabList(body []byte) ([]listedTab, error) {
-	var resp struct {
-		Tabs []listedTab `json:"tabs"`
-	}
-	if err := json.Unmarshal(body, &resp); err != nil {
-		return nil, err
-	}
-	return resp.Tabs, nil
+type tabList struct {
+	Tabs            []listedTab `json:"tabs"`
+	HiddenTransient int         `json:"hiddenTransient"`
+}
+
+func decodeTabList(body []byte) (tabList, error) {
+	var list tabList
+	err := json.Unmarshal(body, &list)
+	return list, err
 }
 
 // TabList lists all open tabs.
@@ -37,17 +39,20 @@ func TabList(client *http.Client, base, token string, cmd *cobra.Command) {
 	}
 
 	body := apiclient.DoGetRaw(client, base, token, "/tabs", nil)
-	tabs, err := decodeTabList(body)
+	list, err := decodeTabList(body)
 	if err != nil {
 		fmt.Println(string(body))
 		return
 	}
-	for _, tab := range tabs {
+	for _, tab := range list.Tabs {
 		prefix := ""
 		if tab.Current {
 			prefix = "*"
 		}
 		fmt.Printf("%s%s\t%s\t%s\n", prefix, tab.ID, tab.URL, tab.Title)
+	}
+	if list.HiddenTransient > 0 {
+		fmt.Fprintf(os.Stderr, "%d blank or internal tab(s) hidden (such as about:blank)\n", list.HiddenTransient)
 	}
 }
 

@@ -28,12 +28,12 @@ func resolveTabReference(client *http.Client, base, token, ref string) (string, 
 }
 
 func listTabIDs(client *http.Client, base, token string) ([]string, error) {
-	tabs, err := decodeTabList(apiclient.DoGetRaw(client, base, token, "/tabs", nil))
+	list, err := decodeTabList(apiclient.DoGetRaw(client, base, token, "/tabs", nil))
 	if err != nil {
 		return nil, err
 	}
-	ids := make([]string, 0, len(tabs))
-	for _, tab := range tabs {
+	ids := make([]string, 0, len(list.Tabs))
+	for _, tab := range list.Tabs {
 		if tab.ID != "" {
 			ids = append(ids, tab.ID)
 		}

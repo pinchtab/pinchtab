@@ -177,7 +177,7 @@ func (h *Handlers) closeTab(w http.ResponseWriter, r *http.Request, tabID string
 			// annotation when the tab died with the browser.
 			WriteTabContextError(w, err, 404)
 		case errors.Is(err, bridge.ErrCannotCloseLastTab):
-			httpx.ErrorCode(w, http.StatusConflict, "cannot_close_last_tab", err.Error(), false, nil)
+			httpx.ErrorCode(w, http.StatusConflict, "cannot_close_last_tab", err.Error()+"; the last tab may be a blank or internal tab (such as about:blank) that the tab list hides", false, nil)
 		default:
 			httpx.Error(w, 500, err)
 		}
