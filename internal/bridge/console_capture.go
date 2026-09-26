@@ -95,41 +95,10 @@ func (tm *TabManager) setupConsoleCapture(ctx context.Context, rawCDPID string) 
 			if !recordViaRuntime {
 				return
 			}
-			msg := ev.ExceptionDetails.Text
-			if ev.ExceptionDetails.Exception != nil && ev.ExceptionDetails.Exception.Description != "" {
-				msg += ": " + ev.ExceptionDetails.Exception.Description
-			}
-
-			var ts time.Time
-			if ev.Timestamp != nil {
-				ts = time.Time(*ev.Timestamp)
-			} else {
-				ts = time.Now()
-			}
-
-			source := exceptionSource(ev.ExceptionDetails)
-			if source == "" {
-				execContextMu.RLock()
-				source = execContextSources[ev.ExceptionDetails.ExecutionContextID]
-				execContextMu.RUnlock()
-			}
-			if isInternalConsoleSource(source) {
-				return
-			}
-
-			stack := ""
-			if ev.ExceptionDetails.Exception != nil {
-				stack = ev.ExceptionDetails.Exception.Description
-			}
-
-			tm.logStore.AddErrorLog(rawCDPID, ErrorEntry{
-				Timestamp: ts,
-				Message:   msg,
-				URL:       ev.ExceptionDetails.URL,
-				Line:      ev.ExceptionDetails.LineNumber,
-				Column:    ev.ExceptionDetails.ColumnNumber,
-				Stack:     stack,
-			})
+			execContextMu.RLock()
+			contextSource := execContextSources[ev.ExceptionDetails.ExecutionContextID]
+			execContextMu.RUnlock()
+			tm.recordRuntimeException(rawCDPID, ev, contextSource)
 		}
 	})
 
@@ -191,6 +160,50 @@ func executionContextSource(ctx *runtime.ExecutionContextDescription) string {
 		return source
 	}
 	return strings.TrimSpace(ctx.Name)
+}
+
+func (tm *TabManager) recordRuntimeException(rawCDPID string, ev *runtime.EventExceptionThrown, contextSource string) {
+	msg := ev.ExceptionDetails.Text
+	if ev.ExceptionDetails.Exception != nil && ev.ExceptionDetails.Exception.Description != "" {
+		msg += ": " + ev.ExceptionDetails.Exception.Description
+	}
+
+	var ts time.Time
+	if ev.Timestamp != nil {
+		ts = time.Time(*ev.Timestamp)
+	} else {
+		ts = time.Now()
+	}
+
+	source := exceptionSource(ev.ExceptionDetails)
+	if source == "" {
+		source = contextSource
+	}
+	if isInternalConsoleSource(source) {
+		return
+	}
+
+	stack := ""
+	if ev.ExceptionDetails.Exception != nil {
+		stack = ev.ExceptionDetails.Exception.Description
+	}
+
+	line, column := exceptionLocation(ev.ExceptionDetails)
+	tm.logStore.AddErrorLog(rawCDPID, ErrorEntry{
+		Timestamp: ts,
+		Message:   msg,
+		URL:       ev.ExceptionDetails.URL,
+		Line:      line,
+		Column:    column,
+		Stack:     stack,
+	})
+}
+
+func exceptionLocation(details *runtime.ExceptionDetails) (line, column int64) {
+	if details == nil || (details.ScriptID == "" && strings.TrimSpace(details.URL) == "") {
+		return 0, 0
+	}
+	return details.LineNumber + 1, details.ColumnNumber + 1
 }
 
 func exceptionSource(details *runtime.ExceptionDetails) string {

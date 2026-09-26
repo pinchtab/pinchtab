@@ -37,9 +37,9 @@ type JSError struct {
 	Type string `json:"type,omitempty"`
 	// URL is the script URL the exception was raised from.
 	URL string `json:"url,omitempty"`
-	// Line is the 0-based line number within that script.
+	// Line is the 1-based line number within that script, as stack text shows it.
 	Line int64 `json:"line,omitempty"`
-	// Column is the 0-based column number within that script.
+	// Column is the 1-based column number within that script.
 	Column int64 `json:"column,omitempty"`
 	// Stack is the exception stack trace, when available.
 	Stack string `json:"stack,omitempty"`
