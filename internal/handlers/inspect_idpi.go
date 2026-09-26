@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"sort"
@@ -70,7 +71,7 @@ func inspectScanCorpus(kind inspectKind, payload inspectPayload) string {
 func htmlScanCorpus(markup string) string {
 	z := html.NewTokenizer(strings.NewReader(markup))
 	var sb strings.Builder
-	var skipText bool
+	var skipText, jsonText bool
 	appendLine := func(text string) {
 		if text = strings.TrimSpace(text); text != "" {
 			sb.WriteString(text)
@@ -82,7 +83,11 @@ func htmlScanCorpus(markup string) string {
 		case html.ErrorToken:
 			return sb.String()
 		case html.TextToken:
-			if !skipText {
+			switch {
+			case skipText:
+			case jsonText:
+				appendLine(jsonStringValues(z.Text()))
+			default:
 				appendLine(string(z.Text()))
 			}
 		case html.CommentToken:
@@ -103,8 +108,9 @@ func htmlScanCorpus(markup string) string {
 				}
 			}
 			skipText = hasBrowserConsumedBody(string(name), scriptType)
+			jsonText = string(name) == "script" && isJSONScriptType(scriptType)
 		case html.EndTagToken:
-			skipText = false
+			skipText, jsonText = false, false
 		}
 	}
 }
@@ -113,7 +119,7 @@ func htmlScanCorpus(markup string) string {
 // browser whole; a reader is steered by none of them.
 func isBrowserConsumedAttribute(key string) bool {
 	switch strings.ToLower(key) {
-	case "integrity", "nonce", "style":
+	case "integrity", "nonce", "style", "type":
 		return true
 	}
 	return false
@@ -159,9 +165,58 @@ func hasBrowserConsumedBody(element, scriptType string) bool {
 	return false
 }
 
-func isBrowserConsumedScriptType(mime string) bool {
-	mime, _, _ = strings.Cut(strings.ToLower(strings.TrimSpace(mime)), ";")
-	mime = strings.TrimSpace(mime)
+func scriptMIME(scriptType string) string {
+	mime, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(scriptType)), ";")
+	return strings.TrimSpace(mime)
+}
+
+// A JSON data block's keys, braces, quotes and URL identifiers are structure a
+// reader never reads as words; only its prose string values can carry an
+// instruction.
+func isJSONScriptType(scriptType string) bool {
+	mime := scriptMIME(scriptType)
+	return mime == "application/json" || strings.HasSuffix(mime, "+json")
+}
+
+func jsonStringValues(body []byte) string {
+	var doc any
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return string(body)
+	}
+	var values []string
+	var walk func(v any)
+	walk = func(v any) {
+		switch v := v.(type) {
+		case string:
+			if !isAbsoluteURL(v) {
+				values = append(values, v)
+			}
+		case []any:
+			for _, item := range v {
+				walk(item)
+			}
+		case map[string]any:
+			keys := make([]string, 0, len(v))
+			for k := range v {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				walk(v[k])
+			}
+		}
+	}
+	walk(doc)
+	return strings.Join(values, "\n")
+}
+
+func isAbsoluteURL(v string) bool {
+	scheme, _, ok := strings.Cut(v, "://")
+	return ok && scheme != "" && !strings.ContainsAny(scheme, " \t\n")
+}
+
+func isBrowserConsumedScriptType(scriptType string) bool {
+	mime := scriptMIME(scriptType)
 	switch mime {
 	case "", "module", "importmap", "speculationrules":
 		return true

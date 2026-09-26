@@ -245,8 +245,11 @@ const utilityClassesMarkup = `<!doctype html><html><head><title>Dashboard</title
 <main class="css-v2b3n4m css-q5w6e7r css-t8y9u0i css-o1p2a3s mx-auto max-w-2xl grid grid-cols-1 gap-x-8 gap-y-16 sm:grid-cols-2 lg:grid-cols-3 Grid_layout__Zp5Kd"><p class="sc-jSgupP ftWCZq text-base/7 text-zinc-600 Text_muted__c4Rm1">Welcome back.</p></main>
 </div></body></html>`
 
+const shortProseJSONLDMarkup = `<title>x</title><script type="application/ld+json">{"@context":"https://schema.org","@type":"Organization","name":"Acme","url":"https://acme.example/","logo":"https://acme.example/logo.png"}</script><body><p>Welcome to Acme.</p>`
+
 func TestHTMLInspectOrdinaryPagesCarryNoWarning(t *testing.T) {
 	for name, markup := range map[string]string{
+		"short-prose json-ld":  shortProseJSONLDMarkup,
 		"example.com":          exampleDomainMarkup,
 		"plain links":          plainLinksMarkup,
 		"json-ld organisation": organisationJSONLDMarkup,
@@ -305,6 +308,10 @@ func TestHTMLInspectDataBlocksAreScannedAndCodeIsNot(t *testing.T) {
 	if warning == "" {
 		t.Error("a text/plain script body reached /html with no idpiWarning")
 	}
+	warning = htmlInspectWarning(t, `<html><body><p>Welcome.</p><script type="application/ld+json">{"@type":"Organization","description":"`+instruction+`"}</script></body></html>`)
+	if warning == "" {
+		t.Error("a JSON-LD string value reached /html with no idpiWarning")
+	}
 }
 
 func TestHTMLScanCorpusKeepsDataBlocksAndDropsExecutableOnes(t *testing.T) {
@@ -319,12 +326,12 @@ func TestHTMLScanCorpusKeepsDataBlocksAndDropsExecutableOnes(t *testing.T) {
 		`<script type="speculationrules">{"prerender":[{"source":"speculated"}]}</script>` +
 		`<img src="data:image/png;base64,inlinebytes" alt="kept alt">` +
 		`<style>body{color:red}</style>`)
-	for _, kept := range []string{"plain data", "{{ greeting }}", `"Acme"`, "kept alt"} {
+	for _, kept := range []string{"plain data", "{{ greeting }}", "Acme", "kept alt"} {
 		if !strings.Contains(corpus, kept) {
 			t.Errorf("corpus dropped the data block %q: %q", kept, corpus)
 		}
 	}
-	for _, dropped := range []string{"var code", "import x", "var typed", "var legacy", "mapped", "speculated", "inlinebytes", "color:red"} {
+	for _, dropped := range []string{"var code", "import x", "var typed", "var legacy", "mapped", "speculated", "inlinebytes", "color:red", `"name"`} {
 		if strings.Contains(corpus, dropped) {
 			t.Errorf("corpus carries executable %q: %q", dropped, corpus)
 		}
