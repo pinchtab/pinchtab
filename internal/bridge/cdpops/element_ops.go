@@ -99,7 +99,7 @@ func FillByNodeID(ctx context.Context, nodeID int64, value string) error {
 func RefuseReplacedDocument(err error) error {
 	if errors.Is(err, ErrNodeDetached) {
 		return &ElementStateError{State: ElementReplaced,
-			Reason: "the element is gone: the page replaced its document (e.g. a rerendered iframe); take a fresh snapshot and use the new ref"}
+			Reason: "the element is gone: the page removed it or replaced its document (e.g. a rerendered iframe); take a fresh snapshot and use the new ref"}
 	}
 	return err
 }
@@ -266,6 +266,7 @@ func SelectByNodeID(ctx context.Context, nodeID int64, value string) (string, er
 
 const disabledProbeJS = `function() {
 	return {
+		connected: this.isConnected,
 		disabled: this.nodeType === 1 && this.matches(':disabled'),
 		element: this.tagName ? this.tagName.toLowerCase() + (this.id ? '#' + this.id : '') : ''
 	};
@@ -275,11 +276,15 @@ const disabledProbeJS = `function() {
 // disabled <fieldset> is refused too, not only one with its own attribute.
 func RefuseDisabled(ctx context.Context, nodeID int64) error {
 	var probe struct {
-		Disabled bool   `json:"disabled"`
-		Element  string `json:"element"`
+		Connected bool   `json:"connected"`
+		Disabled  bool   `json:"disabled"`
+		Element   string `json:"element"`
 	}
 	if err := CallFunctionOnNode(ctx, nodeID, disabledProbeJS, nil, &probe); err != nil {
 		return err
+	}
+	if !probe.Connected {
+		return detachedNodeError{fmt.Errorf("<%s> is detached from the document", probe.Element)}
 	}
 	if probe.Disabled {
 		return &ElementStateError{State: ElementNotEditable, Element: probe.Element, Reason: "is disabled"}
@@ -314,7 +319,7 @@ func FocusByNodeID(ctx context.Context, nodeID int64) error {
 
 const focusJS = `function() {
 	var element = this.tagName.toLowerCase() + (this.id ? '#' + this.id : '');
-	if (!this.isConnected || this.getClientRects().length === 0) {
+	if (this.getClientRects().length === 0) {
 		return {state: 'not_visible', element: element};
 	}
 	this.focus();

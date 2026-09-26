@@ -307,3 +307,52 @@ func TestResolveNodeObjectIDMarksARerenderedFrameNodeDetached(t *testing.T) {
 		t.Fatalf("resolveNodeObjectID(rerendered iframe node) = %v, want ErrNodeDetached keeping the CDP message", err)
 	}
 }
+
+func removeFixtureNode(t *testing.T, ctx context.Context, selector string) int64 {
+	t.Helper()
+	nodeID := fixtureNodeID(t, ctx, selector)
+	script := fmt.Sprintf(`(window.removed = window.removed || {})[%q] = document.querySelector(%q); window.removed[%q].remove()`, selector, selector, selector)
+	if err := chromedp.Run(ctx, chromedp.Evaluate(script, nil)); err != nil {
+		t.Fatal(err)
+	}
+	return nodeID
+}
+
+func TestFillIntoARemovedNodeIsRefusedAsReplaced(t *testing.T) {
+	ctx := fillFixtureTab(t)
+	nodeID := removeFixtureNode(t, ctx, "#in")
+
+	err := FillByNodeID(ctx, nodeID, "lost")
+
+	var stateErr *ElementStateError
+	if !errors.As(err, &stateErr) || stateErr.State != ElementReplaced || !strings.Contains(err.Error(), "fresh snapshot") {
+		t.Fatalf("fill into a removed node = %v, want element_replaced naming a fresh snapshot", err)
+	}
+	var kept string
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.removed['#in'].value`, &kept)); err != nil {
+		t.Fatal(err)
+	}
+	if kept != "old" {
+		t.Fatalf("removed #in holds %q, want the refusal to leave it untouched", kept)
+	}
+}
+
+func TestTheWriteGuardRefusesARemovedNodeAsStale(t *testing.T) {
+	ctx := fillFixtureTab(t)
+	for selector, write := range map[string]func(nodeID int64) error{
+		"#chk": func(nodeID int64) error { return RefuseDisabled(ctx, nodeID) },
+		"#sel": func(nodeID int64) error { _, err := SelectByNodeID(ctx, nodeID, "b"); return err },
+		"#ta":  func(nodeID int64) error { return FocusByNodeID(ctx, nodeID) },
+	} {
+		t.Run(selector, func(t *testing.T) {
+			err := write(removeFixtureNode(t, ctx, selector))
+
+			if !errors.Is(err, ErrNodeDetached) {
+				t.Fatalf("write to removed %s = %v, want ErrNodeDetached", selector, err)
+			}
+			if ft := recovery.ClassifyFailure(fmt.Errorf("action: %w", err)); ft != recovery.FailureElementStale {
+				t.Fatalf("recovery classifies the refusal as %s, want element_stale so it re-resolves under the recovery guards", ft)
+			}
+		})
+	}
+}
