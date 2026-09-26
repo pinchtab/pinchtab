@@ -834,12 +834,13 @@ Network query parameters:
 - `limit`
 - `bufferSize`
 - `broken=true` — answer with the broken-asset list (`broken`, `count`) instead of entries
-- `body=true` on detail requests
+- `body=true` on detail requests — requires `security.allowNetworkIntercept`; without it `GET /network/{requestId}` answers 403 `network_intercept_disabled`
 - `bodyMode=auto|retained-preferred|retained-only|live-only` on detail requests to choose how response bodies are resolved
 - `timeoutMs` on detail requests to bound the retained-body wait window (default 2000, max 30000)
 
 Response body behavior for network detail/export:
 
+- response bodies require `security.allowNetworkIntercept`. With it off, `GET /network` and `/network/stream` drop `responseBody` and `base64Encoded` from every entry (keeping `bodyRetained` and the sizes), and `/network/{requestId}`, `/network/export?body=true` and `/network/export/stream?body=true` answer 403 `network_intercept_disabled`
 - by default, response bodies are fetched on demand from live CDP state and may no longer be available for older requests
 - when `server.retainNetworkBodies=true`, PinchTab opportunistically retains bounded response bodies in the in-memory network buffer and returns the retained body first
 - `bodyMode=retained-preferred` waits briefly for pending retained-body capture before falling back to live CDP
@@ -863,7 +864,7 @@ Network export query parameters:
 - `format` — `har` (default) or `ndjson`. Pluggable: new formats register at startup.
 - `output=file` — save to disk instead of streaming to response
 - `path` — filename when `output=file` (auto-generated if omitted, required for `/export/stream`)
-- `body=true` — include response bodies (fetched on demand by default; retained-body mode can make this durable for bounded entries)
+- `body=true` — include response bodies (fetched on demand by default; retained-body mode can make this durable for bounded entries). Requires `security.allowNetworkIntercept`; without it `/export` and `/export/stream` answer 403 `network_intercept_disabled`
 - `redact` — `true` (default) redacts Cookie/Authorization/Set-Cookie. `false` exports raw headers.
 - all standard network filters (`filter`, `method`, `status`, `type`, `limit`)
 
@@ -1072,7 +1073,7 @@ These gates are not ordinary feature toggles. Enabling them is a documented, non
 
 - `/evaluate` and `/tabs/{id}/evaluate` -> `security.allowEvaluate`
 - `/macro` -> `security.allowMacro`
-- `GET /network/{requestId}`, `POST /network/clear` and the `/network/route` family (plus tab-scoped variants) -> `security.allowNetworkIntercept`
+- `GET /network/{requestId}`, `POST /network/clear`, `/network/export?body=true`, `/network/export/stream?body=true`, the `/network/route` family (plus tab-scoped variants) and response bodies in `GET /network` and `/network/stream` (stripped, not refused) -> `security.allowNetworkIntercept`
 - `/memory/snapshot`, `/memory/snapshot/{snapshotId}/summary` and `/memory/compare` -> `security.allowMemory`
 - `/download` and `/tabs/{id}/download` -> `security.allowDownload`
 - `GET/POST/DELETE /cookies` and `GET/POST/DELETE /tabs/{id}/cookies` -> `security.allowCookies`
