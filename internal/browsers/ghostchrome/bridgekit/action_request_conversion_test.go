@@ -159,6 +159,7 @@ var notCarriedToTheStaticRequest = map[string]string{
 	"ScrollX":                   reasonChromeOnly,
 	"ScrollY":                   reasonChromeOnly,
 	"HasScroll":                 reasonChromeOnly,
+	"ScrollTo":                  reasonChromeOnly,
 	"DeltaX":                    reasonChromeOnly,
 	"DeltaY":                    reasonChromeOnly,
 	"HasDelta":                  reasonChromeOnly,
