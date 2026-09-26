@@ -13,7 +13,13 @@ pinchtab nav https://pinchtab.com
 https://pinchtab.com/
 ```
 
-API response: `{"tabId":"...","url":"<landed URL>","title":"...","route":...}`.
+API response: `{"tabId":"...","url":"<landed URL>","title":"...","status":200,"route":...}`.
+
+`status` is the HTTP status the main document loaded with. A page that answers 404
+or 500 still loads, so the request succeeds and the tab is on that page; check
+`status` before acting on it, or you snapshot and click inside an error page. The
+CLI prints a warning on stderr when it is 400 or above and still exits 0. The field is
+omitted when no document response was observed (an `about:` page, a cache restore).
 
 ## CLI Flags
 

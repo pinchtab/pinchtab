@@ -1087,3 +1087,21 @@ func TestHistoryToolsPassThroughNavigatedAndHint(t *testing.T) {
 		})
 	}
 }
+
+// The document status is the agent's only tell that it landed on an error page,
+// so the navigate tool must hand it through untouched.
+func TestNavigatePassesThroughTheDocumentStatus(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"tabId":"ABC123","url":"https://example.com/missing","title":"Not Found","status":404}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	result := callTool(t, "pinchtab_navigate", map[string]any{"url": "https://example.com/missing"}, srv)
+	if result.IsError {
+		t.Fatalf("navigate failed: %s", resultText(t, result))
+	}
+	if text := resultText(t, result); !strings.Contains(text, `"status":404`) {
+		t.Errorf("result %q does not carry the document status", text)
+	}
+}

@@ -22,11 +22,11 @@ var (
 	ErrElementOffscreen = bridgecdpops.ErrElementOffscreen
 )
 
-func NavigatePage(ctx context.Context, url string) error {
+func NavigatePage(ctx context.Context, url string) (int, error) {
 	return bridgecdpops.NavigatePage(ctx, url)
 }
 
-func NavigatePageWithRedirectLimit(ctx context.Context, url string, maxRedirects int) error {
+func NavigatePageWithRedirectLimit(ctx context.Context, url string, maxRedirects int) (int, error) {
 	return bridgecdpops.NavigatePageWithRedirectLimit(ctx, url, maxRedirects)
 }
 

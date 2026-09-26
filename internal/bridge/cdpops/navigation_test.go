@@ -25,7 +25,8 @@ func waitNow(t *testing.T, w *navigationLifecycleWaiter) error {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	return w.wait(ctx)
+	_, err := w.wait(ctx)
+	return err
 }
 
 func TestWaiterFailsAMainFrameErrorPageWithTheDocumentNetCode(t *testing.T) {
@@ -112,7 +113,7 @@ func TestNavigatingToARefusedPortReportsThePageLoadFailure(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := browserTab(t)
 			if tc.loadedFirst {
-				if err := NavigatePage(ctx, server.URL); err != nil {
+				if _, err := NavigatePage(ctx, server.URL); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -121,7 +122,7 @@ func TestNavigatingToARefusedPortReportsThePageLoadFailure(t *testing.T) {
 				t.Fatalf("replace-initial-blank = %v (%v); the case does not exercise its branch", replaces, err)
 			}
 
-			err = NavigatePageWithRedirectLimit(ctx, refusedURL(t), -1)
+			_, err = NavigatePageWithRedirectLimit(ctx, refusedURL(t), -1)
 			if !errors.Is(err, ErrPageLoadFailed) || !strings.Contains(err.Error(), "net::ERR_CONNECTION_REFUSED") {
 				t.Fatalf("err = %v, want ErrPageLoadFailed carrying net::ERR_CONNECTION_REFUSED", err)
 			}
@@ -136,7 +137,7 @@ func TestDispatchingToARefusedPortReportsThePageLoadFailure(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	ctx := browserTab(t)
-	if err := NavigatePage(ctx, server.URL); err != nil {
+	if _, err := NavigatePage(ctx, server.URL); err != nil {
 		t.Fatal(err)
 	}
 

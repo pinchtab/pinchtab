@@ -103,6 +103,7 @@ func Navigate(client *http.Client, base, token string, url string, cmd *cobra.Co
 		result, usedFallback := postNavigate(client, base, token, req, true)
 		resultTabID := tabIDFromNavigateResult(result)
 		reportFallbackNewTab(cmd, usedFallback, req.tabID, resultTabID)
+		warnErrorDocument(result)
 		apiclient.SuggestNextAction("navigate", result)
 		return resultTabID
 	}
@@ -110,6 +111,7 @@ func Navigate(client *http.Client, base, token string, url string, cmd *cobra.Co
 	result, usedFallback := postNavigate(client, base, token, req, false)
 	resultTabID := tabIDFromNavigateResult(result)
 	reportFallbackNewTab(cmd, usedFallback, req.tabID, resultTabID)
+	warnErrorDocument(result)
 	stdout := navigateStdoutFor(cmd)
 	if resultTabID != "" {
 		if stdout.tabID {
@@ -131,6 +133,14 @@ func Navigate(client *http.Client, base, token string, url string, cmd *cobra.Co
 	printPostActionOutput(client, base, token, resultTabID, cmd)
 
 	return resultTabID
+}
+
+// The page loaded, so the command succeeds and stdout keeps its contract; the
+// warning is for the reader about to act on an error page.
+func warnErrorDocument(result map[string]any) {
+	if status, ok := result["status"].(float64); ok && status >= 400 {
+		fmt.Fprintf(os.Stderr, "WARNING: the page loaded with HTTP status %d; you are looking at an error page, not the content you asked for\n", int(status))
+	}
 }
 
 type navigateStdout struct {

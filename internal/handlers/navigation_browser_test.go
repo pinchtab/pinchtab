@@ -799,3 +799,39 @@ func TestHandleNavigate_StaticFirstEscalatesThroughHandler(t *testing.T) {
 		t.Fatalf("route should show static + chrome attempts with escalated, got %s", w.Body.String())
 	}
 }
+
+// A page that loads with an HTTP error is still a loaded page, so the request
+// succeeds; the status is what tells the agent it is reading an error page. It is
+// omitted, not 0, when nothing observed a document response.
+func TestHandleNavigate_ReportsTheDocumentStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		want   any
+	}{
+		{"error page", 404, float64(404)},
+		{"good page", 200, float64(200)},
+		{"unknown", 0, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &mockBridge{navigateResult: &bridge.NavigateResult{TabID: "tab1", URL: "http://localhost:3000/missing", Title: "Not Found", Status: tc.status}}
+			h := New(m, &config.RuntimeConfig{}, nil, nil, nil)
+			w := httptest.NewRecorder()
+			h.HandleNavigate(w, httptest.NewRequest("POST", "/navigate", bytes.NewReader([]byte(`{"url":"http://localhost:3000/missing","tabId":"tab1"}`))))
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200: a page that loaded is a success\n%s", w.Code, w.Body.String())
+			}
+			var resp map[string]any
+			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+				t.Fatal(err)
+			}
+			got, present := resp["status"]
+			if tc.want == nil && present {
+				t.Fatalf("status = %v, want the key absent when no document response was seen", got)
+			}
+			if tc.want != nil && got != tc.want {
+				t.Fatalf("status = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

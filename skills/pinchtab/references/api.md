@@ -44,6 +44,11 @@ curl -X POST /navigate \
   -d '{"url": "https://pinchtab.com", "timeout": 60, "blockImages": true, "newTab": true}'
 ```
 
+The response `{"tabId","url","title","status","route"}` carries `status`, the HTTP status
+the main document loaded with. A 404 or 500 page still loads and still answers 200 here:
+read `status` before acting, or the next snapshot and click land inside an error page.
+It is absent when no document response was observed.
+
 ## Snapshot (accessibility tree)
 
 ```bash

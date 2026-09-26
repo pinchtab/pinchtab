@@ -849,3 +849,41 @@ func TestARealBackPrintsNoHint(t *testing.T) {
 		t.Errorf("stderr = %q, want no hint after a real move", stderr)
 	}
 }
+
+// The page loaded, so nav exits 0 and stdout keeps the tab id for scripts; the
+// warning that it is an error page goes to stderr.
+func TestNavigateWarnsOnStderrWhenThePageIsAnErrorPage(t *testing.T) {
+	m := newMockServer()
+	defer m.close()
+	m.response = `{"tabId":"TAB404","url":"http://localhost:9973/missing.html","title":"Error response","status":404}`
+	client := m.server.Client()
+
+	var stdout string
+	stderr := captureStderr(t, func() {
+		stdout = captureStdout(t, func() {
+			Navigate(client, m.base(), "", "http://localhost:9973/missing.html", newNavigateCmd())
+		})
+	})
+	if !strings.Contains(stdout, "TAB404") {
+		t.Errorf("stdout = %q, want the tab id", stdout)
+	}
+	if !strings.Contains(stderr, "404") {
+		t.Errorf("stderr = %q, want a warning naming the status", stderr)
+	}
+}
+
+func TestNavigateDoesNotWarnOnAGoodPage(t *testing.T) {
+	m := newMockServer()
+	defer m.close()
+	m.response = `{"tabId":"TAB200","url":"http://localhost:9973/","title":"Home","status":200}`
+	client := m.server.Client()
+
+	stderr := captureStderr(t, func() {
+		_ = captureStdout(t, func() {
+			Navigate(client, m.base(), "", "http://localhost:9973/", newNavigateCmd())
+		})
+	})
+	if strings.Contains(stderr, "WARNING") {
+		t.Errorf("stderr = %q, want no warning for a 200", stderr)
+	}
+}

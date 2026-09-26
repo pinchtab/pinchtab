@@ -275,11 +275,15 @@ func (s FrameScope) Active() bool {
 	return s.FrameID != ""
 }
 
+// Status is the HTTP status of the top frame's document, 0 when none was
+// observed: a page that loaded is still a success even at 404 or 500, but the
+// agent has to be told it is reading an error page.
 type NavigateResult struct {
-	TabID string
-	URL   string
-	Title string
-	Route *browserops.RouteMetadata
+	TabID  string
+	URL    string
+	Title  string
+	Status int
+	Route  *browserops.RouteMetadata
 }
 
 // SnapshotResult is the bridge-level response from a snapshot operation.

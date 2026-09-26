@@ -422,7 +422,8 @@ func (b *Bridge) Navigate(ctx context.Context, url string, params NavigateParams
 		}
 		return &NavigateResult{URL: url}, nil
 	}
-	if err := NavigatePageWithRedirectLimit(ctx, url, params.MaxRedirects); err != nil {
+	status, err := NavigatePageWithRedirectLimit(ctx, url, params.MaxRedirects)
+	if err != nil {
 		return nil, err
 	}
 
@@ -434,8 +435,9 @@ func (b *Bridge) Navigate(ctx context.Context, url string, params NavigateParams
 	title, _ := WaitForTitle(ctx, 2*time.Second)
 
 	return &NavigateResult{
-		URL:   finalURL,
-		Title: title,
+		URL:    finalURL,
+		Title:  title,
+		Status: status,
 	}, nil
 }
 

@@ -333,7 +333,7 @@ func (h *Handlers) tryStaticFirstNavigate(w http.ResponseWriter, r *http.Request
 		h.setCurrentTabForRequest(r, navResult.TabID)
 		h.recordResolvedURL(r, navResult.URL)
 		h.markCreatedTab(w, r, navResult.TabID)
-		httpx.JSON(w, 200, map[string]any{"tabId": navResult.TabID, "url": navResult.URL, "title": navResult.Title, "route": navRoute})
+		httpx.JSON(w, 200, navResponse(navResult.TabID, navResult.URL, navResult.Title, navResult.Status, navRoute, true))
 		return staticFirstOutcome{handled: true}
 	}
 
@@ -568,7 +568,7 @@ func (h *Handlers) runNavigate(w http.ResponseWriter, r *http.Request, ex navExe
 			h.markCreatedTab(w, r, navResult.TabID)
 		}
 		h.recordResolvedURL(r, navResult.URL)
-		httpx.JSON(w, 200, navResponse(navResult.TabID, navResult.URL, navResult.Title, route, !ex.isNewTab))
+		httpx.JSON(w, 200, navResponse(navResult.TabID, navResult.URL, navResult.Title, navResult.Status, route, !ex.isNewTab))
 		return
 	}
 
@@ -589,7 +589,11 @@ func (h *Handlers) runNavigate(w http.ResponseWriter, r *http.Request, ex navExe
 	}
 	h.recordResolvedURL(r, navURL)
 
-	httpx.JSON(w, 200, navResponse(ex.tabID, navURL, title, route, !ex.isNewTab))
+	status := 0
+	if navResult != nil {
+		status = navResult.Status
+	}
+	httpx.JSON(w, 200, navResponse(ex.tabID, navURL, title, status, route, !ex.isNewTab))
 }
 
 // classifyNavigateError maps a Navigate error to an HTTP status: 422 for redirect
@@ -610,9 +614,13 @@ func classifyNavigateError(navErr error) int {
 
 // navResponse builds the navigate JSON body. When routeAlways is true the route
 // key is always present (existing-tab contract, may be null); otherwise it is
-// included only when non-nil (blank-tab contract).
-func navResponse(tabID, url, title string, route *browserops.RouteMetadata, routeAlways bool) map[string]any {
+// included only when non-nil (blank-tab contract). status is omitted, not 0,
+// when no document response was observed.
+func navResponse(tabID, url, title string, status int, route *browserops.RouteMetadata, routeAlways bool) map[string]any {
 	resp := map[string]any{"tabId": tabID, "url": url, "title": title}
+	if status > 0 {
+		resp["status"] = status
+	}
 	if routeAlways || route != nil {
 		resp["route"] = route
 	}

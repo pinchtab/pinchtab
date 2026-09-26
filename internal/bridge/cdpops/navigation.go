@@ -20,7 +20,7 @@ import (
 
 const TargetTypePage = "page"
 
-func NavigatePage(ctx context.Context, url string) error {
+func NavigatePage(ctx context.Context, url string) (int, error) {
 	replaceInitialBlank, _ := shouldReplaceInitialBlankNavigation(ctx)
 	return navigateAndWait(ctx, url, replaceInitialBlank)
 }
@@ -63,7 +63,7 @@ func pageLoadError(netError, url string) error {
 	return fmt.Errorf("%w: %s could not be loaded", ErrPageLoadFailed, url)
 }
 
-func NavigatePageWithRedirectLimit(ctx context.Context, url string, maxRedirects int) error {
+func NavigatePageWithRedirectLimit(ctx context.Context, url string, maxRedirects int) (int, error) {
 	replaceInitialBlank, _ := shouldReplaceInitialBlankNavigation(ctx)
 
 	if maxRedirects < 0 {
@@ -73,11 +73,11 @@ func NavigatePageWithRedirectLimit(ctx context.Context, url string, maxRedirects
 	if err := chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
 		return fetch.Enable().Do(ctx)
 	})); err != nil {
-		return fmt.Errorf("fetch enable: %w", err)
+		return 0, fmt.Errorf("fetch enable: %w", err)
 	}
 	waiter, err := newNavigationLifecycleWaiter(ctx)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer waiter.close()
 
@@ -112,10 +112,10 @@ func NavigatePageWithRedirectLimit(ctx context.Context, url string, maxRedirects
 	}))
 
 	if blocked.Load() {
-		return fmt.Errorf("%w: got %d, max %d", ErrTooManyRedirects, redirectCount.Load(), maxRedirects)
+		return 0, fmt.Errorf("%w: got %d, max %d", ErrTooManyRedirects, redirectCount.Load(), maxRedirects)
 	}
 	if err != nil {
-		return err
+		return 0, err
 	}
 
 	return waiter.wait(ctx)
@@ -167,17 +167,17 @@ func startNavigation(ctx context.Context, url string, replaceInitialBlank bool) 
 	return chromedp.Evaluate("window.location.replace("+string(encodedURL)+")", nil).Do(ctx)
 }
 
-func navigateAndWait(ctx context.Context, url string, replaceInitialBlank bool) error {
+func navigateAndWait(ctx context.Context, url string, replaceInitialBlank bool) (int, error) {
 	waiter, err := newNavigationLifecycleWaiter(ctx)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer waiter.close()
 
 	if err := chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
 		return startNavigation(ctx, url, replaceInitialBlank)
 	})); err != nil {
-		return err
+		return 0, err
 	}
 
 	return waiter.wait(ctx)
@@ -191,6 +191,7 @@ type navigationLifecycleWaiter struct {
 	lastEvent        string
 	documentRequests map[network.RequestID]bool
 	documentNetError string
+	documentStatus   int64
 	loadFailure      error
 	ready            chan struct{}
 	readyOnce        sync.Once
@@ -258,6 +259,10 @@ func (w *navigationLifecycleWaiter) onEvent(event any) {
 		if w.documentRequests[e.RequestID] {
 			w.documentNetError = e.ErrorText
 		}
+	case *network.EventResponseReceived:
+		if e.Type == network.ResourceTypeDocument && e.FrameID == w.mainFrame && e.Response != nil {
+			w.documentStatus = e.Response.Status
+		}
 	case *page.EventNavigatedWithinDocument:
 		if e.FrameID != w.mainFrame {
 			return
@@ -280,18 +285,18 @@ func (w *navigationLifecycleWaiter) markReady() {
 	w.readyOnce.Do(func() { close(w.ready) })
 }
 
-func (w *navigationLifecycleWaiter) wait(ctx context.Context) error {
+func (w *navigationLifecycleWaiter) wait(ctx context.Context) (int, error) {
 	select {
 	case <-w.ready:
 		w.mu.Lock()
 		defer w.mu.Unlock()
-		return w.loadFailure
+		return int(w.documentStatus), w.loadFailure
 	case <-ctx.Done():
 		w.mu.Lock()
 		mainFrame := w.mainFrame
 		lastEvent := w.lastEvent
 		w.mu.Unlock()
-		return fmt.Errorf("navigation target %s main frame %s did not reach DOMContentLoaded (last lifecycle event %q): %w",
+		return 0, fmt.Errorf("navigation target %s main frame %s did not reach DOMContentLoaded (last lifecycle event %q): %w",
 			w.targetID, mainFrame, lastEvent, ctx.Err())
 	}
 }
