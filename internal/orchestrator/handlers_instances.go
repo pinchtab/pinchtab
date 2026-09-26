@@ -30,18 +30,12 @@ type startInstanceRequest struct {
 }
 
 func (o *Orchestrator) handleGetInstance(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	o.mu.RLock()
-	inst, ok := o.instances[id]
+	inst, ok := o.instanceOr404(w, r)
 	if !ok {
-		o.mu.RUnlock()
-		httpx.Error(w, 404, fmt.Errorf("instance %q not found", id))
 		return
 	}
-
 	copyInst := inst.Instance
 	active := instanceIsActive(inst)
-	o.mu.RUnlock()
 
 	copyInst.Status = effectiveInstanceStatus(copyInst.Status, active)
 
@@ -78,15 +72,12 @@ func (o *Orchestrator) handleStopByInstanceID(w http.ResponseWriter, r *http.Req
 }
 
 func (o *Orchestrator) handleRestartByInstanceID(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-
-	inst, ok := o.instanceSnapshot(id)
+	inst, ok := o.instanceOr404(w, r)
 	if !ok {
-		httpx.Error(w, 404, fmt.Errorf("instance %q not found", id))
 		return
 	}
 	if !instanceIsActive(inst) || inst.Status != "running" {
-		httpx.Error(w, 503, fmt.Errorf("instance %q is not running (status: %s)", id, inst.Status))
+		httpx.Error(w, 503, fmt.Errorf("instance %q is not running (status: %s)", inst.ID, inst.Status))
 		return
 	}
 
@@ -99,17 +90,14 @@ func (o *Orchestrator) handleRestartByInstanceID(w http.ResponseWriter, r *http.
 }
 
 func (o *Orchestrator) handleStartByInstanceID(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-
-	inst, ok := o.instanceSnapshot(id)
+	inst, ok := o.instanceOr404(w, r)
 	if !ok {
-		httpx.Error(w, 404, fmt.Errorf("instance %q not found", id))
 		return
 	}
 	active := instanceIsActive(inst)
 
 	if inst.Attached && (inst.AttachType != "bridge" || !active) {
-		httpx.Error(w, 409, fmt.Errorf("attached instance %q cannot be started by the orchestrator", id))
+		httpx.Error(w, 409, fmt.Errorf("attached instance %q cannot be started by the orchestrator", inst.ID))
 		return
 	}
 
@@ -322,23 +310,20 @@ func validateStartInstanceSecurityPolicy(policy *bridge.SecurityPolicy) error {
 }
 
 func (o *Orchestrator) handleInstanceTabs(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-
-	inst, ok := o.instanceSnapshot(id)
+	inst, ok := o.instanceOr404(w, r)
 	if !ok {
-		httpx.Error(w, 404, fmt.Errorf("instance %q not found", id))
 		return
 	}
 
 	if inst.Status != "running" || !instanceIsActive(inst) {
-		httpx.Error(w, 503, fmt.Errorf("instance %q is not running (status: %s)", id, inst.Status))
+		httpx.Error(w, 503, fmt.Errorf("instance %q is not running (status: %s)", inst.ID, inst.Status))
 		return
 	}
 
 	fresh := r.URL.Query().Get("fresh") == "1"
 	tabs, err := o.instanceTabsCached(inst, fresh)
 	if err != nil {
-		httpx.Error(w, 502, fmt.Errorf("failed to fetch tabs for instance %q: %w", id, err))
+		httpx.Error(w, 502, fmt.Errorf("failed to fetch tabs for instance %q: %w", inst.ID, err))
 		return
 	}
 

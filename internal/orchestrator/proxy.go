@@ -85,14 +85,11 @@ func (o *Orchestrator) proxyResolvedTab(w http.ResponseWriter, r *http.Request, 
 }
 
 func (o *Orchestrator) proxyToInstance(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-
-	inst, ok := o.instanceSnapshot(id)
+	inst, ok := o.instanceOr404(w, r)
 	if !ok {
-		httpx.Error(w, 404, fmt.Errorf("instance %q not found", id))
 		return
 	}
-
+	id := r.PathValue("id")
 	if inst.Status != "running" {
 		httpx.Error(w, 503, fmt.Errorf("instance %q is not running (status: %s)", id, inst.Status))
 		return
@@ -529,6 +526,15 @@ func (o *Orchestrator) singleRunningInstance() *InstanceInternal {
 	}
 	snapshot := *only
 	return &snapshot
+}
+
+func (o *Orchestrator) instanceOr404(w http.ResponseWriter, r *http.Request) (*InstanceInternal, bool) {
+	id := r.PathValue("id")
+	inst, ok := o.instanceSnapshot(id)
+	if !ok {
+		httpx.Error(w, 404, fmt.Errorf("instance %q not found", id))
+	}
+	return inst, ok
 }
 
 func (o *Orchestrator) instanceSnapshot(id string) (*InstanceInternal, bool) {

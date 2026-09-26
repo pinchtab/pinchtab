@@ -1055,6 +1055,10 @@ func TestInstanceHandlersDecideOnALockedCopyWhileStopRuns(t *testing.T) {
 			proxied := httptest.NewRequest(http.MethodGet, "/instances/"+id+"/health", nil)
 			proxied.SetPathValue("id", id)
 			o.proxyToInstance(httptest.NewRecorder(), proxied)
+
+			tabOpen := httptest.NewRequest(http.MethodPost, "/instances/"+id+"/tabs", strings.NewReader(`{}`))
+			tabOpen.SetPathValue("id", id)
+			o.handleInstanceTabOpen(httptest.NewRecorder(), tabOpen)
 		}
 	}()
 	wg.Wait()
