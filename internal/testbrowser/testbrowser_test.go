@@ -3,6 +3,8 @@ package testbrowser
 import (
 	"strings"
 	"testing"
+
+	"github.com/chromedp/chromedp"
 )
 
 func TestFindHonoursTheBinaryOverride(t *testing.T) {
@@ -75,5 +77,16 @@ func TestProviderIDsPrefersChromeAndCoversTheRegistry(t *testing.T) {
 		if !found {
 			t.Errorf("providerIDs() = %v, missing %q", ids, want)
 		}
+	}
+}
+
+func TestContextYieldsAUsablePage(t *testing.T) {
+	ctx := Context(t)
+	var title string
+	if err := chromedp.Run(ctx, chromedp.Navigate("data:text/html,<title>ready</title>"), chromedp.Title(&title)); err != nil {
+		t.Fatal(err)
+	}
+	if title != "ready" {
+		t.Fatalf("title = %q, want ready", title)
 	}
 }

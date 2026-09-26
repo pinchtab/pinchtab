@@ -21,23 +21,7 @@ import (
 // focus emulation and returns from captureScreenshot immediately regardless
 // of whether a real tab is actually painting.
 func TestCaptureScreenshotOfBackgroundTabCompletesQuickly(t *testing.T) {
-	chromePath := testbrowser.Path(t)
-	profile := testbrowser.ProfileDir(t)
-
-	alloc, cancelAlloc := chromedp.NewExecAllocator(context.Background(), append(
-		chromedp.DefaultExecAllocatorOptions[:],
-		chromedp.ExecPath(chromePath),
-		chromedp.UserDataDir(profile),
-		chromedp.Flag("headless", true),
-		chromedp.Flag("no-sandbox", true),
-	)...)
-	defer cancelAlloc()
-
-	browserCtx, cancelBrowser := chromedp.NewContext(alloc)
-	defer cancelBrowser()
-	if err := chromedp.Run(browserCtx); err != nil {
-		t.Fatalf("start browser: %v", err)
-	}
+	browserCtx := testbrowser.Context(t)
 
 	html := `<h1>background tab</h1>`
 	dataURL := "data:text/html;base64," + base64.StdEncoding.EncodeToString([]byte(html))

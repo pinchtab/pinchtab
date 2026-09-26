@@ -1272,17 +1272,7 @@ func TestHoverAction_HumanizedStillRequiresATarget(t *testing.T) {
 // has no browserless seam, so this is where selector routing and the real
 // trail landing on the target are pinned.
 func TestHoverAction_HumanizedSelectorLandsOnTheTarget(t *testing.T) {
-	chromePath := testbrowser.Path(t)
-	alloc, cancelAlloc := chromedp.NewExecAllocator(context.Background(), append(
-		chromedp.DefaultExecAllocatorOptions[:],
-		chromedp.ExecPath(chromePath),
-		chromedp.Flag("headless", true),
-		chromedp.Flag("no-sandbox", true),
-	)...)
-	defer cancelAlloc()
-	ctx, cancel := chromedp.NewContext(alloc)
-	defer cancel()
-	ctx, cancelTimeout := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancelTimeout := context.WithTimeout(testbrowser.Context(t), 30*time.Second)
 	defer cancelTimeout()
 
 	html := `<style>#target { position: absolute; top: 100px; left: 100px; width: 120px; height: 40px; }</style>

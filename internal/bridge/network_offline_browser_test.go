@@ -25,7 +25,6 @@ type offlineFixture struct {
 }
 
 func newOfflineFixture(t *testing.T) *offlineFixture {
-	chromePath := testbrowser.Path(t)
 	f := &offlineFixture{t: t, served: map[string]string{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
@@ -34,24 +33,9 @@ func newOfflineFixture(t *testing.T) *offlineFixture {
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = w.Write([]byte("<title>page " + r.URL.Path + "</title><body>ok</body>"))
 	}))
-	alloc, cancelAlloc := chromedp.NewExecAllocator(context.Background(), append(
-		chromedp.DefaultExecAllocatorOptions[:],
-		chromedp.ExecPath(chromePath),
-		chromedp.UserDataDir(testbrowser.ProfileDir(t)),
-		chromedp.Flag("headless", true),
-		chromedp.Flag("no-sandbox", true),
-	)...)
-	ctx, cancelBrowser := chromedp.NewContext(alloc)
-	ctx, cancelTimeout := context.WithTimeout(ctx, 60*time.Second)
-	t.Cleanup(func() {
-		cancelTimeout()
-		cancelBrowser()
-		cancelAlloc()
-		f.srv.Close()
-	})
-	if err := chromedp.Run(ctx); err != nil {
-		t.Fatal(err)
-	}
+	t.Cleanup(f.srv.Close)
+	ctx, cancelTimeout := context.WithTimeout(testbrowser.Context(t), 60*time.Second)
+	t.Cleanup(cancelTimeout)
 	f.ctx = ctx
 	f.tabID = string(chromedp.FromContext(ctx).Target.TargetID)
 	tm := NewTabManager(ctx, &config.RuntimeConfig{}, nil, nil, nil)

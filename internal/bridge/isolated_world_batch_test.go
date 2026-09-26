@@ -84,20 +84,8 @@ func newCountedContainmentFixture(t *testing.T) (context.Context, *cdpCounter) {
 	t.Helper()
 
 	counter := &cdpCounter{byMethod: map[string]int{}}
-	alloc, cancelAlloc := chromedp.NewExecAllocator(context.Background(), append(
-		chromedp.DefaultExecAllocatorOptions[:],
-		chromedp.ExecPath(testbrowser.Path(t)),
-		chromedp.UserDataDir(testbrowser.ProfileDir(t)),
-		chromedp.Flag("headless", true),
-		chromedp.Flag("no-sandbox", true),
-	)...)
-	ctx, cancelBrowser := chromedp.NewContext(alloc, chromedp.WithDebugf(counter.debugf))
-	ctx, cancelTimeout := context.WithTimeout(ctx, 30*time.Second)
-	t.Cleanup(func() {
-		cancelTimeout()
-		cancelBrowser()
-		cancelAlloc()
-	})
+	ctx, cancelTimeout := context.WithTimeout(testbrowser.ContextWith(t, []chromedp.ContextOption{chromedp.WithDebugf(counter.debugf)}), 30*time.Second)
+	t.Cleanup(cancelTimeout)
 
 	dataURL := "data:text/html;base64," + base64.StdEncoding.EncodeToString([]byte(containmentFixtureHTML))
 	if err := chromedp.Run(ctx,

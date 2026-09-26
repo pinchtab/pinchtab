@@ -20,16 +20,7 @@ document.addEventListener('resume', () => { window.__resumed = true; });
 </script>`
 
 func TestFreezeIdleFreezesARealTabAndAnActionUnfreezesIt(t *testing.T) {
-	alloc, cancelAlloc := chromedp.NewExecAllocator(context.Background(), append(
-		chromedp.DefaultExecAllocatorOptions[:],
-		chromedp.ExecPath(testbrowser.Path(t)),
-		chromedp.UserDataDir(testbrowser.ProfileDir(t)),
-		chromedp.Flag("headless", true),
-		chromedp.Flag("no-sandbox", true),
-	)...)
-	defer cancelAlloc()
-	browserCtx, cancelBrowser := chromedp.NewContext(alloc)
-	defer cancelBrowser()
+	browserCtx := testbrowser.Context(t)
 	if err := chromedp.Run(browserCtx); err != nil {
 		t.Fatalf("start browser: %v", err)
 	}
