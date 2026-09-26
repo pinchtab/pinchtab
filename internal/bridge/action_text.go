@@ -22,18 +22,38 @@ func (b *Bridge) actionType(ctx context.Context, req ActionRequest) (map[string]
 		return nil, fmt.Errorf("text required for type")
 	}
 	if b.effectiveHumanize(req) {
-		return b.actionHumanizedType(ctx, req)
+		return b.humanizedTypeAt(ctx, req)
 	}
+	nodeID, err := typeTargetNodeID(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	return textEntryResult("typed", req.Text), TypeByNodeID(ctx, nodeID, req.Text)
+}
+
+func (b *Bridge) humanizedTypeAt(ctx context.Context, req ActionRequest) (map[string]any, error) {
+	nodeID, err := typeTargetNodeID(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	if err := placeCaretForTyping(ctx, nodeID); err != nil {
+		return nil, err
+	}
+	return b.humanizedTypeFocused(ctx, req)
+}
+
+func typeTargetNodeID(ctx context.Context, req ActionRequest) (int64, error) {
 	if req.Selector != "" {
-		return textEntryResult("typed", req.Text), chromedp.Run(ctx,
-			chromedp.Click(req.Selector, chromedp.ByQuery),
-			chromedp.SendKeys(req.Selector, req.Text, chromedp.ByQuery),
-		)
+		node, err := firstNodeBySelector(ctx, req.Selector)
+		if err != nil {
+			return 0, err
+		}
+		return int64(node.BackendNodeID), nil
 	}
 	if req.NodeID > 0 {
-		return textEntryResult("typed", req.Text), TypeByNodeID(ctx, req.NodeID, req.Text)
+		return req.NodeID, nil
 	}
-	return nil, NewInvalidActionRequestError("need selector or ref")
+	return 0, NewInvalidActionRequestError("need selector, ref, or nodeId")
 }
 
 func (b *Bridge) actionFill(ctx context.Context, req ActionRequest) (map[string]any, error) {
@@ -134,30 +154,6 @@ func parsePressChord(value string) (key string, modifiers int, chord bool, err e
 	return strings.TrimSpace(parts[len(parts)-1]), seen, true, nil
 }
 
-func (b *Bridge) actionHumanizedType(ctx context.Context, req ActionRequest) (map[string]any, error) {
-	if req.Text == "" {
-		return nil, fmt.Errorf("text required for type")
-	}
-
-	if req.Selector != "" {
-		if err := chromedp.Run(ctx, chromedp.Focus(req.Selector, chromedp.ByQuery)); err != nil {
-			return nil, err
-		}
-	} else if req.NodeID > 0 {
-		// req.NodeID is a BackendNodeID from the accessibility tree.
-		// Must use DOM.focus with backendNodeId, not dom.Focus().WithNodeID() which
-		// expects a DOM NodeID — a different ID space. Using the wrong type causes
-		// "Could not find node with given id (-32000)". See issue #226.
-		if err := focusBackendNode(ctx, req.NodeID); err != nil {
-			return nil, err
-		}
-	} else {
-		return nil, NewInvalidActionRequestError("need selector, ref, or nodeId")
-	}
-
-	return b.humanizedTypeFocused(ctx, req)
-}
-
 func (b *Bridge) humanizedTypeFocused(ctx context.Context, req ActionRequest) (map[string]any, error) {
 	if err := chromedp.Run(ctx, Type(req.Text, req.Fast)...); err != nil {
 		return nil, err
@@ -181,7 +177,7 @@ func (b *Bridge) actionKeyboardType(ctx context.Context, req ActionRequest) (map
 		if req.Selector == "" && req.NodeID <= 0 {
 			return b.humanizedTypeFocused(ctx, req)
 		}
-		return b.actionHumanizedType(ctx, req)
+		return b.humanizedTypeAt(ctx, req)
 	}
 
 	// For long strings, use insertText to avoid timeout (issue #413).

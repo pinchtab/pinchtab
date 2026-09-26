@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/chromedp/chromedp"
+	bridgecdpops "github.com/pinchtab/pinchtab/internal/bridge/cdpops"
 )
 
 // namedKeyDefs maps friendly key names to CDP Input.dispatchKeyEvent parameters.
@@ -189,11 +190,46 @@ func dispatchKeyChord(ctx context.Context, key, code string, vk int64, text stri
 	)
 }
 
+// placeCaretJS leaves an already-focused element's caret where the agent put it
+// (a click, Home) and otherwise focuses the element with the caret at the end.
+// It answers true when the caret still needs moving: setSelectionRange throws on
+// email/number inputs, which are single-line, so an End key finishes the job.
+const placeCaretJS = `function() {
+	var doc = this.ownerDocument;
+	if (doc.activeElement === this) return false;
+	this.focus();
+	if (this.isContentEditable) {
+		var range = doc.createRange();
+		range.selectNodeContents(this);
+		range.collapse(false);
+		var sel = doc.defaultView.getSelection();
+		sel.removeAllRanges();
+		sel.addRange(range);
+		return false;
+	}
+	try {
+		var end = (this.value || '').length;
+		this.setSelectionRange(end, end);
+		return false;
+	} catch (e) {
+		return true;
+	}
+}`
+
+func placeCaretForTyping(ctx context.Context, nodeID int64) error {
+	var needsEnd bool
+	if err := bridgecdpops.CallFunctionOnNode(ctx, nodeID, placeCaretJS, nil, &needsEnd); err != nil {
+		return err
+	}
+	if !needsEnd {
+		return nil
+	}
+	return DispatchNamedKey(ctx, "End", 0)
+}
+
 func TypeByNodeID(ctx context.Context, nodeID int64, text string) error {
-	return chromedp.Run(ctx,
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			return chromedp.FromContext(ctx).Target.Execute(ctx, "DOM.focus", map[string]any{"backendNodeId": nodeID}, nil)
-		}),
-		chromedp.KeyEvent(text),
-	)
+	if err := placeCaretForTyping(ctx, nodeID); err != nil {
+		return err
+	}
+	return chromedp.Run(ctx, chromedp.KeyEvent(text))
 }
