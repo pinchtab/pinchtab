@@ -68,7 +68,7 @@ func inspectScanCorpus(kind inspectKind, payload inspectPayload) string {
 func htmlScanCorpus(markup string) string {
 	z := html.NewTokenizer(strings.NewReader(markup))
 	var sb strings.Builder
-	var rawTextDepth int
+	var skipText bool
 	appendLine := func(text string) {
 		if text = strings.TrimSpace(text); text != "" {
 			sb.WriteString(text)
@@ -80,35 +80,53 @@ func htmlScanCorpus(markup string) string {
 		case html.ErrorToken:
 			return sb.String()
 		case html.TextToken:
-			if rawTextDepth == 0 {
+			if !skipText {
 				appendLine(string(z.Text()))
 			}
 		case html.CommentToken:
 			appendLine(string(z.Text()))
 		case html.StartTagToken, html.SelfClosingTagToken:
 			name, hasAttr := z.TagName()
-			if isRawTextElement(name) {
-				rawTextDepth++
-			}
+			var scriptType string
 			for hasAttr {
-				var val []byte
-				_, val, hasAttr = z.TagAttr()
+				var key, val []byte
+				key, val, hasAttr = z.TagAttr()
+				if string(key) == "type" {
+					scriptType = string(val)
+				}
 				appendLine(string(val))
 			}
+			skipText = hasExecutableBody(string(name), scriptType)
 		case html.EndTagToken:
-			if name, _ := z.TagName(); isRawTextElement(name) && rawTextDepth > 0 {
-				rawTextDepth--
-			}
+			skipText = false
 		}
 	}
 }
 
-func isRawTextElement(name []byte) bool {
-	switch string(name) {
-	case "script", "style":
+// A script whose type is not JavaScript is a data block the browser never runs,
+// so its body is prose or JSON a reader of /html sees like any other text.
+func hasExecutableBody(element, scriptType string) bool {
+	switch element {
+	case "style":
 		return true
+	case "script":
+		return isJavaScriptType(scriptType)
 	}
 	return false
+}
+
+func isJavaScriptType(mime string) bool {
+	mime, _, _ = strings.Cut(strings.ToLower(strings.TrimSpace(mime)), ";")
+	mime = strings.TrimSpace(mime)
+	if mime == "" || mime == "module" {
+		return true
+	}
+	_, subtype, ok := strings.Cut(mime, "/")
+	if !ok {
+		return false
+	}
+	return strings.Contains(subtype, "javascript") || strings.Contains(subtype, "ecmascript") ||
+		subtype == "jscript" || subtype == "livescript"
 }
 
 // styleValuesCorpus flattens computed style values into a scannable corpus.
