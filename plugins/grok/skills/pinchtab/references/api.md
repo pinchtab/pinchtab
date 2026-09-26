@@ -28,7 +28,7 @@ Notes:
 - Every request needs `Authorization: Bearer <server.token>` (or `Authorization: Session ses_...`, see below); even `/health` answers 401 without it.
 - A disabled capability answers 403 `<capability>_disabled` with `details.setting` and `details.remedy`. Off by default: `/evaluate` and `/wait` with `fn` (`security.allowEvaluate`), `/upload` (`allowUpload`), `/download` (`allowDownload`), memory snapshots (`allowMemory`).
 - Refs belong to a vocabulary. `/snapshot`, `/capture`, `/extract` and `/a11y/audit` return `vocabularyToken` (also the `X-PinchTab-Vocab` header); `/find`, `/annotate`, `/action`, `/actions` and `/macro` send the header when they renumbered the tab's refs. Echo it as `"vocab"` in an `/action` body; a stale token — a newer snapshot, or a navigation since the snapshot — answers 409 `vocab_superseded`, which means re-snapshot. `X-PinchTab-Tab-Id` names the tab the server resolved.
-- A selector that matches nothing answers 404 `element_not_found`. An element that matches but cannot take the action answers 422 with a code naming why; only the two marked retryable are worth waiting on:
+- A selector that matches nothing answers 404 `element_not_found`. An element that matches but cannot take the action answers 422 (409 where noted) with a code naming why; only the two marked retryable are worth waiting on:
   - `not_editable` (retryable) — disabled; wait until the page enables it, then retry.
   - `not_visible` (retryable) — not rendered; `pinchtab wait <selector>`, then retry.
   - `not_focusable` — cannot take focus; target a control inside it.
@@ -36,7 +36,7 @@ Notes:
   - `not_checkable` — not a checkbox, radio, switch or ARIA checkable; target one that is.
   - `not_uncheckable` — a checked radio; check another option in its group.
   - `not_fillable` — holds no text; use check/uncheck for a checkbox or radio, else a text-like input.
-  - `element_replaced` — the page replaced its document; re-snapshot and use the new ref.
+  - `element_replaced` — 422 from fill when the page replaced its document; 409 from any ref action whose stale ref recovered onto an element with another name (`details.originalRef`/`candidateRef`, `dispatched: false`). Re-snapshot and use the new ref.
 - While a JavaScript dialog is open, page-touching routes (navigate, wait, find, evaluate, element reads, actions, storage, …) answer 409 `dialog_blocked` immediately, with `details.dialogType`/`dialogMessage`. Answer it with `POST /dialog {"action":"accept"|"dismiss","text":"..."}`, or pass `"dialogAction"` on the action that opens it.
 
 ## Navigate

@@ -259,7 +259,7 @@ message names the selector.
 `GET /count` is the one exception to the miss rule and answers `200` with `count: 0`: it is asked a
 cardinality, and zero is the honest answer to "how many".
 An element that matches but cannot take the action is a `422` instead, with a code that names
-why — see [Element-state refusals](#element-state-refusals-422).
+why — see [Element-state refusals](#element-state-refusals).
 
 `/evaluate` is intentionally separate from selector frame scope. `GET/POST /frame` only affects selector-based `/snapshot` and `/action` calls, not arbitrary JavaScript evaluation.
 
@@ -1202,10 +1202,10 @@ the object by key rather than assuming it holds only guidance.
 Every value in that slot meets the contract above, whether it came from the server or from
 the CLI's own client-side refusals.
 
-### Element-state refusals (`422`)
+### Element-state refusals
 
-An element that exists but cannot take the requested action answers `422` with one of the
-codes below as `code`, the refused element as `details.element` where it is known, and
+An element that exists but cannot take the requested action answers with one of the codes
+below as `code` (`422`, except where the row names another status), the refused element as `details.element` where it is known, and
 `retryable: true` only when waiting can change the answer. A selector that matches nothing is
 not one of these: it is the `404` `element_not_found` described with the read verbs above.
 
@@ -1218,12 +1218,6 @@ not one of these: it is the `404` `element_not_found` described with the read ve
 | `not_checkable` | `check`, `uncheck`, `GET /checked` | no | Not a checkbox, radio, switch or ARIA checkable control: target one that is |
 | `not_uncheckable` | `uncheck` on a checked radio | no | A radio cannot be unchecked: `check` another option in its group |
 | `not_fillable` | `fill` | no | Holds no text: use `check`/`uncheck` for a checkbox or radio, otherwise a text-like input, textarea, select or contenteditable element |
-| `element_replaced` | `fill` | no | The page replaced the element's document: take a fresh snapshot and use the new ref |
+| `element_replaced` | `422` from `fill` when the page replaced the element's document; `409` before dispatch from `click`, `dblclick`, `fill`, `type`, `check`, `uncheck`, `select`, `press`, `drag` on a stale ref that recovery re-matched onto an element with a different accessible name, with `details.originalRef`, `originalName`, `candidateRef`, `candidateName` and `dispatched: false` | no | Take a fresh snapshot and use the ref of the element you mean |
 
 `pinchtab` exits `3` on every one of these codes.
-
-A stale ref that recovery re-matches onto an element with a different accessible name is
-refused before dispatch as `409` `element_replaced`, with `details.originalRef`,
-`originalName`, `candidateRef`, `candidateName` and `dispatched: false`: re-snapshot and pick
-the element you mean. This applies to `click`, `dblclick`, `fill`, `type`, `check`, `uncheck`,
-`select`, `press` and `drag`.
