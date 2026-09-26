@@ -2,6 +2,7 @@ package observe
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -246,29 +247,26 @@ func budgetTier(n A11yNode) int {
 // An unconstrained snapshot is returned untouched, so this only ever decides between
 // nodes that were going to be lost anyway.
 func TruncateToTokens(nodes []A11yNode, maxTokens int, format string) ([]A11yNode, bool) {
-	cost := nodeCost(format)
-
-	costs := make([]int, len(nodes))
-	total := 0
-	for i, n := range nodes {
-		costs[i] = cost(n)
-		total += costs[i]
-	}
-	if estimateTokens(total) <= maxTokens {
+	costs := newLazyCosts(nodes, format)
+	if costs.fitWithin(maxTokens) {
 		return nodes, false
 	}
 
 	parents := parentIndexes(nodes)
 	keep := make([]bool, len(nodes))
 	bytesUsed := 0
+	floor := cheapestNodeCost(format)
 	for tier := tierActionable; tier <= tierHidden; tier++ {
 		for i, n := range nodes {
+			if estimateTokens(bytesUsed+floor) > maxTokens {
+				return keptInOrder(nodes, keep), true
+			}
 			if keep[i] || budgetTier(n) != tier {
 				continue
 			}
 			chainCost := 0
-			for p := i; p >= 0 && !keep[p]; p = parents[p] {
-				chainCost += costs[p]
+			for p := i; p >= 0 && !keep[p] && estimateTokens(bytesUsed+chainCost) <= maxTokens; p = parents[p] {
+				chainCost += costs.of(p)
 			}
 			// Skip rather than stop: one oversized node must not evict every
 			// smaller one behind it, which is how a single long label used to
@@ -282,14 +280,77 @@ func TruncateToTokens(nodes []A11yNode, maxTokens int, format string) ([]A11yNod
 			bytesUsed += chainCost
 		}
 	}
+	return keptInOrder(nodes, keep), true
+}
 
+func keptInOrder(nodes []A11yNode, keep []bool) []A11yNode {
 	kept := make([]A11yNode, 0, len(nodes))
 	for i, n := range nodes {
 		if keep[i] {
 			kept = append(kept, n)
 		}
 	}
-	return kept, true
+	return kept
+}
+
+type lazyCosts struct {
+	nodes []A11yNode
+	cost  func(A11yNode) int
+	known []int
+}
+
+func newLazyCosts(nodes []A11yNode, format string) *lazyCosts {
+	known := make([]int, len(nodes))
+	for i := range known {
+		known[i] = -1
+	}
+	return &lazyCosts{nodes: nodes, cost: nodeCost(format), known: known}
+}
+
+func (c *lazyCosts) of(i int) int {
+	if c.known[i] < 0 {
+		c.known[i] = c.cost(c.nodes[i])
+	}
+	return c.known[i]
+}
+
+func (c *lazyCosts) fitWithin(maxTokens int) bool {
+	total := 0
+	for i := range c.nodes {
+		total += c.of(i)
+		if estimateTokens(total) > maxTokens {
+			return false
+		}
+	}
+	return true
+}
+
+// cheapestNodeCost is a lower bound on what any node can cost, so selection may stop
+// once it no longer fits. The empty node is the floor where an empty field renders
+// nothing (json omitempty, the text layouts); yaml renders every field and spells an
+// empty string as "" and false as false, so there a one-character string and true are
+// shorter and its floor is the node built from those.
+func cheapestNodeCost(format string) int {
+	cost := nodeCost(format)
+	return min(cost(A11yNode{}), cost(shortestYAMLNode()))
+}
+
+func shortestYAMLNode() A11yNode {
+	var n A11yNode
+	fields := reflect.ValueOf(&n).Elem()
+	for i := 0; i < fields.NumField(); i++ {
+		field := fields.Field(i)
+		if !field.CanSet() {
+			continue
+		}
+		switch field.Kind() {
+		case reflect.String:
+			field.SetString("a")
+		case reflect.Bool:
+			field.SetBool(true)
+		}
+	}
+	return n
 }
 
 // parentIndexes maps each node to the index of the ancestor BuildSnapshot emitted

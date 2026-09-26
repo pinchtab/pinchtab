@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -684,5 +685,132 @@ func TestBudgetKeepsABodyButtonOutOfThePrecedingDialog(t *testing.T) {
 	}
 	if strings.Join(got, ",") != "e0,e3" {
 		t.Fatalf("kept %v, want the root and the body OK, not the dialog it merely follows", got)
+	}
+}
+
+func selectionBeforeLazyCosting(nodes []A11yNode, maxTokens int, format string) ([]A11yNode, bool) {
+	cost := nodeCost(format)
+	costs := make([]int, len(nodes))
+	total := 0
+	for i, n := range nodes {
+		costs[i] = cost(n)
+		total += costs[i]
+	}
+	if estimateTokens(total) <= maxTokens {
+		return nodes, false
+	}
+	parents := parentIndexes(nodes)
+	keep := make([]bool, len(nodes))
+	bytesUsed := 0
+	for tier := tierActionable; tier <= tierHidden; tier++ {
+		for i, n := range nodes {
+			if keep[i] || budgetTier(n) != tier {
+				continue
+			}
+			chainCost := 0
+			for p := i; p >= 0 && !keep[p]; p = parents[p] {
+				chainCost += costs[p]
+			}
+			if estimateTokens(bytesUsed+chainCost) > maxTokens {
+				continue
+			}
+			for p := i; p >= 0 && !keep[p]; p = parents[p] {
+				keep[p] = true
+			}
+			bytesUsed += chainCost
+		}
+	}
+	kept := make([]A11yNode, 0, len(nodes))
+	for i, n := range nodes {
+		if keep[i] {
+			kept = append(kept, n)
+		}
+	}
+	return kept, true
+}
+
+func mixedTierNodes(count int) []A11yNode {
+	roles := []string{"dialog", "button", "heading", "paragraph", "textbox", "row", "cell", "generic", "link", "img"}
+	nodes := make([]A11yNode, 0, count)
+	container := ""
+	for i := 0; i < count; i++ {
+		role := roles[(i*7)%len(roles)]
+		n := A11yNode{
+			Ref:    "e" + strconv.Itoa(i),
+			Role:   role,
+			Name:   strings.Repeat("word ", 1+(i*13)%29),
+			Hidden: i%11 == 0,
+		}
+		if container != "" && i%3 != 0 {
+			n.parent, n.Depth = container, 1
+		}
+		if role == "dialog" || role == "row" || role == "generic" {
+			container = n.Ref
+			n.parent, n.Depth = "", 0
+		}
+		nodes = append(nodes, n)
+	}
+	return nodes
+}
+
+func TestLazyCostingSelectsWhatFullCostingSelected(t *testing.T) {
+	fixtures := map[string][]A11yNode{
+		"mixed tiers":  mixedTierNodes(400),
+		"page shaped":  pageShapedNodes(60),
+		"probe":        budgetProbeNodes(200),
+		"single chain": mixedTierNodes(3),
+	}
+	for name, nodes := range fixtures {
+		for _, format := range []string{"compact", "text", "json", "yaml"} {
+			whole := 0
+			for _, n := range nodes {
+				whole += nodeCost(format)(n)
+			}
+			fits := estimateTokens(whole)
+			for _, budget := range []int{0, 5, 40, 120, 200, 300, 1000, 1 << 20, fits - 1, fits} {
+				t.Run(fmt.Sprintf("%s/%s/%d", name, format, budget), func(t *testing.T) {
+					want, wantTruncated := selectionBeforeLazyCosting(nodes, budget, format)
+					got, gotTruncated := TruncateToTokens(nodes, budget, format)
+					if gotTruncated != wantTruncated || !slices.EqualFunc(got, want, func(a, b A11yNode) bool { return a.Ref == b.Ref }) {
+						t.Fatalf("truncated=%v kept %v, want truncated=%v kept %v", gotTruncated, keptRefs(got), wantTruncated, keptRefs(want))
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestCheapestNodeCostIsAFloorForEveryNode(t *testing.T) {
+	nodes := append(append(mixedTierNodes(200), budgetProbeNodes(200)...),
+		A11yNode{}, A11yNode{Ref: "a", Role: "b", Name: "c", Value: "d", Disabled: true, Focused: true, Hidden: true, Checked: CheckedTrue})
+	for _, format := range []string{"compact", "text", "json", "yaml"} {
+		cost, floor := nodeCost(format), cheapestNodeCost(format)
+		for _, n := range nodes {
+			if c := cost(n); c < floor {
+				t.Fatalf("%s: node %+v costs %d, below the floor %d", format, n, c, floor)
+			}
+		}
+	}
+}
+
+func keptRefs(nodes []A11yNode) []string {
+	refs := make([]string, len(nodes))
+	for i, n := range nodes {
+		refs[i] = n.Ref
+	}
+	return refs
+}
+
+func BenchmarkTruncateToTokens(b *testing.B) {
+	nodes := make([]A11yNode, 10000)
+	for i := range nodes {
+		nodes[i] = A11yNode{Ref: "e" + strconv.Itoa(i), Role: "link", Name: "Result link number " + strconv.Itoa(i), Depth: 1}
+	}
+	for _, format := range []string{"yaml", "json", "compact"} {
+		b.Run(format, func(b *testing.B) {
+			for b.Loop() {
+				TruncateToTokens(nodes, 200, format)
+			}
+		})
 	}
 }
