@@ -213,11 +213,14 @@ func (h *Handlers) errorWithCrashContext(w http.ResponseWriter, status int, err 
 		message = err.Error()
 	}
 	annotated, details := h.annotateBrowserCrash(message, nil)
-	if len(details) == 0 {
+	switch {
+	case len(details) > 0:
+		httpx.ErrorCode(w, status, "browser_crashed", annotated, false, details)
+	case status == http.StatusNotFound && isSelectorMiss(err):
+		httpx.ErrorCode(w, status, CodeElementNotFound, message, false, nil)
+	default:
 		httpx.Error(w, status, err)
-		return
 	}
-	httpx.ErrorCode(w, status, "browser_crashed", annotated, false, details)
 }
 
 // errorCodeWithCrashContext is httpx.ErrorCode plus the crash annotation. The

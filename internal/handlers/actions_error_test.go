@@ -162,3 +162,29 @@ func TestDialogBlockedSaysWhetherTheActionRan(t *testing.T) {
 		})
 	}
 }
+
+func TestActionSelectorMissAnswersElementNotFound(t *testing.T) {
+	h := newElementStateHandlers(t)
+	for _, body := range []string{
+		`{"tabId":"tab-state","kind":"click","selector":"#missing"}`,
+		`{"tabId":"tab-state","kind":"hover","selector":"#missing"}`,
+		`{"tabId":"tab-state","kind":"fill","selector":"#missing","value":"x"}`,
+		`{"tabId":"tab-state","kind":"select","selector":"#missing","value":"x"}`,
+		`{"tabId":"tab-state","kind":"check","selector":"#missing"}`,
+		`{"tabId":"tab-state","kind":"click","selector":"xpath://section"}`,
+		`{"tabId":"tab-state","kind":"click","selector":"text:no such words"}`,
+	} {
+		status, failure := postElementStateAction(t, h, body)
+		if status != http.StatusNotFound || failure.Code != "element_not_found" {
+			t.Errorf("%s = %d %+v, want 404 element_not_found", body, status, failure)
+		}
+	}
+}
+
+func TestActionRefMissKeepsRefNotFound(t *testing.T) {
+	h := newElementStateHandlers(t)
+	status, failure := postElementStateAction(t, h, `{"tabId":"tab-state","kind":"click","selector":"e999"}`)
+	if status != http.StatusNotFound || failure.Code != "ref_not_found" {
+		t.Fatalf("ref miss = %d %+v, want 404 ref_not_found", status, failure)
+	}
+}

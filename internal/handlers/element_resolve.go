@@ -60,7 +60,7 @@ func selectorFailureStatus(err error) int {
 		return http.StatusOK
 	case errors.Is(err, ErrSemanticMatcherUnavailable):
 		return http.StatusNotImplemented
-	case errors.Is(err, ErrElementNotFound), errors.Is(err, bridge.ErrSelectorNoMatch):
+	case isSelectorMiss(err):
 		return http.StatusNotFound
 	case errors.Is(err, bridge.ErrSelectorOutsideScope):
 		return http.StatusBadRequest
@@ -69,6 +69,10 @@ func selectorFailureStatus(err error) int {
 	default:
 		return http.StatusInternalServerError
 	}
+}
+
+func isSelectorMiss(err error) bool {
+	return errors.Is(err, ErrElementNotFound) || errors.Is(err, bridge.ErrSelectorNoMatch)
 }
 
 // CodeElementNotFound is the machine-readable name for the one condition this card
