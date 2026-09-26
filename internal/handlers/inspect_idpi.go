@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"unicode"
@@ -211,11 +212,13 @@ func jsonStringValues(body []byte) string {
 }
 
 func isAbsoluteURL(v string) bool {
-	scheme, rest, ok := strings.Cut(v, "://")
-	if !ok || rest == "" || strings.IndexFunc(v, unicode.IsSpace) >= 0 {
-		return false
+	for i := 0; i < len(v); i++ {
+		if v[i] < 0x21 || v[i] > 0x7e {
+			return false
+		}
 	}
-	return scheme == "http" || scheme == "https"
+	parsed, err := url.Parse(v)
+	return err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Host != ""
 }
 
 func isBrowserConsumedScriptType(scriptType string) bool {
