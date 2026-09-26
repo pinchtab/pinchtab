@@ -168,7 +168,13 @@ What you can do:
 - change local dashboard preferences such as monitoring and screencast settings
 - load backend config from `GET /api/config`
 - save backend config through `PUT /api/config`
-- see whether a restart is required for server-level changes
+- see whether a restart is required, and of what: `restartReasons` names each section
+
+A saved change is reported in one of three ways:
+
+- applied live: the server publishes it and no reason is listed
+- needs a server restart: the listener, state stores, security policy, profile storage, routing strategy, restart policy or agent sessions are assembled when the server boots
+- needs an instance restart: browser settings, browser providers, instance defaults, the auto-solver and timeouts are read by each bridge instance once, when it launches. The server applies the save and instances launched afterwards get it, but every instance already running keeps the old value until it is restarted, and the reason says so
 
 The Security section now includes:
 

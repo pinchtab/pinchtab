@@ -46,8 +46,8 @@ func TestSavingOneTimeoutLeavesTheSecurityPostureByteIdentical(t *testing.T) {
 		t.Errorf("saving a timeout changed the reported security posture\nbefore: %+v\nafter:  %+v", before, after)
 	}
 	env := decodeConfigEnvelope(t, putRes)
-	if env.RestartRequired || len(env.RestartReasons) != 0 {
-		t.Errorf("a save that changed no security field reports restartRequired=%v reasons=%v", env.RestartRequired, env.RestartReasons)
+	if containsString(env.RestartReasons, "Security policy") {
+		t.Errorf("a save that changed no security field reports a security restart: reasons=%v", env.RestartReasons)
 	}
 	if env.Config.Timeouts.ActionSec != 45 {
 		t.Errorf("the one field the caller changed did not land: %+v", env.Config.Timeouts)
