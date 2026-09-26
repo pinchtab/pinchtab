@@ -850,23 +850,24 @@ func TestHandleTextResolvesASemanticSelectorLikeBox(t *testing.T) {
 	h.Matcher = namedMatcher{name: "Delete account", score: 0.4}
 	box := httptest.NewRecorder()
 	h.HandleGetBox(box, httptest.NewRequest(http.MethodGet, "/box?tabId=tab-semantic&selector="+url.QueryEscape("find:cancel button"), nil))
-	code, body := read()
-	if code != box.Code {
-		t.Fatalf("low-confidence find: text = %d %s, box = %d %s, want the same answer", code, body, box.Code, box.Body.String())
+	if box.Code != http.StatusOK || !strings.Contains(box.Body.String(), `"ref":"`) {
+		t.Fatalf("low-confidence find on /box = %d %s, want 200 with the best match", box.Code, box.Body.String())
 	}
-	if code == http.StatusNotFound && !strings.Contains(body, CodeElementNotFound) {
-		t.Fatalf("low-confidence find = %d %s, want element_not_found", code, body)
+	if code, body := read(); code != http.StatusOK || !strings.Contains(body, `"text":"Delete account"`) {
+		t.Fatalf("low-confidence find on /text = %d %s, want 200 with the best match's text like /box", code, body)
 	}
 }
 
 func TestOnlyTheScopedResolversCallTheBridgeSelectorResolver(t *testing.T) {
 	allowed := map[string]bool{"action_selector_resolution.go": true, "frame.go": true}
 	pkg := srccensus.Load(t, ".", handlersSourceFileFloor)
+	sites := pkg.CallsAllowingNone("bridge.ResolveUnifiedSelector")
 	for _, callee := range []string{"bridge.ResolveUnifiedSelectorInFrame", "bridge.ResolveUnifiedSelectorWithinNode"} {
-		for _, site := range pkg.Calls(t, callee) {
-			if !allowed[site.File] {
-				t.Errorf("%s resolves a selector without the semantic step: %s", site.File, site)
-			}
+		sites = append(sites, pkg.Calls(t, callee)...)
+	}
+	for _, site := range sites {
+		if !allowed[site.File] {
+			t.Errorf("%s resolves a selector without the semantic step: %s", site.File, site)
 		}
 	}
 }

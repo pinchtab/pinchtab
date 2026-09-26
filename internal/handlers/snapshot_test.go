@@ -103,6 +103,13 @@ func TestHandleSnapshotScopesASemanticSelectorInsideTheDialog(t *testing.T) {
 		t.Fatalf("snapshot did not scope to the dialog's match: %s", body)
 	}
 
+	h.Matcher = namedMatcher{name: "Cancel", score: 0.4}
+	w = httptest.NewRecorder()
+	h.HandleSnapshot(w, httptest.NewRequest(http.MethodGet, "/snapshot?tabId=tab-dialog&selector="+url.QueryEscape("find:cancel button"), nil))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Cancel") {
+		t.Fatalf("low-confidence match inside the dialog = %d %s, want 200 with the best match like an unscoped read", w.Code, w.Body.String())
+	}
+
 	h.Matcher = namedMatcher{name: "Background only", score: 0.9}
 	w = httptest.NewRecorder()
 	h.HandleSnapshot(w, httptest.NewRequest(http.MethodGet, "/snapshot?tabId=tab-dialog&selector="+url.QueryEscape("find:background text"), nil))

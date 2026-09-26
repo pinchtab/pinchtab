@@ -137,7 +137,7 @@ func (h *Handlers) resolveSelectorNodeIDWithinNode(ctx context.Context, tabID, r
 	}
 	sel := selector.Parse(raw)
 	req := bridge.ActionRequest{}
-	if _, handled, err := h.resolveSemanticActionTarget(ctx, tabID, h.selectorFrameID(tabID), scopeBackendNodeID, sel, &req); handled {
+	if _, handled, err := h.resolveSemanticTarget(ctx, tabID, h.selectorFrameID(tabID), scopeBackendNodeID, sel, &req); handled {
 		return req.NodeID, err
 	}
 	return bridge.ResolveUnifiedSelectorWithinNode(ctx, sel, h.Bridge.GetRefCache(tabID), scopeBackendNodeID)
