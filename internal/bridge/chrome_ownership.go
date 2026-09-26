@@ -51,12 +51,15 @@ func (p osProcess) hasArgPrefix(prefix string) bool {
 	return strings.Contains(p.CommandLine, prefix)
 }
 
-func (p osProcess) isPinchtab() bool {
-	commandLine := p.CommandLine
+func (p osProcess) commandLine() string {
 	if p.Args != nil {
-		commandLine = strings.Join(p.Args, " ")
+		return strings.Join(p.Args, " ")
 	}
-	return strings.Contains(strings.ToLower(commandLine), "pinchtab")
+	return p.CommandLine
+}
+
+func (p osProcess) isPinchtab() bool {
+	return strings.Contains(strings.ToLower(p.commandLine()), "pinchtab")
 }
 
 func (p osProcess) isBrowserMain() bool {

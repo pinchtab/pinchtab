@@ -5,8 +5,6 @@ package bridge
 import (
 	"errors"
 	"fmt"
-	"os/exec"
-	"strings"
 	"syscall"
 	"time"
 )
@@ -49,11 +47,14 @@ func isPinchTabProcess(pid int) bool {
 	if pid <= 0 {
 		return false
 	}
-	cmd := exec.Command("ps", "-p", fmt.Sprintf("%d", pid), "-o", "args=") // #nosec G204 -- pid is an int, not user-controlled string
-	out, err := cmd.Output()
-	if err != nil {
-		return false
+	table := processTableFunc()
+	if len(table) == 0 {
+		return true
 	}
-	line := strings.ToLower(string(out))
-	return strings.Contains(line, "pinchtab")
+	for _, p := range table {
+		if p.PID == pid {
+			return p.isPinchtab()
+		}
+	}
+	return false
 }
