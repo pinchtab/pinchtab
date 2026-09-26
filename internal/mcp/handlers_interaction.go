@@ -176,82 +176,8 @@ func handleAction(c *Client, kind string) func(context.Context, mcp.CallToolRequ
 			if refusal != nil {
 				return refusal, nil
 			}
-			pixels, hasPixels := optInt(r, "pixels")
-			deltaX, hasDeltaX := optInt(r, "deltaX")
-			deltaY, hasDeltaY := optInt(r, "deltaY")
-
-			direction := strings.ToLower(optTrimmedString(r, "direction"))
-			steps, hasSteps := optInt(r, "steps")
-			if !hasSteps || steps < 1 {
-				steps = 1
-			}
-
-			// A direction keyword is an INTENT, so it reads its vocabulary and its
-			// magnitude from the one owner both surfaces share and routes to the same
-			// `scroll` action the CLI's keyword does. It used to carry its own switch
-			// (down and up only, no horizontal) and its own bare 120 — a wheel notch,
-			// which is a device unit: "down" moved a sixth of what the CLI moved, took
-			// six round trips to bring the next content into view, and said so nowhere.
-			if direction != "" {
-				resolved, ok := scroll.DirectionFor(direction)
-				if !ok {
-					return mcp.NewToolResultError(fmt.Sprintf("direction must be one of %s", strings.Join(scroll.DirectionKeywords(), ", "))), nil
-				}
-				// Two magnitudes and no rule that picks between them. The keyword used to be
-				// dropped here without a word, which is the silent reinterpretation this tool
-				// is being fixed to stop — so it is refused instead, naming both spellings.
-				if hasDeltaX || hasDeltaY {
-					return mcp.NewToolResultError(fmt.Sprintf(
-						"direction and deltaX/deltaY each set a scroll magnitude; send one — direction for a %s step, or an explicit delta for a precise wheel move",
-						scrollStepDescription)), nil
-				}
-				// Presence, not truthiness. hasPixels already says the caller supplied a
-				// magnitude, and re-testing it for non-zero threw that away: a computed
-				// pixels:0 fell through to the keyword step and scrolled a full step in the
-				// direction the caller named, from a caller asking for no movement. Honouring
-				// the zero routes it into the shared zero-delta resolver, which already
-				// refuses it for every other spelling — so the rule keeps one owner and this
-				// caller stops being the one that never reaches it.
-				distance := resolved.Delta * steps
-				if hasPixels {
-					magnitude := pixels
-					if magnitude < 0 {
-						magnitude = -magnitude
-					}
-					distance = magnitude * steps
-					if resolved.Delta < 0 {
-						distance = -distance
-					}
-				}
-				// An element target means the caller is aiming the keyword INSIDE something —
-				// an inner scrollable container — so it rides the wheel at that element, the
-				// same routing an explicit magnitude gets. Posting it as a page scroll instead
-				// reaches actionScroll, which short-circuits on a target into scroll-into-view
-				// and discards the direction, the distance and the sign while still answering
-				// scrolled:true. A coordinate target needs no such move: actionScroll honours
-				// x/y and the delta together.
-				if hasSelector || hasNodeID {
-					payload["kind"] = "mouse-wheel"
-				}
-				// scrollX/scrollY is the wheel's legacy spelling, so the axis mapping stays
-				// owned by the direction table on both routes.
-				payload[resolved.Axis] = distance
-				break
-			}
-
-			useWheel := hasXY || hasDeltaX || hasDeltaY || (hasSelector && hasPixels)
-			if useWheel {
-				payload["kind"] = "mouse-wheel"
-				if hasDeltaX {
-					payload["deltaX"] = deltaX
-				}
-				if hasDeltaY {
-					payload["deltaY"] = deltaY
-				} else if hasPixels {
-					payload["deltaY"] = pixels
-				}
-			} else if hasPixels {
-				payload["scrollY"] = pixels
+			if refusal := applyScrollArgs(r, payload, hasXY, hasSelector, hasNodeID); refusal != nil {
+				return refusal, nil
 			}
 
 		case "scrollintoview":
@@ -335,3 +261,84 @@ func handleKeyboard(c *Client) func(context.Context, mcp.CallToolRequest) (*mcp.
 // argument, so a snap sent to hover or scroll must not silently change what the
 // tool returns.
 var snapSupportedKinds = map[string]bool{"click": true, "fill": true, "select": true}
+
+type scrollArgs struct {
+	direction                       string
+	pixels, deltaX, deltaY, steps   int
+	hasPixels, hasDeltaX, hasDeltaY bool
+}
+
+func readScrollArgs(r mcp.CallToolRequest) scrollArgs {
+	var a scrollArgs
+	a.direction = strings.ToLower(optTrimmedString(r, "direction"))
+	a.pixels, a.hasPixels = optInt(r, "pixels")
+	a.deltaX, a.hasDeltaX = optInt(r, "deltaX")
+	a.deltaY, a.hasDeltaY = optInt(r, "deltaY")
+	steps, hasSteps := optInt(r, "steps")
+	if !hasSteps || steps < 1 {
+		steps = 1
+	}
+	a.steps = steps
+	return a
+}
+
+func applyScrollArgs(r mcp.CallToolRequest, payload map[string]any, hasXY, hasSelector, hasNodeID bool) *mcp.CallToolResult {
+	args := readScrollArgs(r)
+	if args.direction != "" {
+		return applyKeywordScroll(args, payload, hasSelector || hasNodeID)
+	}
+	applyExplicitScroll(args, payload, hasXY, hasSelector)
+	return nil
+}
+
+// A keyword aimed at an element rides the wheel at that element: posted as a page
+// scroll, actionScroll would scroll the target into view and drop the distance.
+func applyKeywordScroll(args scrollArgs, payload map[string]any, hasElementTarget bool) *mcp.CallToolResult {
+	resolved, ok := scroll.DirectionFor(args.direction)
+	if !ok {
+		return mcp.NewToolResultError(fmt.Sprintf("direction must be one of %s", strings.Join(scroll.DirectionKeywords(), ", ")))
+	}
+	if args.hasDeltaX || args.hasDeltaY {
+		return mcp.NewToolResultError(fmt.Sprintf(
+			"direction and deltaX/deltaY each set a scroll magnitude; send one — direction for a %s step, or an explicit delta for a precise wheel move",
+			scrollStepDescription))
+	}
+	if hasElementTarget {
+		payload["kind"] = "mouse-wheel"
+	}
+	payload[resolved.Axis] = keywordScrollDistance(resolved, args)
+	return nil
+}
+
+func keywordScrollDistance(resolved scroll.Direction, args scrollArgs) int {
+	if !args.hasPixels {
+		return resolved.Delta * args.steps
+	}
+	distance := args.pixels * args.steps
+	if distance < 0 {
+		distance = -distance
+	}
+	if resolved.Delta < 0 {
+		return -distance
+	}
+	return distance
+}
+
+func applyExplicitScroll(args scrollArgs, payload map[string]any, hasXY, hasSelector bool) {
+	useWheel := hasXY || args.hasDeltaX || args.hasDeltaY || (hasSelector && args.hasPixels)
+	if !useWheel {
+		if args.hasPixels {
+			payload["scrollY"] = args.pixels
+		}
+		return
+	}
+	payload["kind"] = "mouse-wheel"
+	if args.hasDeltaX {
+		payload["deltaX"] = args.deltaX
+	}
+	if args.hasDeltaY {
+		payload["deltaY"] = args.deltaY
+	} else if args.hasPixels {
+		payload["deltaY"] = args.pixels
+	}
+}
