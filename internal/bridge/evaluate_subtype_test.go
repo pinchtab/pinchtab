@@ -48,12 +48,12 @@ func TestEvaluateSubtypeDetectsPromiseAgainstRealChrome(t *testing.T) {
 
 	t.Run("un-awaited promise reports the subtype and still decodes to {}", func(t *testing.T) {
 		var result any
-		subtype, err := b.EvaluateSubtype(ctx, "Promise.resolve(42)", &result, EvalOpts{})
+		detail, err := b.EvaluateDetail(ctx, "Promise.resolve(42)", &result, EvalOpts{})
 		if err != nil {
-			t.Fatalf("EvaluateSubtype: %v", err)
+			t.Fatalf("EvaluateDetail: %v", err)
 		}
-		if subtype != "promise" {
-			t.Fatalf("subtype = %q, want promise; the hint can never fire without it", subtype)
+		if detail.Subtype != "promise" {
+			t.Fatalf("subtype = %q, want promise; the hint can never fire without it", detail.Subtype)
 		}
 		if m, ok := result.(map[string]any); !ok || len(m) != 0 {
 			t.Errorf("result = %#v, want the empty object the prior path returned", result)
@@ -62,12 +62,12 @@ func TestEvaluateSubtypeDetectsPromiseAgainstRealChrome(t *testing.T) {
 
 	t.Run("plain object decodes with no promise subtype", func(t *testing.T) {
 		var result any
-		subtype, err := b.EvaluateSubtype(ctx, "({a:1})", &result, EvalOpts{})
+		detail, err := b.EvaluateDetail(ctx, "({a:1})", &result, EvalOpts{})
 		if err != nil {
-			t.Fatalf("EvaluateSubtype: %v", err)
+			t.Fatalf("EvaluateDetail: %v", err)
 		}
-		if subtype == "promise" {
-			t.Errorf("a plain object reported subtype promise: %q", subtype)
+		if detail.Subtype == "promise" {
+			t.Errorf("a plain object reported subtype promise: %q", detail.Subtype)
 		}
 		m, ok := result.(map[string]any)
 		if !ok || m["a"] != float64(1) {
@@ -77,12 +77,12 @@ func TestEvaluateSubtypeDetectsPromiseAgainstRealChrome(t *testing.T) {
 
 	t.Run("primitive is unaffected", func(t *testing.T) {
 		var result any
-		subtype, err := b.EvaluateSubtype(ctx, "42", &result, EvalOpts{})
+		detail, err := b.EvaluateDetail(ctx, "42", &result, EvalOpts{})
 		if err != nil {
-			t.Fatalf("EvaluateSubtype: %v", err)
+			t.Fatalf("EvaluateDetail: %v", err)
 		}
-		if subtype == "promise" {
-			t.Errorf("a number reported subtype promise: %q", subtype)
+		if detail.Subtype == "promise" {
+			t.Errorf("a number reported subtype promise: %q", detail.Subtype)
 		}
 		if result != float64(42) {
 			t.Errorf("result = %#v, want 42", result)
@@ -91,12 +91,12 @@ func TestEvaluateSubtypeDetectsPromiseAgainstRealChrome(t *testing.T) {
 
 	t.Run("await-promise resolves the value", func(t *testing.T) {
 		var result any
-		subtype, err := b.EvaluateSubtype(ctx, "Promise.resolve(42)", &result, EvalOpts{AwaitPromise: true})
+		detail, err := b.EvaluateDetail(ctx, "Promise.resolve(42)", &result, EvalOpts{AwaitPromise: true})
 		if err != nil {
-			t.Fatalf("EvaluateSubtype: %v", err)
+			t.Fatalf("EvaluateDetail: %v", err)
 		}
-		if subtype == "promise" {
-			t.Errorf("an awaited promise still reported subtype promise: %q", subtype)
+		if detail.Subtype == "promise" {
+			t.Errorf("an awaited promise still reported subtype promise: %q", detail.Subtype)
 		}
 		if result != float64(42) {
 			t.Errorf("awaited result = %#v, want 42", result)

@@ -30,7 +30,9 @@ func Evaluate(client *http.Client, base, token string, args []string, cmd *cobra
 
 	// Terse: scalar verbatim, object/array as compact JSON
 	result := apiclient.DoPostQuiet(client, base, token, path, body)
-	if val, ok := result["result"]; ok {
+	if result["type"] == "undefined" {
+		fmt.Println("undefined")
+	} else if val, ok := result["result"]; ok {
 		switch v := val.(type) {
 		case string:
 			fmt.Println(v)
