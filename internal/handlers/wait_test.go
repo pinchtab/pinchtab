@@ -576,3 +576,45 @@ func TestWaitRouteRegistered(t *testing.T) {
 func intPtr(v int) *int {
 	return &v
 }
+
+func TestWaitRefusesAFnThatDoesNotParseOnTheFirstPoll(t *testing.T) {
+	h := newElementStateHandlers(t)
+	h.Config.AllowEvaluate = true
+	start := time.Now()
+	rec := postWait(t, h, `{"tabId":"tab-state","fn":"(","timeout":5000}`)
+	var body elementStateFailureBody
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	if rec.Code != http.StatusBadRequest || body.Code != "invalid_fn" || !strings.Contains(body.Error, "SyntaxError") {
+		t.Fatalf("fn ( = %d %s, want 400 invalid_fn carrying the SyntaxError", rec.Code, rec.Body.String())
+	}
+	if time.Since(start) > 2*time.Second {
+		t.Fatal("an unparsable fn waited out the timeout instead of failing on the first poll")
+	}
+}
+
+func TestWaitOnAThrowingFnTimesOutWithTheLastError(t *testing.T) {
+	h := newElementStateHandlers(t)
+	h.Config.AllowEvaluate = true
+	rec := postWait(t, h, `{"tabId":"tab-state","fn":"null.x","timeout":300}`)
+	var resp waitResponse
+	_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+	if rec.Code != http.StatusOK || resp.Waited || !strings.HasPrefix(resp.LastError, "TypeError: Cannot read properties of null") {
+		t.Fatalf("fn null.x = %d %s, want a timeout carrying the TypeError as lastError", rec.Code, rec.Body.String())
+	}
+}
+
+func TestWaitOnAFalsyFnTimesOutWithoutALastError(t *testing.T) {
+	h := newElementStateHandlers(t)
+	h.Config.AllowEvaluate = true
+	for _, tc := range []struct {
+		fn     string
+		waited bool
+	}{{"0", false}, {"document.title === 'nope'", false}, {"document.readyState === 'complete'", true}} {
+		rec := postWait(t, h, `{"tabId":"tab-state","fn":`+jsonStr(tc.fn)+`,"timeout":300}`)
+		var resp waitResponse
+		_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+		if rec.Code != http.StatusOK || resp.Waited != tc.waited || resp.LastError != "" || (!tc.waited && !strings.HasPrefix(resp.Error, "timeout after")) {
+			t.Fatalf("fn %s = %d %s, want waited=%v without lastError", tc.fn, rec.Code, rec.Body.String(), tc.waited)
+		}
+	}
+}

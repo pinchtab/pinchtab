@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/chromedp/cdproto/runtime"
 	"github.com/pinchtab/pinchtab/internal/activity"
 	"github.com/pinchtab/pinchtab/internal/bridge"
 	"github.com/pinchtab/pinchtab/internal/httpx"
@@ -44,10 +45,11 @@ type waitRequest struct {
 
 // waitResponse is the JSON response for wait endpoints.
 type waitResponse struct {
-	Waited  bool   `json:"waited"`
-	Elapsed int64  `json:"elapsed"`
-	Match   string `json:"match,omitempty"`
-	Error   string `json:"error,omitempty"`
+	Waited    bool   `json:"waited"`
+	Elapsed   int64  `json:"elapsed"`
+	Match     string `json:"match,omitempty"`
+	Error     string `json:"error,omitempty"`
+	LastError string `json:"lastError,omitempty"`
 }
 
 func (wr *waitRequest) conditions() []string {
@@ -225,9 +227,11 @@ func (h *Handlers) handleWaitCore(w http.ResponseWriter, r *http.Request, req wa
 			return
 		}
 	case "fn":
-		js = fmt.Sprintf(`!!(function(){try{return %s}catch(e){return false}})()`, req.Fn)
+		js = fnProbeJS(req.Fn)
 		matchLabel = "fn"
 	}
+
+	var lastFnError string
 
 	err := pollUntil(tCtx, pollInterval, func() (bool, error) {
 		if mode == "url" {
@@ -240,12 +244,19 @@ func (h *Handlers) handleWaitCore(w http.ResponseWriter, r *http.Request, req wa
 		if mode == "selector" {
 			return h.probeWaitSelector(tCtx, js)
 		}
+		if mode == "fn" {
+			return h.probeWaitFn(tCtx, js, &lastFnError)
+		}
 		var result bool
 		evalErr := h.Bridge.Evaluate(tCtx, js, &result, bridge.EvalOpts{})
 		return evalErr == nil && result, nil
 	})
 	if errors.Is(err, bridge.ErrInvalidSelector) {
 		respondSelectorFailure(w, err)
+		return
+	}
+	if errors.Is(err, errInvalidWaitFn) {
+		httpx.ErrorCode(w, 400, "invalid_fn", err.Error(), false, nil)
 		return
 	}
 	if err == nil {
@@ -258,9 +269,10 @@ func (h *Handlers) handleWaitCore(w http.ResponseWriter, r *http.Request, req wa
 	}
 	elapsed := time.Since(start).Milliseconds()
 	httpx.JSON(w, 200, waitResponse{
-		Waited:  false,
-		Elapsed: elapsed,
-		Error:   fmt.Sprintf("timeout after %dms waiting for %s", elapsed, mode),
+		Waited:    false,
+		Elapsed:   elapsed,
+		Error:     fmt.Sprintf("timeout after %dms waiting for %s", elapsed, mode),
+		LastError: lastFnError,
 	})
 }
 
@@ -368,6 +380,37 @@ func (h *Handlers) probeWaitSelector(ctx context.Context, js string) (bool, erro
 	}
 	if probe.Invalid != "" {
 		return false, fmt.Errorf("%w: %s", bridge.ErrInvalidSelector, probe.Invalid)
+	}
+	return probe.Matched, nil
+}
+
+var errInvalidWaitFn = errors.New("invalid fn")
+
+// A throw is caught in the page and reported as a value so the poll can keep
+// waiting on a page that is still loading; a fn that does not parse fails the
+// whole expression, which surfaces as a SyntaxError exception instead.
+func fnProbeJS(fn string) string {
+	return "(function(){var v;try{v=(function(){return " + fn + "})()}catch(e){return {thrown:String(e)}}return {matched:!!v}})()"
+}
+
+type waitFnProbe struct {
+	Matched bool   `json:"matched"`
+	Thrown  string `json:"thrown"`
+}
+
+func (h *Handlers) probeWaitFn(ctx context.Context, js string, lastError *string) (bool, error) {
+	var probe waitFnProbe
+	err := h.Bridge.Evaluate(ctx, js, &probe, bridge.EvalOpts{})
+	var exc *runtime.ExceptionDetails
+	if errors.As(err, &exc) && exc.Exception != nil && exc.Exception.ClassName == "SyntaxError" {
+		message, _, _ := strings.Cut(exc.Exception.Description, "\n")
+		return false, fmt.Errorf("%w: %s", errInvalidWaitFn, message)
+	}
+	if err != nil {
+		return false, nil
+	}
+	if probe.Thrown != "" {
+		*lastError = probe.Thrown
 	}
 	return probe.Matched, nil
 }
