@@ -278,6 +278,7 @@ func TestHTMLInspectInjectionStillWarnsWhereverAReaderSeesIt(t *testing.T) {
 		"json-ld value":                 jsonLDDescription(instruction),
 		"json-ld value behind a url":    jsonLDDescription("https://acme.example/ " + instruction),
 		"json-ld value behind a scheme": jsonLDDescription("note://" + instruction),
+		"json-ld value spaced by no-break spaces behind a url": jsonLDDescription(strings.ReplaceAll("https://acme.example/ "+instruction, " ", "\u00a0")),
 	}
 	for name, markup := range carriers {
 		if warning := htmlInspectWarning(t, markup); warning == "" {

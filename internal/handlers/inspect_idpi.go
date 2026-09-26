@@ -212,7 +212,7 @@ func jsonStringValues(body []byte) string {
 
 func isAbsoluteURL(v string) bool {
 	scheme, rest, ok := strings.Cut(v, "://")
-	if !ok || rest == "" || strings.ContainsAny(v, " \t\r\n") {
+	if !ok || rest == "" || strings.IndexFunc(v, unicode.IsSpace) >= 0 {
 		return false
 	}
 	return scheme == "http" || scheme == "https"
