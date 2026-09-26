@@ -28,11 +28,11 @@ High-impact capabilities are **disabled by default** and require explicit config
 | Capability | Default | Config Key |
 |---|---|---|
 | JavaScript evaluation | **Disabled** | `security.allowEvaluate` |
-| File downloads | **Disabled** | `security.allowDownload` |
+| File downloads | **Disabled** | `security.allowDownload`; covers `/download` and downloads a page starts by itself (a click on a download link): off denies them in the browser, on saves them under `<stateDir>/downloads` and cancels hosts outside `security.downloadAllowedDomains`. Not covered: an attached CDP browser and tabs in a caller-supplied browser context |
 | File uploads | **Disabled** | `security.allowUpload` |
 | Network interception | **Disabled** | `security.allowNetworkIntercept` |
 | `file://` navigation | **Disabled** | `security.allowFileScheme`; grants read access to local files the server can read, and `file://` has no host so it is **not** constrained by `allowedDomains` or the SSRF guard — enable only on trusted, single-tenant hosts |
-| Navigation domains | **Unrestricted** unless set | `security.allowedDomains`; the first-run wizard's Guard UP choice sets a local-only list |
+| Navigation domains | **Unrestricted** unless set | `security.allowedDomains`; `pinchtab security up` and the first-run wizard's Guard UP choice set a local-only list |
 | Cookie access | **Disabled** | `security.allowCookies`; use only when task requires it; do not log or expose session tokens |
 
 Agents reusing authenticated browser sessions should use dedicated low-privilege profiles and confirm with the user before performing account-changing actions.
