@@ -1155,7 +1155,7 @@ Problem Details is currently used for selected precondition and capability failu
 
 Additional endpoints may be migrated over time. Clients should tolerate both error content types and branch on `Content-Type` when parsing failures.
 
-A JSON request body is capped at 1 MiB on every route. A body over the cap is refused with `413` and a `decode:` message; a body that is not valid JSON is a `400`.
+A JSON request body to the browser and tab API is capped at 1 MiB; `POST /upload` has its own cap, `upload.maxRequestBytes`. A body over its cap is refused with `413`; a body that is not valid JSON is a `400`.
 
 ### Refusal guidance: `details.hint` and `details.remedy`
 

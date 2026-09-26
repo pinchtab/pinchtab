@@ -148,7 +148,38 @@ func TestDecodeJSONBodyAnswersAnOversizedBodyWith413(t *testing.T) {
 	}
 }
 
+func answersADecodeFailureWithALiteral400(call *ast.CallExpr) bool {
+	if len(call.Args) < 3 || !isBadRequestStatus(call.Args[1]) {
+		return false
+	}
+	found := false
+	for _, arg := range call.Args[2:] {
+		ast.Inspect(arg, func(n ast.Node) bool {
+			if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING &&
+				(strings.Contains(lit.Value, "decode: %") || strings.Contains(lit.Value, "invalid JSON body: %")) {
+				found = true
+			}
+			return true
+		})
+	}
+	return found
+}
+
 func TestNoHandlerAnswersADecodeFailureWithALiteral400(t *testing.T) {
+	for _, probe := range []string{
+		`httpx.Error(w, 400, fmt.Errorf("decode: %w", err))`,
+		`httpx.Error(w, http.StatusBadRequest, fmt.Errorf("invalid JSON body: %w", err))`,
+		`httpx.ErrorCode(w, 400, "bad_request", fmt.Sprintf("decode: %v", err), false, nil)`,
+	} {
+		call, err := parser.ParseExpr(probe)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !answersADecodeFailureWithALiteral400(call.(*ast.CallExpr)) {
+			t.Fatalf("the census does not recognise %s", probe)
+		}
+	}
+
 	var offenders []string
 	for _, source := range srccensus.Tree(t, ".", handlersSourceFileFloor) {
 		file, err := parser.ParseFile(token.NewFileSet(), source.Name, source.Text, 0)
@@ -156,17 +187,8 @@ func TestNoHandlerAnswersADecodeFailureWithALiteral400(t *testing.T) {
 			t.Fatal(err)
 		}
 		ast.Inspect(file, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok || len(call.Args) < 3 || !isBadRequestStatus(call.Args[1]) {
-				return true
-			}
-			for _, arg := range call.Args[2:] {
-				ast.Inspect(arg, func(n ast.Node) bool {
-					if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING && strings.Contains(lit.Value, "decode: %") {
-						offenders = append(offenders, source.Name)
-					}
-					return true
-				})
+			if call, ok := n.(*ast.CallExpr); ok && answersADecodeFailureWithALiteral400(call) {
+				offenders = append(offenders, source.Name)
 			}
 			return true
 		})
