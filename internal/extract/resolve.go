@@ -174,14 +174,14 @@ func resolveField(prop Property, v view, opts Options) (FieldResult, any, bool) 
 	}
 
 	if isLabel(node, prop.Name) {
-		values := v.valueSiblings(v.labelSubject(node), prop.Name)
+		values := v.valueSiblings(node, prop.Name)
 		if len(values) == 0 {
 			fr.Reason = reasonLabelOnly
 			return fr, nil, false
 		}
-		node = values[0]
+		node = v.nodes[values[0]]
 		fr.Ref = node.Ref
-		value, source, ok := coerce(prop.Type, node, joinedRaw(values), sourceText)
+		value, source, ok := coerce(prop.Type, node, v.joinedText(values), sourceText)
 		return finishField(fr, prop.Type, value, source, ok)
 	}
 
@@ -233,10 +233,7 @@ func (v view) labelSubject(node observe.A11yNode) observe.A11yNode {
 
 func (v view) wrapsLabel(parent, child int) bool {
 	p := v.nodes[parent]
-	if p.Role == "listitem" {
-		return false
-	}
-	return isLabel(p, "") || sameText(p, v.nodes[child])
+	return p.Role != "listitem" && sameText(p, v.nodes[child])
 }
 
 func sameText(a, b observe.A11yNode) bool {
@@ -254,8 +251,13 @@ func (v view) parent(i int) (int, bool) {
 	return 0, false
 }
 
-func (v view) valueSiblings(label observe.A11yNode, field string) []observe.A11yNode {
-	var values []observe.A11yNode
+// A bare text label shares its row with its values (SKU: <b>AB-1</b> kg), so every
+// same-depth sibling up to the next label belongs to it. A label that is its own
+// block (<p>Color:</p>, <dt>) owns only the block that follows, or each dd after a dt.
+func (v view) valueSiblings(matched observe.A11yNode, field string) []int {
+	label := v.labelSubject(matched)
+	inline := label.Ref == matched.Ref && matched.Tag == ""
+	var values []int
 	for i := v.index[label.Ref] + 1; i < len(v.nodes); i++ {
 		n := v.nodes[i]
 		if n.Depth < label.Depth || (n.Depth == label.Depth && isLabel(n, field)) {
@@ -264,18 +266,43 @@ func (v view) valueSiblings(label observe.A11yNode, field string) []observe.A11y
 		if n.Depth != label.Depth {
 			continue
 		}
-		if raw, _ := rawValue(n); strings.TrimSpace(raw) != "" {
-			values = append(values, n)
+		if !inline && len(values) > 0 && (label.Tag != "dt" || n.Tag != "dd") {
+			break
+		}
+		if strings.TrimSpace(v.text(i)) != "" {
+			values = append(values, i)
 		}
 	}
 	return values
 }
 
-func joinedRaw(nodes []observe.A11yNode) string {
-	parts := make([]string, 0, len(nodes))
-	for _, n := range nodes {
-		raw, _ := rawValue(n)
+func (v view) text(i int) string {
+	if raw, _ := rawValue(v.nodes[i]); strings.TrimSpace(raw) != "" {
+		return raw
+	}
+	var parts []string
+	for j := i + 1; j < len(v.nodes) && v.nodes[j].Depth > v.nodes[i].Depth; j++ {
+		raw, _ := rawValue(v.nodes[j])
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
 		parts = append(parts, strings.TrimSpace(raw))
+		j = v.lastDescendant(j)
+	}
+	return strings.Join(parts, " ")
+}
+
+func (v view) lastDescendant(i int) int {
+	for i+1 < len(v.nodes) && v.nodes[i+1].Depth > v.nodes[i].Depth {
+		i++
+	}
+	return i
+}
+
+func (v view) joinedText(indexes []int) string {
+	parts := make([]string, 0, len(indexes))
+	for _, i := range indexes {
+		parts = append(parts, strings.TrimSpace(v.text(i)))
 	}
 	return strings.Join(parts, " ")
 }

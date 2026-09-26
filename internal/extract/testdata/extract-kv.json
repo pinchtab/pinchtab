@@ -1,5 +1,5 @@
 {
-  "url": "http://127.0.0.1:8765/extract-kv.html",
+  "url": "http://127.0.0.1:9978/extract-kv.html",
   "title": "Item AB-1",
   "nodes": [
     {
@@ -9,19 +9,19 @@
       "depth": 0,
       "focused": true,
       "nodeId": 5,
-      "frameId": "AEB8CA5EAD38AA659C17C2D90FCA22DE",
-      "frameUrl": "http://127.0.0.1:8765/extract-kv.html"
+      "frameId": "D21FF3C70D783106EE28B5B0FBA64318",
+      "frameUrl": "http://127.0.0.1:9978/extract-kv.html"
     },
     {
       "ref": "e1",
       "role": "main",
       "name": "",
       "depth": 3,
-      "text": "Item AB-1 SKU: AB-1 In stock: yes Weight: 2.5 kg Color blue Warranty:",
+      "text": "Item AB-1 SKU: AB-1 In stock: yes Weight: 2.5 kg Color blue Material cotton Finish: matte Ships in 3 days from our warehouse. Reviews Great product, would buy again. Warranty:",
       "tag": "main",
       "nodeId": 12,
-      "frameId": "AEB8CA5EAD38AA659C17C2D90FCA22DE",
-      "frameUrl": "http://127.0.0.1:8765/extract-kv.html"
+      "frameId": "D21FF3C70D783106EE28B5B0FBA64318",
+      "frameUrl": "http://127.0.0.1:9978/extract-kv.html"
     },
     {
       "ref": "e2",
@@ -31,17 +31,17 @@
       "text": "Item AB-1",
       "tag": "h1",
       "nodeId": 13,
-      "frameId": "AEB8CA5EAD38AA659C17C2D90FCA22DE",
-      "frameUrl": "http://127.0.0.1:8765/extract-kv.html"
+      "frameId": "D21FF3C70D783106EE28B5B0FBA64318",
+      "frameUrl": "http://127.0.0.1:9978/extract-kv.html"
     },
     {
       "ref": "e3",
       "role": "StaticText",
       "name": "Item AB-1",
       "depth": 5,
-      "nodeId": 24,
-      "frameId": "AEB8CA5EAD38AA659C17C2D90FCA22DE",
-      "frameUrl": "http://127.0.0.1:8765/extract-kv.html"
+      "nodeId": 32,
+      "frameId": "D21FF3C70D783106EE28B5B0FBA64318",
+      "frameUrl": "http://127.0.0.1:9978/extract-kv.html"
     },
     {
       "ref": "e4",
@@ -51,26 +51,26 @@
       "text": "SKU: AB-1",
       "tag": "p",
       "nodeId": 14,
-      "frameId": "AEB8CA5EAD38AA659C17C2D90FCA22DE",
-      "frameUrl": "http://127.0.0.1:8765/extract-kv.html"
+      "frameId": "D21FF3C70D783106EE28B5B0FBA64318",
+      "frameUrl": "http://127.0.0.1:9978/extract-kv.html"
     },
     {
       "ref": "e5",
       "role": "StaticText",
       "name": "SKU: ",
       "depth": 5,
-      "nodeId": 25,
-      "frameId": "AEB8CA5EAD38AA659C17C2D90FCA22DE",
-      "frameUrl": "http://127.0.0.1:8765/extract-kv.html"
+      "nodeId": 33,
+      "frameId": "D21FF3C70D783106EE28B5B0FBA64318",
+      "frameUrl": "http://127.0.0.1:9978/extract-kv.html"
     },
     {
       "ref": "e6",
       "role": "StaticText",
       "name": "AB-1",
       "depth": 5,
-      "nodeId": 26,
-      "frameId": "AEB8CA5EAD38AA659C17C2D90FCA22DE",
-      "frameUrl": "http://127.0.0.1:8765/extract-kv.html"
+      "nodeId": 34,
+      "frameId": "D21FF3C70D783106EE28B5B0FBA64318",
+      "frameUrl": "http://127.0.0.1:9978/extract-kv.html"
     },
     {
       "ref": "e7",
@@ -80,26 +80,26 @@
       "text": "In stock: yes",
       "tag": "p",
       "nodeId": 16,
-      "frameId": "AEB8CA5EAD38AA659C17C2D90FCA22DE",
-      "frameUrl": "http://127.0.0.1:8765/extract-kv.html"
+      "frameId": "D21FF3C70D783106EE28B5B0FBA64318",
+      "frameUrl": "http://127.0.0.1:9978/extract-kv.html"
     },
     {
       "ref": "e8",
       "role": "StaticText",
       "name": "In stock: ",
       "depth": 5,
-      "nodeId": 27,
-      "frameId": "AEB8CA5EAD38AA659C17C2D90FCA22DE",
-      "frameUrl": "http://127.0.0.1:8765/extract-kv.html"
+      "nodeId": 35,
+      "frameId": "D21FF3C70D783106EE28B5B0FBA64318",
+      "frameUrl": "http://127.0.0.1:9978/extract-kv.html"
     },
     {
       "ref": "e9",
       "role": "StaticText",
       "name": "yes",
       "depth": 5,
-      "nodeId": 28,
-      "frameId": "AEB8CA5EAD38AA659C17C2D90FCA22DE",
-      "frameUrl": "http://127.0.0.1:8765/extract-kv.html"
+      "nodeId": 36,
+      "frameId": "D21FF3C70D783106EE28B5B0FBA64318",
+      "frameUrl": "http://127.0.0.1:9978/extract-kv.html"
     },
     {
       "ref": "e10",
@@ -109,46 +109,46 @@
       "text": "Weight: 2.5 kg",
       "tag": "p",
       "nodeId": 18,
-      "frameId": "AEB8CA5EAD38AA659C17C2D90FCA22DE",
-      "frameUrl": "http://127.0.0.1:8765/extract-kv.html"
+      "frameId": "D21FF3C70D783106EE28B5B0FBA64318",
+      "frameUrl": "http://127.0.0.1:9978/extract-kv.html"
     },
     {
       "ref": "e11",
       "role": "StaticText",
       "name": "Weight: ",
       "depth": 5,
-      "nodeId": 29,
-      "frameId": "AEB8CA5EAD38AA659C17C2D90FCA22DE",
-      "frameUrl": "http://127.0.0.1:8765/extract-kv.html"
+      "nodeId": 37,
+      "frameId": "D21FF3C70D783106EE28B5B0FBA64318",
+      "frameUrl": "http://127.0.0.1:9978/extract-kv.html"
     },
     {
       "ref": "e12",
       "role": "StaticText",
       "name": "2.5",
       "depth": 5,
-      "nodeId": 30,
-      "frameId": "AEB8CA5EAD38AA659C17C2D90FCA22DE",
-      "frameUrl": "http://127.0.0.1:8765/extract-kv.html"
+      "nodeId": 38,
+      "frameId": "D21FF3C70D783106EE28B5B0FBA64318",
+      "frameUrl": "http://127.0.0.1:9978/extract-kv.html"
     },
     {
       "ref": "e13",
       "role": "StaticText",
       "name": " kg",
       "depth": 5,
-      "nodeId": 31,
-      "frameId": "AEB8CA5EAD38AA659C17C2D90FCA22DE",
-      "frameUrl": "http://127.0.0.1:8765/extract-kv.html"
+      "nodeId": 39,
+      "frameId": "D21FF3C70D783106EE28B5B0FBA64318",
+      "frameUrl": "http://127.0.0.1:9978/extract-kv.html"
     },
     {
       "ref": "e14",
       "role": "DescriptionList",
       "name": "",
       "depth": 4,
-      "text": "Color blue",
+      "text": "Color blue Material cotton",
       "tag": "dl",
       "nodeId": 20,
-      "frameId": "AEB8CA5EAD38AA659C17C2D90FCA22DE",
-      "frameUrl": "http://127.0.0.1:8765/extract-kv.html"
+      "frameId": "D21FF3C70D783106EE28B5B0FBA64318",
+      "frameUrl": "http://127.0.0.1:9978/extract-kv.html"
     },
     {
       "ref": "e15",
@@ -158,17 +158,17 @@
       "text": "Color",
       "tag": "dt",
       "nodeId": 21,
-      "frameId": "AEB8CA5EAD38AA659C17C2D90FCA22DE",
-      "frameUrl": "http://127.0.0.1:8765/extract-kv.html"
+      "frameId": "D21FF3C70D783106EE28B5B0FBA64318",
+      "frameUrl": "http://127.0.0.1:9978/extract-kv.html"
     },
     {
       "ref": "e16",
       "role": "StaticText",
       "name": "Color",
       "depth": 6,
-      "nodeId": 32,
-      "frameId": "AEB8CA5EAD38AA659C17C2D90FCA22DE",
-      "frameUrl": "http://127.0.0.1:8765/extract-kv.html"
+      "nodeId": 40,
+      "frameId": "D21FF3C70D783106EE28B5B0FBA64318",
+      "frameUrl": "http://127.0.0.1:9978/extract-kv.html"
     },
     {
       "ref": "e17",
@@ -178,37 +178,188 @@
       "text": "blue",
       "tag": "dd",
       "nodeId": 22,
-      "frameId": "AEB8CA5EAD38AA659C17C2D90FCA22DE",
-      "frameUrl": "http://127.0.0.1:8765/extract-kv.html"
+      "frameId": "D21FF3C70D783106EE28B5B0FBA64318",
+      "frameUrl": "http://127.0.0.1:9978/extract-kv.html"
     },
     {
       "ref": "e18",
       "role": "StaticText",
       "name": "blue",
       "depth": 6,
-      "nodeId": 33,
-      "frameId": "AEB8CA5EAD38AA659C17C2D90FCA22DE",
-      "frameUrl": "http://127.0.0.1:8765/extract-kv.html"
+      "nodeId": 41,
+      "frameId": "D21FF3C70D783106EE28B5B0FBA64318",
+      "frameUrl": "http://127.0.0.1:9978/extract-kv.html"
     },
     {
       "ref": "e19",
+      "role": "term",
+      "name": "Material",
+      "depth": 5,
+      "text": "Material",
+      "tag": "dt",
+      "nodeId": 23,
+      "frameId": "D21FF3C70D783106EE28B5B0FBA64318",
+      "frameUrl": "http://127.0.0.1:9978/extract-kv.html"
+    },
+    {
+      "ref": "e20",
+      "role": "StaticText",
+      "name": "Material",
+      "depth": 6,
+      "nodeId": 42,
+      "frameId": "D21FF3C70D783106EE28B5B0FBA64318",
+      "frameUrl": "http://127.0.0.1:9978/extract-kv.html"
+    },
+    {
+      "ref": "e21",
+      "role": "definition",
+      "name": "",
+      "depth": 5,
+      "text": "cotton",
+      "tag": "dd",
+      "nodeId": 24,
+      "frameId": "D21FF3C70D783106EE28B5B0FBA64318",
+      "frameUrl": "http://127.0.0.1:9978/extract-kv.html"
+    },
+    {
+      "ref": "e22",
+      "role": "link",
+      "name": "cotton",
+      "depth": 6,
+      "text": "cotton",
+      "tag": "a",
+      "nodeId": 25,
+      "frameId": "D21FF3C70D783106EE28B5B0FBA64318",
+      "frameUrl": "http://127.0.0.1:9978/extract-kv.html"
+    },
+    {
+      "ref": "e23",
+      "role": "StaticText",
+      "name": "cotton",
+      "depth": 7,
+      "nodeId": 43,
+      "frameId": "D21FF3C70D783106EE28B5B0FBA64318",
+      "frameUrl": "http://127.0.0.1:9978/extract-kv.html"
+    },
+    {
+      "ref": "e24",
+      "role": "paragraph",
+      "name": "",
+      "depth": 4,
+      "text": "Finish:",
+      "tag": "p",
+      "nodeId": 26,
+      "frameId": "D21FF3C70D783106EE28B5B0FBA64318",
+      "frameUrl": "http://127.0.0.1:9978/extract-kv.html"
+    },
+    {
+      "ref": "e25",
+      "role": "StaticText",
+      "name": "Finish:",
+      "depth": 5,
+      "nodeId": 44,
+      "frameId": "D21FF3C70D783106EE28B5B0FBA64318",
+      "frameUrl": "http://127.0.0.1:9978/extract-kv.html"
+    },
+    {
+      "ref": "e26",
+      "role": "paragraph",
+      "name": "",
+      "depth": 4,
+      "text": "matte",
+      "tag": "p",
+      "nodeId": 27,
+      "frameId": "D21FF3C70D783106EE28B5B0FBA64318",
+      "frameUrl": "http://127.0.0.1:9978/extract-kv.html"
+    },
+    {
+      "ref": "e27",
+      "role": "StaticText",
+      "name": "matte",
+      "depth": 5,
+      "nodeId": 45,
+      "frameId": "D21FF3C70D783106EE28B5B0FBA64318",
+      "frameUrl": "http://127.0.0.1:9978/extract-kv.html"
+    },
+    {
+      "ref": "e28",
+      "role": "paragraph",
+      "name": "",
+      "depth": 4,
+      "text": "Ships in 3 days from our warehouse.",
+      "tag": "p",
+      "nodeId": 28,
+      "frameId": "D21FF3C70D783106EE28B5B0FBA64318",
+      "frameUrl": "http://127.0.0.1:9978/extract-kv.html"
+    },
+    {
+      "ref": "e29",
+      "role": "StaticText",
+      "name": "Ships in 3 days from our warehouse.",
+      "depth": 5,
+      "nodeId": 46,
+      "frameId": "D21FF3C70D783106EE28B5B0FBA64318",
+      "frameUrl": "http://127.0.0.1:9978/extract-kv.html"
+    },
+    {
+      "ref": "e30",
+      "role": "heading",
+      "name": "Reviews",
+      "depth": 4,
+      "text": "Reviews",
+      "tag": "h2",
+      "nodeId": 29,
+      "frameId": "D21FF3C70D783106EE28B5B0FBA64318",
+      "frameUrl": "http://127.0.0.1:9978/extract-kv.html"
+    },
+    {
+      "ref": "e31",
+      "role": "StaticText",
+      "name": "Reviews",
+      "depth": 5,
+      "nodeId": 47,
+      "frameId": "D21FF3C70D783106EE28B5B0FBA64318",
+      "frameUrl": "http://127.0.0.1:9978/extract-kv.html"
+    },
+    {
+      "ref": "e32",
+      "role": "paragraph",
+      "name": "",
+      "depth": 4,
+      "text": "Great product, would buy again.",
+      "tag": "p",
+      "nodeId": 30,
+      "frameId": "D21FF3C70D783106EE28B5B0FBA64318",
+      "frameUrl": "http://127.0.0.1:9978/extract-kv.html"
+    },
+    {
+      "ref": "e33",
+      "role": "StaticText",
+      "name": "Great product, would buy again.",
+      "depth": 5,
+      "nodeId": 48,
+      "frameId": "D21FF3C70D783106EE28B5B0FBA64318",
+      "frameUrl": "http://127.0.0.1:9978/extract-kv.html"
+    },
+    {
+      "ref": "e34",
       "role": "paragraph",
       "name": "",
       "depth": 4,
       "text": "Warranty:",
       "tag": "p",
-      "nodeId": 23,
-      "frameId": "AEB8CA5EAD38AA659C17C2D90FCA22DE",
-      "frameUrl": "http://127.0.0.1:8765/extract-kv.html"
+      "nodeId": 31,
+      "frameId": "D21FF3C70D783106EE28B5B0FBA64318",
+      "frameUrl": "http://127.0.0.1:9978/extract-kv.html"
     },
     {
-      "ref": "e20",
+      "ref": "e35",
       "role": "StaticText",
       "name": "Warranty:",
       "depth": 5,
-      "nodeId": 34,
-      "frameId": "AEB8CA5EAD38AA659C17C2D90FCA22DE",
-      "frameUrl": "http://127.0.0.1:8765/extract-kv.html"
+      "nodeId": 49,
+      "frameId": "D21FF3C70D783106EE28B5B0FBA64318",
+      "frameUrl": "http://127.0.0.1:9978/extract-kv.html"
     }
   ]
 }

@@ -33,6 +33,8 @@ curl -s http://127.0.0.1:9999/snapshot -H 'Authorization: Bearer e2e-token'
 `extract-kv.json` was captured from a HEAD bridge (`pinchtab bridge --port 9977`)
 serving `extract-kv.html` over `python3 -m http.server`, with `pinchtab snap --full`.
 It is the label-then-value layout (`SKU: <b>AB-1</b>`, `<dt>Color</dt><dd>blue</dd>`,
+a value wrapped in a link (`<dd><a>cotton</a></dd>`), a label that is its own block
+followed by unrelated paragraphs and a heading (`<p>Finish:</p><p>matte</p><p>Ships…</p><h2>Reviews</h2>`),
 and a `Warranty:` label with no value) that `TestResolve_LabelledValuesReadTheValueNotTheLabel` pins.
 
 All fixtures render identically headed and headless (no JS). Re-capture with the
