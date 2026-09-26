@@ -1,6 +1,7 @@
 package autosolver
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -301,7 +302,7 @@ func TestDetectChallengeIntent_CustomJS(t *testing.T) {
 	intent := DetectChallengeIntent(
 		"Browser Integrity Check",
 		"https://example.com/challenge",
-		`<html><body><script>window._cf_chl_opt = {};</script><div>Please enable JavaScript</div></body></html>`,
+		`<html><body><script>if(navigator.webdriver){location.href='/blocked'}</script><div>Please enable JavaScript</div></body></html>`,
 	)
 	if intent == nil {
 		t.Fatal("expected challenge intent")
@@ -515,5 +516,40 @@ func TestDetectChallengeIntent_LocalizedInterstitialIsTurnstile(t *testing.T) {
 	}
 	if intent.ChallengeType != "turnstile" || intent.Type != IntentCaptcha {
 		t.Errorf("classified as %s/%s, want %s/turnstile", intent.Type, intent.ChallengeType, IntentCaptcha)
+	}
+}
+
+// Bot Management injects its detection script into ordinary pages from the same
+// cdn-cgi path the interstitial loads from. The script is not the challenge, so
+// the page it decorates must read as the page.
+func TestDetectChallengeIntent_BotManagementScriptIsNotAChallenge(t *testing.T) {
+	const page = `<!DOCTYPE html><html><head><title>Pricing | Example</title></head>
+<body><h1>Plans</h1>
+<script>(function(){window.__CF$cv$params={r:'8f1a2b3c4d5e',t:'MTcyNzAwMDAwMA=='};var a=document.createElement('script');a.src='/cdn-cgi/challenge-platform/scripts/jsd/main.js';document.head.appendChild(a);})();</script>
+</body></html>`
+
+	if got := DetectChallengeIntent("pricing | example", "https://example.com/pricing", strings.ToLower(page)); got != nil {
+		t.Fatalf("classified as %s/%s at %.2f; a page carrying only the bot-detection script is not a challenge", got.Type, got.ChallengeType, got.Confidence)
+	}
+}
+
+// Detection consumes cfchallenge's definition of an interstitial rather than
+// keeping a copy that can drift back to the bare script path.
+func TestTurnstileBranchOwnsNoInterstitialMarker(t *testing.T) {
+	src, err := os.ReadFile("challenge_detection.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(src)
+	start := strings.Index(body, "func isTurnstileChallenge(")
+	end := strings.Index(body[start:], "\nfunc ")
+	branch := body[start : start+end]
+	for _, marker := range []string{"challenge-platform", "__cf_chl_", "cf-browser-verification"} {
+		if strings.Contains(branch, marker) {
+			t.Errorf("isTurnstileChallenge carries its own %q; the interstitial markers are cfchallenge's", marker)
+		}
+	}
+	if !strings.Contains(branch, "cfchallenge.IsInterstitial(") {
+		t.Error("isTurnstileChallenge does not consume cfchallenge.IsInterstitial")
 	}
 }

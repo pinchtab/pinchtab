@@ -1,6 +1,10 @@
 package autosolver
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/pinchtab/pinchtab/internal/cfchallenge"
+)
 
 // DetectChallengeIntent classifies known challenge pages using title, URL,
 // and HTML markers. It returns nil when no challenge signal is found.
@@ -109,45 +113,18 @@ func isCloudflareBlockPage(title, html string) bool {
 		containsAny(html, "cf-error-details", "cf-wrapper")
 }
 
+// The Turnstile widget and the interstitial are different contracts: the widget
+// markers are the site's own; the interstitial is Cloudflare's, and cfchallenge is
+// its one definition. A bare challenge-platform script is not an interstitial:
+// Bot Management injects it into ordinary pages.
 func isTurnstileChallenge(title, url, html string) bool {
-	if containsAny(url,
-		"cdn-cgi/challenge-platform",
-		"/cdn-cgi/challenge",
-	) || containsAny(html,
-		"challenges.cloudflare.com/turnstile",
-		"cf-turnstile",
-		"turnstile.render(",
-		// An interstitial is served AT the address that was asked for, so the
-		// challenge-platform script shows up in the markup while the URL still
-		// looks like the site. Matching it only in the URL meant the real page
-		// was recognised by its title and not by the thing running it.
-		"cdn-cgi/challenge-platform",
-		"__cf_chl_",
-		"cf-browser-verification",
-	) {
-		return true
-	}
-
-	// The title is a guess, and it is only worth making when there is no page to
-	// check it against. "Attention required" and "just a moment" are ordinary
-	// English: a legal notice headed "Attention Required Before You Sign", or a
-	// support page saying "Just a moment while we finish setup", was being called
-	// a Cloudflare interstitial at 0.95 confidence and sent to the solver instead
-	// of being read.
-	//
-	// An interstitial that reached us WITH its markup always carries a marker
-	// above — the challenge-platform script is what runs it. So once html is in
-	// hand, a bare title match is a coincidence. With no html there is nothing to
-	// corroborate against and the title is all the caller has, which is the mode
-	// heuristics.go asks for by passing url and html empty.
-	if html == "" {
-		return containsAny(title,
-			"just a moment",
-			"attention required",
-			"checking your browser",
-		)
-	}
-	return false
+	return strings.Contains(url, "/cdn-cgi/challenge") ||
+		containsAny(html,
+			"challenges.cloudflare.com/turnstile",
+			"cf-turnstile",
+			"turnstile.render(",
+		) ||
+		cfchallenge.IsInterstitial(title, html)
 }
 
 func isRecaptchaV3Challenge(url, html string) bool {
@@ -201,8 +178,6 @@ func isCustomJSChallenge(title, url, html string) bool {
 		"verify",
 	)
 	htmlSignal := containsAny(html,
-		"__cf_chl",
-		"window._cf_chl_opt",
 		"challenge-form",
 		"jschl",
 		"bot challenge",
