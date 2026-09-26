@@ -17,7 +17,7 @@ var scrollStepDescription = strconv.Itoa(scroll.StepPixels) + "px"
 
 // allTools returns every MCP tool exposed by the PinchTab MCP server.
 func allTools() []mcp.Tool {
-	return []mcp.Tool{
+	return annotateTools([]mcp.Tool{
 		mcp.NewTool("pinchtab_navigate",
 			mcp.WithDescription("Navigate to a URL in the browser"),
 			mcp.WithString("url", mcp.Required(), mcp.Description("The URL to navigate to")),
@@ -388,5 +388,5 @@ func allTools() []mcp.Tool {
 		memoryTool(),
 		memorySnapshotTool(),
 		memoryCompareTool(),
-	}
+	})
 }
