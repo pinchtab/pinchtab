@@ -320,6 +320,16 @@ func (b *cookieJarBridge) SetCookie(_ context.Context, params bridge.SetCookiePa
 	if path == "" {
 		path = "/"
 	}
+	kept := b.stored[:0]
+	for _, c := range b.stored {
+		if c.Name != params.Name || c.Domain != domain || c.Path != path {
+			kept = append(kept, c)
+		}
+	}
+	b.stored = kept
+	if params.Expires > 0 && params.Expires < float64(time.Now().Unix()) {
+		return nil
+	}
 	b.stored = append(b.stored, bridge.CookieData{Name: params.Name, Value: params.Value, Domain: domain, Path: path})
 	return nil
 }
@@ -562,5 +572,21 @@ func TestHandleSetCookiesRefusesAnUnknownSameSiteBeforeSettingAnything(t *testin
 		if w.Code != 200 {
 			t.Fatalf("sameSite %s = %d %s, want accepted case-insensitively", accepted, w.Code, w.Body.String())
 		}
+	}
+}
+
+// There is no per-cookie delete route, so a set with a past expiry is how one
+// cookie is removed: the browser drops it, and that absence is the success.
+func TestHandleSetCookiesCountsAnExpiredSetAsSetWhenTheCookieIsGone(t *testing.T) {
+	b := &cookieJarBridge{currentURL: "http://example.com/app"}
+	b.stored = append(b.stored, bridge.CookieData{Name: "sid", Value: "abc", Domain: "example.com", Path: "/"})
+	w := postCookies(t, b, `{"cookies":[{"name":"sid","value":"","expires":1}]}`)
+
+	resp := decodeCookieResult(t, w)
+	if w.Code != 200 || resp["set"] != float64(1) || resp["failed"] != float64(0) {
+		t.Fatalf("response = %d %+v, want set 1 failed 0 for a removal", w.Code, resp)
+	}
+	if len(b.stored) != 0 {
+		t.Fatalf("jar still holds %+v after the expired set", b.stored)
 	}
 }

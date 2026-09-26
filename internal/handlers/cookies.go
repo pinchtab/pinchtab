@@ -294,16 +294,43 @@ func (h *Handlers) setCookieAndConfirm(ctx context.Context, target *url.URL, coo
 	if err != nil {
 		return fmt.Errorf("read back after set: %w", err)
 	}
-	for _, c := range stored {
-		if want.matches(c) {
-			return nil
-		}
+	if expiresInThePast(cookie) {
+		return want.confirmRemoved(stored)
 	}
-	return fmt.Errorf("the browser did not store cookie %q for domain %s path %s (a sameSite=None cookie needs secure; the domain must cover the url)", cookie.Name, want.domain, want.path)
+	return want.confirmStored(stored)
+}
+
+// Setting a cookie with a past expiry is how one cookie is removed, since
+// DELETE /cookies clears them all: the browser drops it on set, so success is
+// its absence on read-back.
+func expiresInThePast(cookie cookieSetRequest) bool {
+	return cookie.Expires > 0 && cookie.Expires < float64(time.Now().Unix())
 }
 
 type storedCookieExpectation struct {
 	name, value, domain, path, probeURL string
+}
+
+func (e storedCookieExpectation) confirmStored(stored []bridge.CookieData) error {
+	for _, c := range stored {
+		if e.matches(c) {
+			return nil
+		}
+	}
+	return fmt.Errorf("the browser did not store cookie %q for domain %s path %s (a sameSite=None cookie needs secure; the domain must cover the url)", e.name, e.domain, e.path)
+}
+
+func (e storedCookieExpectation) confirmRemoved(stored []bridge.CookieData) error {
+	for _, c := range stored {
+		if e.sameSlot(c) {
+			return fmt.Errorf("the browser still holds cookie %q for domain %s path %s after a set that expired it", e.name, e.domain, e.path)
+		}
+	}
+	return nil
+}
+
+func (e storedCookieExpectation) sameSlot(c bridge.CookieData) bool {
+	return c.Name == e.name && strings.TrimPrefix(c.Domain, ".") == e.domain && c.Path == e.path
 }
 
 func expectedStoredCookie(target *url.URL, cookie cookieSetRequest) storedCookieExpectation {
@@ -329,8 +356,7 @@ func expectedStoredCookie(target *url.URL, cookie cookieSetRequest) storedCookie
 }
 
 func (e storedCookieExpectation) matches(c bridge.CookieData) bool {
-	return c.Name == e.name && c.Value == e.value &&
-		strings.TrimPrefix(c.Domain, ".") == e.domain && c.Path == e.path
+	return e.sameSlot(c) && c.Value == e.value
 }
 
 // RFC 6265 §5.1.4: the default path is the request path up to its last slash.
