@@ -236,10 +236,17 @@ func (h *Handlers) handleWaitCore(w http.ResponseWriter, r *http.Request, req wa
 			}
 			return matchURLPattern(req.URL, href), nil
 		}
+		if mode == "selector" {
+			return h.probeWaitSelector(tCtx, js)
+		}
 		var result bool
 		evalErr := h.Bridge.Evaluate(tCtx, js, &result, bridge.EvalOpts{})
 		return evalErr == nil && result, nil
 	})
+	if errors.Is(err, bridge.ErrInvalidSelector) {
+		respondSelectorFailure(w, err)
+		return
+	}
 	if err == nil {
 		httpx.JSON(w, 200, waitResponse{
 			Waited:  true,
@@ -315,43 +322,53 @@ func (h *Handlers) waitNetworkIdle(ctx context.Context, tabID string, idleFor ti
 // buildSelectorJS builds a JS expression for selector wait.
 // Supports css:, xpath:, text: prefixes and bare CSS selectors.
 func buildSelectorJS(sel, state string) (string, string) {
-	hidden := state == "hidden"
-
-	var js string
+	var present string
 	switch {
 	case hasPrefix(sel, "xpath:"):
-		xpath := sel[len("xpath:"):]
-		if hidden {
-			js = fmt.Sprintf(`(function(){try{var r=document.evaluate(%s,document,null,XPathResult.FIRST_ORDERED_NODE_TYPE,null);return r.singleNodeValue===null}catch(e){return true}})()`, jsonStr(xpath))
-		} else {
-			js = fmt.Sprintf(`(function(){try{var r=document.evaluate(%s,document,null,XPathResult.FIRST_ORDERED_NODE_TYPE,null);return r.singleNodeValue!==null}catch(e){return false}})()`, jsonStr(xpath))
-		}
+		present = xpathPresentJS(sel[len("xpath:"):])
 	case hasPrefix(sel, "//") || hasPrefix(sel, "(//"):
-		if hidden {
-			js = fmt.Sprintf(`(function(){try{var r=document.evaluate(%s,document,null,XPathResult.FIRST_ORDERED_NODE_TYPE,null);return r.singleNodeValue===null}catch(e){return true}})()`, jsonStr(sel))
-		} else {
-			js = fmt.Sprintf(`(function(){try{var r=document.evaluate(%s,document,null,XPathResult.FIRST_ORDERED_NODE_TYPE,null);return r.singleNodeValue!==null}catch(e){return false}})()`, jsonStr(sel))
-		}
+		present = xpathPresentJS(sel)
 	case hasPrefix(sel, "text:"):
-		text := sel[len("text:"):]
-		if hidden {
-			js = fmt.Sprintf(`(function(){var w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);while(w.nextNode()){if(w.currentNode.textContent.includes(%s))return false}return true})()`, jsonStr(text))
-		} else {
-			js = fmt.Sprintf(`(function(){var w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);while(w.nextNode()){if(w.currentNode.textContent.includes(%s))return true}return false})()`, jsonStr(text))
-		}
+		present = fmt.Sprintf(`(function(){var w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);while(w.nextNode()){if(w.currentNode.textContent.includes(%s))return true}return false})()`, jsonStr(sel[len("text:"):]))
 	default:
 		css := sel
 		if hasPrefix(sel, "css:") {
 			css = sel[len("css:"):]
 		}
-		if hidden {
-			js = fmt.Sprintf(`document.querySelector(%s) === null`, jsonStr(css))
-		} else {
-			js = fmt.Sprintf(`document.querySelector(%s) !== null`, jsonStr(css))
-		}
+		present = fmt.Sprintf(`document.querySelector(%s)!==null`, jsonStr(css))
 	}
+	matched := present
+	if state == "hidden" {
+		matched = "!(" + present + ")"
+	}
+	return selectorProbeJS(matched), sel
+}
 
-	return js, sel
+func xpathPresentJS(xpath string) string {
+	return fmt.Sprintf(`document.evaluate(%s,document,null,XPathResult.FIRST_ORDERED_NODE_TYPE,null).singleNodeValue!==null`, jsonStr(xpath))
+}
+
+// A selector the DOM cannot parse throws a SyntaxError on every poll, so it is
+// caught in the page and reported as a value rather than read as "absent": for
+// state hidden, "absent" is exactly the false success a typo used to earn.
+func selectorProbeJS(matched string) string {
+	return "(function(){try{return {matched:" + matched + "}}catch(e){if(e.name==='SyntaxError')return {invalid:e.message};throw e}})()"
+}
+
+type waitSelectorProbe struct {
+	Matched bool   `json:"matched"`
+	Invalid string `json:"invalid"`
+}
+
+func (h *Handlers) probeWaitSelector(ctx context.Context, js string) (bool, error) {
+	var probe waitSelectorProbe
+	if err := h.Bridge.Evaluate(ctx, js, &probe, bridge.EvalOpts{}); err != nil {
+		return false, nil
+	}
+	if probe.Invalid != "" {
+		return false, fmt.Errorf("%w: %s", bridge.ErrInvalidSelector, probe.Invalid)
+	}
+	return probe.Matched, nil
 }
 
 func matchURLPattern(pattern, url string) bool {

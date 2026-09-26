@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
@@ -461,11 +462,55 @@ func TestBuildSelectorJS_Hidden(t *testing.T) {
 	if js == "" {
 		t.Error("expected non-empty JS for hidden state")
 	}
-	// Hidden should check for null
 	jsVisible, _ := buildSelectorJS("#spinner", "")
 	if js == jsVisible {
 		t.Error("hidden JS should differ from visible JS")
 	}
+}
+
+func TestWaitRefusesASelectorTheBrowserCannotParseOnTheFirstPoll(t *testing.T) {
+	h := newElementStateHandlers(t)
+	for _, tc := range []struct{ selector, state string }{
+		{"li[", "visible"}, {"li[", "hidden"}, {"xpath://[", "visible"}, {"xpath://[", "hidden"},
+	} {
+		start := time.Now()
+		rec := postWait(t, h, `{"tabId":"tab-state","selector":`+jsonStr(tc.selector)+`,"state":"`+tc.state+`","timeout":5000}`)
+		var body elementStateFailureBody
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		if rec.Code != http.StatusBadRequest || body.Code != "invalid_selector" || !strings.Contains(body.Error, strings.TrimPrefix(tc.selector, "xpath:")) {
+			t.Fatalf("%s %s = %d %s, want 400 invalid_selector naming the selector", tc.selector, tc.state, rec.Code, rec.Body.String())
+		}
+		if time.Since(start) > 2*time.Second {
+			t.Fatalf("%s %s waited out the timeout instead of failing on the first poll", tc.selector, tc.state)
+		}
+	}
+}
+
+func TestWaitStillWaitsForAValidSelectorInBothStates(t *testing.T) {
+	h := newElementStateHandlers(t)
+	for _, tc := range []struct {
+		selector, state string
+		waited          bool
+	}{
+		{"#ok", "visible", true}, {"#missing", "hidden", true}, {"xpath://button[@id='ok']", "visible", true},
+		{"#missing", "visible", false}, {"xpath://button[@id='ok']", "hidden", false},
+	} {
+		rec := postWait(t, h, `{"tabId":"tab-state","selector":`+jsonStr(tc.selector)+`,"state":"`+tc.state+`","timeout":300}`)
+		var resp waitResponse
+		_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+		if rec.Code != http.StatusOK || resp.Waited != tc.waited {
+			t.Fatalf("%s %s = %d %s, want waited=%v", tc.selector, tc.state, rec.Code, rec.Body.String(), tc.waited)
+		}
+	}
+}
+
+func postWait(t *testing.T, h *Handlers, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest("POST", "/wait", bytes.NewReader([]byte(body)))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.HandleWait(rec, req)
+	return rec
 }
 
 func TestBuildSelectorJS_HiddenXPath(t *testing.T) {
