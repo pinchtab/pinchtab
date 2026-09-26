@@ -106,11 +106,17 @@ func (h *Handlers) HandleStateLoad(w http.ResponseWriter, r *http.Request) {
 	}
 
 	encryptionKey := h.stateEncryptionKey()
-	path := state.ResolvePath(h.Config.StateDir, req.Name)
-	if _, err := os.Stat(path); os.IsNotExist(err) {
+	path, err := state.ResolvePath(h.Config.StateDir, req.Name)
+	if err != nil {
+		writeStateError(w, req.Name, "resolve state", err)
+		return
+	}
+	if _, statErr := os.Stat(path); os.IsNotExist(statErr) {
 		matches, matchErr := state.FindByPrefix(h.Config.StateDir, req.Name)
 		if matchErr == nil && len(matches) > 0 {
-			path = state.ResolvePath(h.Config.StateDir, matches[0].Name)
+			if matched, resolveErr := state.ResolvePath(h.Config.StateDir, matches[0].Name); resolveErr == nil {
+				path = matched
+			}
 		}
 	}
 	sf, err := state.Load(path, encryptionKey)

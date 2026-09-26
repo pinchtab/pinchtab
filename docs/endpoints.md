@@ -748,7 +748,7 @@ Notes:
 
 `POST /state/save` body fields:
 
-- `name` — state file name
+- `name` — state file name; defaults to `state-<unix>`. A name is stored exactly as given: one containing `/ \ : * ? " < > |` or starting with a dot is refused with `400 invalid_state_name` by save, show, load and delete, rather than rewritten onto another state
 - `encrypt` — optional, encrypt the state file
 - `tabId` — optional tab identifier
 - `metadata` — optional additional metadata

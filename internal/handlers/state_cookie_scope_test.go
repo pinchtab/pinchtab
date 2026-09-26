@@ -107,7 +107,11 @@ func TestSaveAndLoadRoundTripWithoutTheCookiesCapability(t *testing.T) {
 	if saved["cookies"] != float64(1) || strings.Contains(raw, secretCookieValue) {
 		t.Fatalf("save answered %s, want a count and no value", raw)
 	}
-	sf, err := state.Load(state.ResolvePath(dir, "trip"), "")
+	path, err := state.ResolvePath(dir, "trip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sf, err := state.Load(path, "")
 	if err != nil || len(sf.Cookies) != 1 || sf.Cookies[0].Value != secretCookieValue {
 		t.Fatalf("the saved file does not hold the cookie server-side: %+v %v", sf, err)
 	}

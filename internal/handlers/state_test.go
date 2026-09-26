@@ -188,7 +188,11 @@ func TestCorruptSavedStateStillFails(t *testing.T) {
 	if _, err := state.EnsureSessionsDir(dir); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(state.ResolvePath(dir, "bad"), []byte("\x00not json, not a sealed box"), 0o600); err != nil {
+	path, err := state.ResolvePath(dir, "bad")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("\x00not json, not a sealed box"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	h := New(&mockBridge{}, &config.RuntimeConfig{AllowStateExport: true, StateDir: dir, StateEncryptionKey: "0123456789abcdef0123456789abcdef"}, nil, nil, nil)
@@ -199,5 +203,65 @@ func TestCorruptSavedStateStillFails(t *testing.T) {
 				t.Fatalf("status = %d body=%s, want 500 without state_not_found", w.Code, w.Body.String())
 			}
 		})
+	}
+}
+
+func TestInvalidStateNamesAreRefusedAndTouchNoOtherState(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := state.Save(dir, &state.StateFile{Name: "login", Origins: []string{"https://kept.example"}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	mb := &mockBridge{evaluateFn: func(_ string, result any) error {
+		if out, ok := result.(*string); ok {
+			*out = `{"local":{},"session":{},"origin":"https://kept.example"}`
+		}
+		return nil
+	}}
+	h := New(mb, &config.RuntimeConfig{AllowStateExport: true, StateDir: dir}, nil, nil, nil)
+
+	for _, name := range []string{"team/login", "../../escape", "a:b"} {
+		requests := stateRequests(name)
+		requests["save"] = httptest.NewRequest("POST", "/state/save", strings.NewReader(`{"name":"`+name+`","tabId":"tab1"}`))
+		for verb, req := range requests {
+			t.Run(verb+" "+name, func(t *testing.T) {
+				w := httptest.NewRecorder()
+				if verb == "save" {
+					h.HandleStateSave(w, req)
+				} else {
+					w = serveState(h, verb, req)
+				}
+				var payload struct {
+					Code string `json:"code"`
+				}
+				_ = json.Unmarshal(w.Body.Bytes(), &payload)
+				if w.Code != http.StatusBadRequest || payload.Code != "invalid_state_name" {
+					t.Fatalf("status = %d body=%s, want 400 invalid_state_name", w.Code, w.Body.String())
+				}
+			})
+		}
+	}
+
+	entries, err := state.List(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name != "login" || len(entries[0].Origins) != 1 || entries[0].Origins[0] != "https://kept.example" {
+		t.Fatalf("states on disk = %+v, want login alone and unchanged", entries)
+	}
+	w := serveState(h, "show", stateRequests("login")["show"])
+	if w.Code != http.StatusOK {
+		t.Fatalf("show login = %d %s", w.Code, w.Body.String())
+	}
+	w = serveState(h, "delete", stateRequests("login")["delete"])
+	if w.Code != http.StatusOK {
+		t.Fatalf("delete login = %d %s", w.Code, w.Body.String())
+	}
+
+	for _, body := range []string{`{"name":"login","tabId":"tab1"}`, `{"tabId":"tab1"}`} {
+		w := httptest.NewRecorder()
+		h.HandleStateSave(w, httptest.NewRequest("POST", "/state/save", strings.NewReader(body)))
+		if w.Code != http.StatusOK {
+			t.Errorf("save %s = %d %s", body, w.Code, w.Body.String())
+		}
 	}
 }

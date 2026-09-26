@@ -62,8 +62,8 @@ func TestSavingPlaintextRemovesTheEncryptedCopyOfTheSameName(t *testing.T) {
 	if exists(t, statePath(dir, "github.json.enc")) {
 		t.Error("the encrypted copy survived a plaintext save; ResolvePath prefers it, so loads would answer from the stale file")
 	}
-	resolved := ResolvePath(dir, "github")
-	if filepath.Base(resolved) != "github.json" {
+	resolved, err := ResolvePath(dir, "github")
+	if err != nil || filepath.Base(resolved) != "github.json" {
 		t.Errorf("ResolvePath returned %q, want the file just written", resolved)
 	}
 }

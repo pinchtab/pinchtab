@@ -50,7 +50,11 @@ func (h *Handlers) HandleStateShow(w http.ResponseWriter, r *http.Request) {
 	}
 
 	encryptionKey := h.stateEncryptionKey()
-	path := state.ResolvePath(h.Config.StateDir, name)
+	path, err := state.ResolvePath(h.Config.StateDir, name)
+	if err != nil {
+		writeStateError(w, name, "resolve state", err)
+		return
+	}
 	sf, err := state.Load(path, encryptionKey)
 	if err != nil {
 		writeStateError(w, name, "load state", err)
@@ -60,6 +64,10 @@ func (h *Handlers) HandleStateShow(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeStateError(w http.ResponseWriter, name, verb string, err error) {
+	if errors.Is(err, state.ErrInvalidName) {
+		httpx.ErrorCode(w, http.StatusBadRequest, "invalid_state_name", err.Error(), false, map[string]any{"name": name})
+		return
+	}
 	if errors.Is(err, fs.ErrNotExist) {
 		httpx.ErrorCode(w, http.StatusNotFound, "state_not_found", fmt.Sprintf("saved state %q not found", name), false, map[string]any{
 			"name": name,
@@ -104,6 +112,12 @@ func (h *Handlers) HandleStateSave(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, 400, fmt.Errorf("decode: %w", err))
 		return
 	}
+	if req.Name != "" {
+		if err := state.ValidateName(req.Name); err != nil {
+			writeStateError(w, req.Name, "save state", err)
+			return
+		}
+	}
 
 	encryptionKey := ""
 	if req.Encrypt {
@@ -129,7 +143,7 @@ func (h *Handlers) HandleStateSave(w http.ResponseWriter, r *http.Request) {
 
 	path, err := state.Save(h.Config.StateDir, sf, encryptionKey)
 	if err != nil {
-		httpx.Error(w, 500, fmt.Errorf("save state: %w", err))
+		writeStateError(w, sf.Name, "save state", err)
 		return
 	}
 
