@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -101,20 +100,21 @@ func parseNetworkBodyMode(r *http.Request) networkBodyMode {
 	}
 }
 
-func parseWaitRetainedTimeout(r *http.Request) time.Duration {
-	if v := r.URL.Query().Get("timeoutMs"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
-			switch {
-			case n <= 0:
-				return 0
-			case n > int(maxWaitRetainedTimeout/time.Millisecond):
-				return maxWaitRetainedTimeout
-			default:
-				return time.Duration(n) * time.Millisecond
-			}
-		}
+func parseWaitRetainedTimeout(r *http.Request) (time.Duration, error) {
+	ms := int(defaultWaitRetainedTimeout / time.Millisecond)
+	d := newQueryDecoder(r.URL.Query())
+	d.Int("timeoutMs", &ms)
+	if err := d.Err(); err != nil {
+		return 0, err
 	}
-	return defaultWaitRetainedTimeout
+	switch {
+	case ms <= 0:
+		return 0, nil
+	case ms > int(maxWaitRetainedTimeout/time.Millisecond):
+		return maxWaitRetainedTimeout, nil
+	default:
+		return time.Duration(ms) * time.Millisecond, nil
+	}
 }
 
 func waitForRetainedBody(buf *bridge.NetworkBuffer, requestID string, timeout time.Duration) (bridge.NetworkEntry, bool) {
@@ -338,7 +338,12 @@ func (h *Handlers) HandleNetworkByID(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("body") == "true" && entry.Finished && !entry.Failed {
 		bodyMode := parseNetworkBodyMode(r)
 		if bodyMode == networkBodyModeRetainedPreferred && entry.BodyPending {
-			entry, ok = waitForRetainedBody(buf, requestID, parseWaitRetainedTimeout(r))
+			timeout, err := parseWaitRetainedTimeout(r)
+			if err != nil {
+				respondBadQuery(w, err)
+				return
+			}
+			entry, ok = waitForRetainedBody(buf, requestID, timeout)
 			if !ok {
 				httpx.Error(w, 404, fmt.Errorf("request %s not found", requestID))
 				return

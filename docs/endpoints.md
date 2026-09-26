@@ -257,8 +257,9 @@ cardinality, and zero is the honest answer to "how many".
 `/evaluate` answers `{"result", "type"}` plus, when the value has them, `subtype` and `description`, so a value JSON cannot carry is never mistaken for `null` or `{}`: `undefined` is `result: null` with `type: "undefined"`; a DOM node is `result: {}` with `subtype: "node"` and its description (`p#p`); `NaN`, `Infinity`, `-0` and a BigInt such as `10n` come back as that literal in `result` (a string) with `unserializable: true`; a Promise returned without `awaitPromise` carries `subtype: "promise"` and a `hint`. JSON-safe values (`1+1`, objects, arrays) keep `result` exactly as before. In text mode the CLI prints the literal and `undefined` bare, a node as `<node body>`, and flags an unserializable literal with a stderr hint so stdout stays parseable.
 
 `GET /action` decodes a subset of the action fields and refuses, with `400` naming the field, any parameter it cannot express rather than silently dropping it — so a modifier chord, a drag, `waitNav` or `humanize` must be sent as `POST /action` with a JSON body. A parameter the action request does not declare at all is refused the same way, with a `did you mean` hint for a near miss, so `?modifers=8` or `?Modifiers=8` no longer dispatches a plain click and answers `200`. The accepted set is the action request's own fields plus the parameters only the GET form carries, which today is `timeout`.
-`timeout` is a per-request action timeout in seconds, honoured when it is above 0 and at most
-60 (any other value falls back to the configured action timeout). The POST body has no
+`timeout` is a per-request action timeout in seconds, above 0 and at most 60; a non-number or a
+value outside that range is refused with `400 bad_request` naming `timeout`, and omitting it uses
+the configured action timeout. The POST body has no
 equivalent field, so a POST action always uses the configured action timeout. Cache-busters and stray parameters must be dropped from the URL.
 
 `GET /snapshot` validates its cost controls the same way but resolves the unknown-parameter

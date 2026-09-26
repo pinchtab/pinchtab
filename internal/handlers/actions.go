@@ -332,6 +332,22 @@ var getOnlyActionQueryKeys = map[string]string{
 	"timeout": "per-request action timeout in seconds; the GET form has no body to carry it, so HandleAction reads it from the query",
 }
 
+func parseActionTimeout(q url.Values, fallback time.Duration) (time.Duration, error) {
+	d := newQueryDecoder(q)
+	if !d.present("timeout") {
+		return fallback, nil
+	}
+	var seconds float64
+	d.Float("timeout", &seconds)
+	if err := d.Err(); err != nil {
+		return fallback, err
+	}
+	if !(seconds > 0 && seconds <= 60) {
+		return fallback, fmt.Errorf("query parameter \"timeout\" must be a number of seconds in (0, 60] (got %v)", seconds)
+	}
+	return time.Duration(seconds * float64(time.Second)), nil
+}
+
 // actionQueryKeys is the complete set of meaningful /action query parameters, derived from its
 // TWO owners rather than listed by hand: every field bridge.ActionRequest declares, plus what
 // the handler reads from the query itself. A field added to either is accepted with no edit
@@ -691,12 +707,10 @@ func (h *Handlers) HandleAction(w http.ResponseWriter, r *http.Request) {
 
 	actionTimeout := effectiveCfg.ActionTimeout
 	if r.Method == http.MethodGet {
-		if v := r.URL.Query().Get("timeout"); v != "" {
-			if n, err := strconv.ParseFloat(v, 64); err == nil {
-				if n > 0 && n <= 60 {
-					actionTimeout = time.Duration(n * float64(time.Second))
-				}
-			}
+		var timeoutErr error
+		if actionTimeout, timeoutErr = parseActionTimeout(r.URL.Query(), actionTimeout); timeoutErr != nil {
+			respondBadQuery(w, timeoutErr)
+			return
 		}
 	}
 

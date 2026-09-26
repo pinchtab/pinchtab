@@ -1154,3 +1154,38 @@ func TestNetworkListAndDetailAgreeOnTheBodyWhenAllowed(t *testing.T) {
 		t.Fatalf("list body %q vs detail body %v, want both {\"v\":42}", listed.Entries[0].ResponseBody, got["responseBody"])
 	}
 }
+
+func TestParseWaitRetainedTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		query   string
+		want    time.Duration
+		wantErr bool
+	}{
+		{"", defaultWaitRetainedTimeout, false},
+		{"timeoutMs=20", 20 * time.Millisecond, false},
+		{"timeoutMs=0", 0, false},
+		{"timeoutMs=-5", 0, false},
+		{"timeoutMs=999999", maxWaitRetainedTimeout, false},
+		{"timeoutMs=abc", 0, true},
+		{"timeoutMs=1.5", 0, true},
+	} {
+		got, err := parseWaitRetainedTimeout(httptest.NewRequest("GET", "/network/x?"+tc.query, nil))
+		if (err != nil) != tc.wantErr || (!tc.wantErr && got != tc.want) {
+			t.Errorf("parseWaitRetainedTimeout(%q) = %v, %v; want %v, error %v", tc.query, got, err, tc.want, tc.wantErr)
+		}
+	}
+}
+
+func TestHandleNetworkByIDRefusesABadTimeoutMs(t *testing.T) {
+	nm := bridge.NewNetworkMonitor(100)
+	nm.GetOrCreateBufferForTest("tab1").Add(bridge.NetworkEntry{RequestID: "pending", Finished: true, BodyPending: true})
+	h := newNetworkTestHandler(nm)
+
+	req := httptest.NewRequest("GET", "/network/pending?body=true&bodyMode=retained-preferred&timeoutMs=abc", nil)
+	req.SetPathValue("requestId", "pending")
+	w := httptest.NewRecorder()
+	h.HandleNetworkByID(w, req)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"bad_request"`) || !strings.Contains(w.Body.String(), "timeoutMs") {
+		t.Fatalf("timeoutMs=abc = %d %s, want 400 bad_request naming timeoutMs", w.Code, w.Body.String())
+	}
+}

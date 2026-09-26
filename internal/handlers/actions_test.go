@@ -1367,6 +1367,30 @@ type queryGetLiteral struct {
 // queryGetLiteralsIn finds the string literal of every `….Query().Get("x")` in one file of this
 // package. It matches the CHAIN rather than the method name, so an unrelated Get on some other
 // receiver is not mistaken for a query read.
+var queryDecoderReads = map[string]bool{"Bool": true, "Float": true, "Int": true, "Int64": true, "PositiveInt": true, "present": true}
+
+func readsQueryDirectly(call *ast.CallExpr) bool {
+	selector, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || selector.Sel.Name != "Get" || len(call.Args) != 1 {
+		return false
+	}
+	receiver, ok := selector.X.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	inner, ok := receiver.Fun.(*ast.SelectorExpr)
+	return ok && inner.Sel.Name == "Query"
+}
+
+func readsQueryThroughDecoder(call *ast.CallExpr) bool {
+	selector, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || !queryDecoderReads[selector.Sel.Name] || len(call.Args) == 0 {
+		return false
+	}
+	_, isIdent := selector.X.(*ast.Ident)
+	return isIdent
+}
+
 func queryGetLiteralsIn(t *testing.T, file string) []queryGetLiteral {
 	t.Helper()
 
@@ -1379,18 +1403,7 @@ func queryGetLiteralsIn(t *testing.T, file string) []queryGetLiteral {
 	var found []queryGetLiteral
 	ast.Inspect(parsed, func(node ast.Node) bool {
 		call, ok := node.(*ast.CallExpr)
-		if !ok || len(call.Args) != 1 {
-			return true
-		}
-		selector, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok || selector.Sel.Name != "Get" {
-			return true
-		}
-		receiver, ok := selector.X.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-		if inner, ok := receiver.Fun.(*ast.SelectorExpr); !ok || inner.Sel.Name != "Query" {
+		if !ok || !readsQueryDirectly(call) && !readsQueryThroughDecoder(call) {
 			return true
 		}
 		literal, ok := call.Args[0].(*ast.BasicLit)
@@ -1554,4 +1567,39 @@ func isTimeoutCheck(call *ast.CallExpr) bool {
 	}
 	pkg, ok := sel.X.(*ast.Ident)
 	return ok && pkg.Name == "context" && sel.Sel.Name == "DeadlineExceeded"
+}
+
+func TestHandleAction_GetTimeoutRefusesBadValues(t *testing.T) {
+	for _, bad := range []string{"abc", "0", "-1", "61"} {
+		t.Run(bad, func(t *testing.T) {
+			b := &recordingActionBridge{}
+			h := New(b, &config.RuntimeConfig{}, nil, nil, nil)
+			w := httptest.NewRecorder()
+			h.HandleAction(w, httptest.NewRequest("GET", "/action?kind=mouse-move&x=0&y=0&timeout="+bad, nil))
+			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"bad_request"`) || !strings.Contains(w.Body.String(), "timeout") {
+				t.Fatalf("timeout=%s = %d %s, want 400 bad_request naming timeout", bad, w.Code, w.Body.String())
+			}
+			if b.lastKind != "" {
+				t.Fatalf("timeout=%s dispatched %q", bad, b.lastKind)
+			}
+		})
+	}
+}
+
+func TestParseActionTimeout(t *testing.T) {
+	const fallback = 90 * time.Second
+	for _, tc := range []struct {
+		query string
+		want  time.Duration
+	}{
+		{"", fallback},
+		{"timeout=5", 5 * time.Second},
+		{"timeout=60", 60 * time.Second},
+		{"timeout=0.5", 500 * time.Millisecond},
+	} {
+		q, _ := url.ParseQuery(tc.query)
+		if got, err := parseActionTimeout(q, fallback); err != nil || got != tc.want {
+			t.Errorf("parseActionTimeout(%q) = %v, %v; want %v", tc.query, got, err, tc.want)
+		}
+	}
 }
