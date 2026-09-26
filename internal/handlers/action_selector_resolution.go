@@ -28,6 +28,7 @@ func frameScopedSelectorError(kind string, err error) error {
 
 func (h *Handlers) resolveActionRequestSelector(ctx context.Context, tabID string, req *bridge.ActionRequest) (actionSelectorResolution, error) {
 	original := *req
+	original.RequestedSelector = req.Selector
 	original.NormalizeSelector()
 	if original.NodeID != 0 {
 		*req = original

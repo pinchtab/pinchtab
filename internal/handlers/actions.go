@@ -206,6 +206,9 @@ func elementStateFailure(err *bridgecdpops.ElementStateError, message string, re
 }
 
 func waitTarget(req bridge.ActionRequest) string {
+	if req.RequestedSelector != "" {
+		return strconv.Quote(req.RequestedSelector)
+	}
 	if req.Selector != "" {
 		return strconv.Quote(req.Selector)
 	}

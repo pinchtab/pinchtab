@@ -6,6 +6,7 @@ import (
 
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/chromedp"
+	bridgecdpops "github.com/pinchtab/pinchtab/internal/bridge/cdpops"
 )
 
 // firstNodeBySelector resolves a CSS selector to the first matching node.
@@ -27,9 +28,5 @@ func firstNodeBySelector(ctx context.Context, selector string) (*cdp.Node, error
 }
 
 func focusBackendNode(ctx context.Context, nodeID int64) error {
-	return chromedp.Run(ctx,
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			return chromedp.FromContext(ctx).Target.Execute(ctx, "DOM.focus", map[string]any{"backendNodeId": nodeID}, nil)
-		}),
-	)
+	return bridgecdpops.FocusByNodeID(ctx, nodeID)
 }

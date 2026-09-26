@@ -245,6 +245,45 @@ func SelectByNodeID(ctx context.Context, nodeID int64, value string) (string, er
 	return matchedBy, err
 }
 
+// FocusByNodeID focuses the element, classifying a refusal by inspecting the
+// element rather than by CDP's one "Element is not focusable" message, which
+// covers a hidden, a disabled and a plain non-focusable element alike.
+func FocusByNodeID(ctx context.Context, nodeID int64) error {
+	var outcome struct {
+		State   string `json:"state"`
+		Element string `json:"element"`
+	}
+	if err := CallFunctionOnNode(ctx, nodeID, focusJS, nil, &outcome); err != nil {
+		return err
+	}
+	switch outcome.State {
+	case "not_visible":
+		return &ElementStateError{State: ElementNotVisible, Element: outcome.Element,
+			Reason: "is not rendered (hidden by display:none or detached from the page)"}
+	case "disabled":
+		return &ElementStateError{State: ElementNotEditable, Element: outcome.Element, Reason: "is disabled"}
+	case "not_focusable":
+		return &ElementStateError{State: ElementNotFocusable, Element: outcome.Element,
+			Reason: "cannot take focus: give it a tabindex or focus a control inside it"}
+	}
+	return nil
+}
+
+const focusJS = `function() {
+	var element = this.tagName.toLowerCase() + (this.id ? '#' + this.id : '');
+	if (!this.isConnected || this.getClientRects().length === 0) {
+		return {state: 'not_visible', element: element};
+	}
+	if (this.disabled) {
+		return {state: 'disabled', element: element};
+	}
+	this.focus();
+	if (this.ownerDocument.activeElement !== this) {
+		return {state: 'not_focusable', element: element};
+	}
+	return {state: 'focused'};
+}`
+
 // ReadInputValue reads back the effective value of an input element, or the
 // text content of a contenteditable one. For React
 // controlled inputs it checks the fiber's memoizedProps.value (which reflects

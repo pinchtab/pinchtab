@@ -36,6 +36,9 @@ type ActionRequest struct {
 	Kind     string `json:"kind"`
 	Ref      string `json:"ref,omitempty"`
 	Selector string `json:"selector,omitempty"`
+	// RequestedSelector keeps what the caller sent after resolution has turned
+	// Selector into NodeID, so a failure hint can name it.
+	RequestedSelector string `json:"-"`
 
 	// Text/Value use omitempty, and HasText records that one of them was
 	// SUPPLIED, for the same reason X/Y do below: an empty fill is a

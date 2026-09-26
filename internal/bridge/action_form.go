@@ -64,11 +64,18 @@ func readCheckableState(ctx context.Context, objectID string) (checkableState, e
 }
 
 func (b *Bridge) actionFocus(ctx context.Context, req ActionRequest) (map[string]any, error) {
+	nodeID := req.NodeID
 	if req.Selector != "" {
-		return map[string]any{"focused": true}, chromedp.Run(ctx, chromedp.Focus(req.Selector, chromedp.ByQuery))
+		node, err := firstNodeBySelector(ctx, req.Selector)
+		if err != nil {
+			return nil, err
+		}
+		nodeID = int64(node.BackendNodeID)
 	}
-	if req.NodeID > 0 {
-		return map[string]any{"focused": true}, focusBackendNode(ctx, req.NodeID)
+	if nodeID > 0 {
+		if err := focusBackendNode(ctx, nodeID); err != nil {
+			return nil, err
+		}
 	}
 	return map[string]any{"focused": true}, nil
 }
