@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -167,9 +168,12 @@ func (h *Handlers) handleStorageDelete(w http.ResponseWriter, r *http.Request) {
 	if !decodeOptionalJSON(w, r, &req) {
 		return
 	}
+	query := r.URL.Query()
+	req.TabID = cmp.Or(req.TabID, query.Get("tabId"))
+	req.Key = cmp.Or(req.Key, query.Get("key"))
 
 	var err error
-	req.Type, err = storageScope(req.Type)
+	req.Type, err = storageScope(cmp.Or(req.Type, query.Get("type")))
 	if err != nil {
 		httpx.Error(w, 400, err)
 		return

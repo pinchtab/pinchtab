@@ -306,3 +306,53 @@ func TestOpenAPI_StorageModeledOnceWithMethodMetadata(t *testing.T) {
 		}
 	}
 }
+
+func TestStorageDeleteTakesTypeAndKeyFromTheQueryWhenTheBodyOmitsThem(t *testing.T) {
+	h := New(&mockBridge{}, &config.RuntimeConfig{AllowStateExport: true}, nil, nil, nil)
+	var scripts []string
+	h.evalJS = func(_ context.Context, expr string, out *string) error {
+		scripts = append(scripts, expr)
+		*out = `{"success":true,"origin":"http://example.com"}`
+		return nil
+	}
+	for _, tc := range []struct {
+		target, body string
+		status       int
+		clears       []string
+		keeps        []string
+	}{
+		{"/storage?type=bogus", "", http.StatusBadRequest, nil, nil},
+		{"/storage?type=session", "", http.StatusOK, []string{"sessionStorage.clear()"}, []string{"localStorage"}},
+		{"/storage?type=local&key=token", "", http.StatusOK, []string{`localStorage.removeItem("token")`}, []string{"sessionStorage"}},
+		{"/storage?type=session", `{"type":"local"}`, http.StatusOK, []string{"localStorage.clear()"}, []string{"sessionStorage"}},
+		{"/storage?type=bogus", `{"type":"local"}`, http.StatusOK, []string{"localStorage.clear()"}, []string{"sessionStorage"}},
+	} {
+		t.Run(tc.target+" "+tc.body, func(t *testing.T) {
+			scripts = nil
+			w := httptest.NewRecorder()
+			h.HandleStorage(w, httptest.NewRequest(http.MethodDelete, tc.target, strings.NewReader(tc.body)))
+			if w.Code != tc.status {
+				t.Fatalf("status %d %s, want %d", w.Code, w.Body.String(), tc.status)
+			}
+			if tc.status != http.StatusOK {
+				if len(scripts) != 0 {
+					t.Fatalf("a refused delete ran %d scripts", len(scripts))
+				}
+				return
+			}
+			if len(scripts) != 1 {
+				t.Fatalf("ran %d scripts, want 1", len(scripts))
+			}
+			for _, want := range tc.clears {
+				if !strings.Contains(scripts[0], want) {
+					t.Errorf("script does not run %s:\n%s", want, scripts[0])
+				}
+			}
+			for _, untouched := range tc.keeps {
+				if strings.Contains(scripts[0], untouched) {
+					t.Errorf("script touches %s:\n%s", untouched, scripts[0])
+				}
+			}
+		})
+	}
+}
