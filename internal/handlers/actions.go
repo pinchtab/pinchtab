@@ -146,7 +146,7 @@ func (h *Handlers) classifyActionError(err error, req bridge.ActionRequest, tabI
 	case errors.Is(err, ErrTargetNotFound):
 		return refNotFoundFailure(err, rr)
 	case selectorFailureCode(err) != "":
-		return actionErrorReply{status: selectorFailureStatus(err), code: selectorFailureCode(err), message: err.Error()}
+		return actionErrorReply{status: selectorFailureStatus(err), code: selectorFailureCode(err), message: err.Error(), details: selectorFailureDetails(err)}
 	case errors.As(err, &noOption):
 		return actionErrorReply{status: http.StatusUnprocessableEntity, code: "option_not_found", message: prefixed, details: map[string]any{
 			"available": noOption.Available,
@@ -854,6 +854,9 @@ func (h *Handlers) HandleAction(w http.ResponseWriter, r *http.Request) {
 	resp := map[string]any{"success": true, "result": result, "route": actionRoute}
 	if recoveryResult != nil {
 		resp["recovery"] = recoveryResult
+	}
+	if selectorResolution.resolved != nil {
+		resp["resolved"] = selectorResolution.resolved
 	}
 	httpx.JSON(w, 200, resp)
 }
