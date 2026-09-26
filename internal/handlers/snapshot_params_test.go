@@ -11,12 +11,14 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/pinchtab/pinchtab/internal/bridge"
+	"github.com/pinchtab/pinchtab/internal/browserops"
 	"github.com/pinchtab/pinchtab/internal/config"
 	"gopkg.in/yaml.v3"
 )
@@ -654,5 +656,23 @@ func TestEveryResponseBranchDisclosesIgnoredParams(t *testing.T) {
 			t.Errorf("%s: this response branch calls neither attachIgnoredParams nor snapshotFraming, so a caller served by it is never told which of its parameters did nothing; the helpers make the disclosure easy to add, and only this scan makes it hard to forget",
 				fset.Position(block.Pos()))
 		}
+	}
+}
+
+func TestYamlSnapshotRouteUsesTheJSONKeys(t *testing.T) {
+	route := &browserops.RouteMetadata{RequestedBrowser: "chrome", UsedBrowser: "chrome"}
+	content, _, _, err := renderSnapshot("yaml", snapshotRender{route: route})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body struct {
+		Route map[string]any `yaml:"route"`
+	}
+	if err := yaml.Unmarshal(content, &body); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"requestedProvider": "chrome", "usedProvider": "chrome", "escalated": false}
+	if !reflect.DeepEqual(body.Route, want) {
+		t.Fatalf("yaml route = %v, want the json keys %v", body.Route, want)
 	}
 }

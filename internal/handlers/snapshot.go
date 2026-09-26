@@ -466,7 +466,11 @@ func renderSnapshot(format string, in snapshotRender) (content []byte, contentTy
 	case format == "text" && !in.diff():
 		return []byte(renderSnapshotText(in)), "text/plain; charset=utf-8", ".txt", nil
 	case format == "yaml":
-		content, err = yaml.Marshal(snapshotData(in))
+		data := snapshotData(in)
+		if data["route"], err = jsonShape(in.route); err != nil {
+			return nil, "", "", fmt.Errorf("marshal route: %w", err)
+		}
+		content, err = yaml.Marshal(data)
 		if err != nil {
 			return nil, "", "", fmt.Errorf("marshal yaml: %w", err)
 		}
@@ -478,6 +482,18 @@ func renderSnapshot(format string, in snapshotRender) (content []byte, contentTy
 		}
 		return append(content, '\n'), "application/json", ".json", nil
 	}
+}
+
+// yaml.Marshal ignores json tags, so a json-tagged struct is rendered through
+// its JSON shape to keep the yaml keys identical to the json reply.
+func jsonShape(v any) (any, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	var shape any
+	err = json.Unmarshal(raw, &shape)
+	return shape, err
 }
 
 func renderSnapshotCompact(in snapshotRender) string {
