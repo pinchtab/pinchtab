@@ -135,3 +135,19 @@ func TestConsoleAndErrors_JSONPrintsBodyOnce(t *testing.T) {
 		t.Errorf("terse errors output changed: %q", terse)
 	}
 }
+
+func TestConsoleClearPrintsOnlyItsDoneLine(t *testing.T) {
+	m := newMockServer()
+	defer m.close()
+	m.responses["POST /console/clear"] = mockResponse{statusCode: 200, body: `{"success":true,"tabId":"t1"}`}
+	cmd := &cobra.Command{}
+	cmd.Flags().String("tab", "", "")
+	_ = cmd.Flags().Set("tab", "t1")
+
+	out := captureStdout(t, func() {
+		ConsoleClear(m.server.Client(), m.base(), "", cmd)
+	})
+	if out != "Console logs cleared\n" {
+		t.Fatalf("stdout must be the done line alone, got %q", out)
+	}
+}

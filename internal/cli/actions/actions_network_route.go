@@ -79,7 +79,7 @@ func NetworkUnroute(client *http.Client, base, token string, cmd *cobra.Command,
 		params.Set("pattern", pattern)
 	}
 	path := networkRoutePath(cmd)
-	result := requireMap(apiclient.DoDelete(client, base, token, path, params), 1, "Failed to remove route(s)")
+	result := requireMap(apiclient.DoDelete(client, base, token, path, params, apiclient.Quiet()), 1, "Failed to remove route(s)")
 
 	jsonOutput, _ := cmd.Flags().GetBool("json")
 	if jsonOutput {
@@ -95,7 +95,7 @@ func NetworkUnroute(client *http.Client, base, token string, cmd *cobra.Command,
 
 func NetworkRules(client *http.Client, base, token string, cmd *cobra.Command) {
 	path := networkRoutePath(cmd)
-	result := requireMap(apiclient.DoGet(client, base, token, path, nil), 1, "Failed to list routes")
+	result := requireMap(apiclient.DoGet(client, base, token, path, nil, apiclient.Quiet()), 1, "Failed to list routes")
 
 	jsonOutput, _ := cmd.Flags().GetBool("json")
 	if jsonOutput {
