@@ -96,7 +96,7 @@ func (h *Handlers) HandleUpload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if len(req.Files) == 0 && len(req.Paths) == 0 {
-		httpx.Error(w, 400, fmt.Errorf("either 'files' (base64) or 'paths' (sandbox paths) required"))
+		respondMissingParameter(w, missingParameter("files").or("paths").withHint("files carries base64 content, paths names sandbox files"))
 		return
 	}
 	if len(req.Files)+len(req.Paths) > maxFiles {

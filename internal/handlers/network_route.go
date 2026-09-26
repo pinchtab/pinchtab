@@ -133,7 +133,7 @@ func (h *Handlers) handleNetworkRouteFor(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	if req.Pattern == "" {
-		httpx.Error(w, 400, fmt.Errorf("pattern required"))
+		respondMissingParameter(w, missingParameter("pattern"))
 		return
 	}
 	// Early validation for clean 400s. AddRule re-checks authoritatively so

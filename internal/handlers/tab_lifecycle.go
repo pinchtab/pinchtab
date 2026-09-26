@@ -45,7 +45,7 @@ func (h *Handlers) HandleTab(w http.ResponseWriter, r *http.Request) {
 
 	case "focus":
 		if req.TabID == "" {
-			httpx.Error(w, 400, fmt.Errorf("tabId required"))
+			respondMissingParameter(w, missingParameter("tabId"))
 			return
 		}
 		if !h.ensureBrowserOrRespond(w, h.Config) {

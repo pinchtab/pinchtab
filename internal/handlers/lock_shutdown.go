@@ -23,8 +23,8 @@ func (h *Handlers) HandleTabLock(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, 400, fmt.Errorf("decode: %w", err))
 		return
 	}
-	if req.TabID == "" || req.Owner == "" {
-		httpx.Error(w, 400, fmt.Errorf("tabId and owner required"))
+	if missing, ok := missingLockParameter(req.TabID, req.Owner); ok {
+		respondMissingParameter(w, missing)
 		return
 	}
 
@@ -57,8 +57,8 @@ func (h *Handlers) HandleTabUnlock(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, 400, fmt.Errorf("decode: %w", err))
 		return
 	}
-	if req.TabID == "" || req.Owner == "" {
-		httpx.Error(w, 400, fmt.Errorf("tabId and owner required"))
+	if missing, ok := missingLockParameter(req.TabID, req.Owner); ok {
+		respondMissingParameter(w, missing)
 		return
 	}
 
@@ -97,4 +97,14 @@ func (h *Handlers) HandleShutdown(shutdownFn func()) func(http.ResponseWriter, *
 			shutdownFn()
 		}()
 	}
+}
+
+func missingLockParameter(tabID, owner string) (*missingParameterError, bool) {
+	switch {
+	case tabID == "":
+		return missingParameter("tabId"), true
+	case owner == "":
+		return missingParameter("owner"), true
+	}
+	return nil, false
 }

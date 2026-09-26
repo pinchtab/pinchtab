@@ -303,7 +303,7 @@ func (h *Handlers) HandleNetworkByID(w http.ResponseWriter, r *http.Request) {
 
 	requestID := r.PathValue("requestId")
 	if requestID == "" {
-		httpx.Error(w, 400, fmt.Errorf("requestId required"))
+		respondMissingParameter(w, missingParameter("requestId"))
 		return
 	}
 	retainedTimeout, err := parseWaitRetainedTimeout(r)
@@ -518,7 +518,7 @@ func (h *Handlers) HandleTabNetworkByID(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if r.PathValue("requestId") == "" {
-		httpx.Error(w, 400, fmt.Errorf("request id required"))
+		respondMissingParameter(w, missingParameter("requestId"))
 		return
 	}
 	h.withPathTabID(w, r, h.HandleNetworkByID)

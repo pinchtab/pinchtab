@@ -75,7 +75,7 @@ func (h *Handlers) HandleAuditPage(w http.ResponseWriter, r *http.Request) {
 	}
 	req.URL = strings.TrimSpace(req.URL)
 	if req.URL == "" {
-		httpx.Error(w, 400, fmt.Errorf("url required"))
+		respondMissingParameter(w, missingParameter("url"))
 		return
 	}
 

@@ -37,7 +37,7 @@ func (h *Handlers) HandleEvaluate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Expression == "" {
-		httpx.Error(w, 400, fmt.Errorf("expression required"))
+		respondMissingParameter(w, missingParameter("expression"))
 		return
 	}
 

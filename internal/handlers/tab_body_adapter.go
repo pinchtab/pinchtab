@@ -27,7 +27,7 @@ func decodeJSONBody[T any](w http.ResponseWriter, r *http.Request) (T, bool) {
 func requirePathTabID(w http.ResponseWriter, r *http.Request) (string, bool) {
 	tabID := strings.TrimSpace(r.PathValue("id"))
 	if tabID == "" {
-		httpx.Error(w, 400, fmt.Errorf("tab id required"))
+		respondMissingParameter(w, missingParameter("id").withHint("the tab id is the path segment"))
 		return "", false
 	}
 	return tabID, true

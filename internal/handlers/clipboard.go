@@ -93,7 +93,7 @@ func (h *Handlers) HandleClipboardWrite(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if req.Text == nil {
-		httpx.Error(w, http.StatusBadRequest, fmt.Errorf("text required"))
+		respondMissingParameter(w, missingParameter("text"))
 		return
 	}
 	if len(*req.Text) > maxClipboardTextBytes {

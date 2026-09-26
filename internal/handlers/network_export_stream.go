@@ -40,7 +40,7 @@ func (h *Handlers) HandleNetworkExportStream(w http.ResponseWriter, r *http.Requ
 
 	userPath := r.URL.Query().Get("path")
 	if userPath == "" {
-		httpx.Error(w, 400, fmt.Errorf("path required for streaming export"))
+		respondMissingParameter(w, missingParameter("path").withHint("the streaming export writes to a file"))
 		return
 	}
 

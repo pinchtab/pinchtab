@@ -30,7 +30,7 @@ func (h *Handlers) HandleAudit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(req.URLs) == 0 && req.SitemapURL == "" && len(req.SeaportalResults) == 0 {
-		httpx.Error(w, 400, fmt.Errorf("urls, sitemapUrl, or seaportalResults required"))
+		respondMissingParameter(w, missingParameter("urls").or("sitemapUrl or seaportalResults"))
 		return
 	}
 

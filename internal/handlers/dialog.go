@@ -25,7 +25,7 @@ func (h *Handlers) HandleDialog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Action == "" {
-		httpx.Error(w, 400, fmt.Errorf("action required (accept or dismiss)"))
+		respondMissingParameter(w, missingParameter("action").withHint("accept or dismiss"))
 		return
 	}
 	if req.Action != "accept" && req.Action != "dismiss" {

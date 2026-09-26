@@ -57,7 +57,7 @@ func TestTabScopedPrologueRejections(t *testing.T) {
 			name:      "missing tab id",
 			pathID:    "",
 			body:      func(valid string) string { return valid },
-			wantError: "tab id required",
+			wantError: "id is required: the tab id is the path segment",
 		},
 		{
 			name:      "malformed body",
