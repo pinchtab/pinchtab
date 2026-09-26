@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/chromedp/chromedp"
 )
@@ -38,6 +39,7 @@ const (
 	ElementNotVisible   ElementState = "not_visible"
 	ElementNotFocusable ElementState = "not_focusable"
 	ElementNotSelect    ElementState = "not_a_select"
+	ElementReplaced     ElementState = "element_replaced"
 )
 
 // ElementStateError reports an element that cannot take an action because of
@@ -88,7 +90,22 @@ const prepareFillJS = `function(v) {
 	return {kind: 'value', element: describe};
 }`
 
+// FillByNodeID refuses a node whose document the page has replaced rather than
+// letting it read as not-found: ref recovery would otherwise write into whichever
+// element of the new document best matches, one the caller never named.
 func FillByNodeID(ctx context.Context, nodeID int64, value string) error {
+	return refuseReplacedDocument(fillByNodeID(ctx, nodeID, value))
+}
+
+func refuseReplacedDocument(err error) error {
+	if err != nil && strings.Contains(err.Error(), "does not belong to the document") {
+		return &ElementStateError{State: ElementReplaced,
+			Reason: "the element is gone: the page replaced its document (e.g. a rerendered iframe); take a fresh snapshot and use the new ref"}
+	}
+	return err
+}
+
+func fillByNodeID(ctx context.Context, nodeID int64, value string) error {
 	if err := RefuseDisabled(ctx, nodeID); err != nil {
 		return err
 	}

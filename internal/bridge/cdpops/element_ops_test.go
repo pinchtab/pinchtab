@@ -4,10 +4,15 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/dom"
 	"github.com/chromedp/chromedp"
+	"github.com/pinchtab/semantic/recovery"
 )
 
 const fillFixtureHTML = `<!doctype html><html><body>
@@ -141,5 +146,80 @@ func TestSelectByNodeIDMatchesOptionsAndReportsHow(t *testing.T) {
 	var noMatch *NoOptionMatchError
 	if !errors.As(err, &noMatch) || len(noMatch.Available) != 2 {
 		t.Fatalf("SelectByNodeID(zzz) = %v, want option miss listing both options", err)
+	}
+}
+
+const rerenderedFrameHTML = `<!doctype html><body><iframe id="f" srcdoc="<input id='legacy' value='old'>"></iframe>
+<script>window.replaceTestFrame=function(){var n=document.createElement('iframe');n.id='f';n.srcdoc="<input id='fresh' value=''>";document.getElementById('f').replaceWith(n);}</script></body>`
+
+func frameInputNodeID(t *testing.T, ctx context.Context, id string) int64 {
+	t.Helper()
+	var find func(n *cdp.Node) *cdp.Node
+	find = func(n *cdp.Node) *cdp.Node {
+		if n.AttributeValue("id") == id {
+			return n
+		}
+		children := n.Children
+		if n.ContentDocument != nil {
+			children = append(children, n.ContentDocument)
+		}
+		for _, c := range children {
+			if f := find(c); f != nil {
+				return f
+			}
+		}
+		return nil
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var nodeID int64
+		if err := chromedp.Run(ctx, chromedp.ActionFunc(func(c context.Context) error {
+			root, err := dom.GetDocument().WithDepth(-1).WithPierce(true).Do(c)
+			if err != nil {
+				return err
+			}
+			if node := find(root); node != nil {
+				nodeID = int64(node.BackendNodeID)
+			}
+			return nil
+		})); err != nil {
+			t.Fatal(err)
+		}
+		if nodeID != 0 {
+			return nodeID
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no #%s in any frame", id)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func TestFillByNodeIDRefusesANodeWhoseIframeWasRerendered(t *testing.T) {
+	ctx := browserTab(t)
+	dataURL := "data:text/html;base64," + base64.StdEncoding.EncodeToString([]byte(rerenderedFrameHTML))
+	if err := chromedp.Run(ctx, chromedp.Navigate(dataURL)); err != nil {
+		t.Fatal(err)
+	}
+	legacy := frameInputNodeID(t, ctx, "legacy")
+	if err := chromedp.Run(ctx, chromedp.Evaluate("window.replaceTestFrame()", nil)); err != nil {
+		t.Fatal(err)
+	}
+	fresh := frameInputNodeID(t, ctx, "fresh")
+
+	err := FillByNodeID(ctx, legacy, "stale")
+
+	var stateErr *ElementStateError
+	if !errors.As(err, &stateErr) || stateErr.State != ElementReplaced || !strings.Contains(err.Error(), "fresh snapshot") {
+		t.Fatalf("FillByNodeID(rerendered iframe node) = %v, want element_replaced naming a fresh snapshot", err)
+	}
+	if ft := recovery.ClassifyFailure(fmt.Errorf("action fill: %w", err)); ft.Recoverable() {
+		t.Fatalf("ref recovery classifies the refusal as %s and would write into another element", ft)
+	}
+	if got, err := ReadInputValue(ctx, fresh); err != nil || got != "" {
+		t.Fatalf("fresh field = %q (%v), want it untouched", got, err)
+	}
+	if err := FillByNodeID(ctx, fresh, "fresh-456"); err != nil {
+		t.Fatalf("a live node in the new frame must still fill: %v", err)
 	}
 }
