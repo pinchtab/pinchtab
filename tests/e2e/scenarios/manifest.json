@@ -31,6 +31,12 @@
         "pr"
       ]
     },
+    "api/wait-fn-basic.sh": {
+      "tags": [
+        "wait",
+        "pr"
+      ]
+    },
     "api/keyboard-focus-basic.sh": {
       "tags": [
         "keyboard",

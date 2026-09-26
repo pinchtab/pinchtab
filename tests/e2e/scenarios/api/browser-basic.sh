@@ -312,6 +312,48 @@ fi
 end_test
 
 # ─────────────────────────────────────────────────────────────────
+start_test "snapshot: format=yaml carries the json keys, frame-scoped too"
+
+pt_post /navigate -d "{\"url\":\"${FIXTURES_URL}/iframe.html\"}"
+pt_post /frame -d '{"target":"#payment-frame"}'
+assert_ok "set frame scope"
+
+pt_get "/snapshot?filter=interactive"
+assert_ok "json snapshot"
+SNAP_JSON="$RESULT"
+pt_get "/snapshot?filter=interactive&format=yaml"
+assert_ok "yaml snapshot"
+SNAP_YAML="$RESULT"
+
+yaml_key_missing() {
+  local indent="$1"
+  shift
+  local key
+  for key in "$@"; do
+    grep -qE "^${indent}(- )?${key}:" <<<"$SNAP_YAML" || echo "$key"
+  done
+}
+
+assert_json_exists "$SNAP_JSON" '.frame.frameId' "json snapshot is frame-scoped"
+MISSING=$(yaml_key_missing "" $(jq -r 'keys[]' <<<"$SNAP_JSON"))
+MISSING+=$(yaml_key_missing " +" $(jq -r '[.route, .frame, .nodes[0]] | map(select(. != null) | keys[]) | .[]' <<<"$SNAP_JSON"))
+if [ -z "$MISSING" ]; then
+  pass_assert "yaml has every json key at top level and in route, frame and node"
+else
+  fail_assert "yaml lacks json keys: $MISSING"
+fi
+if grep -qE "^ *(- )?(frameid|frameurl|frametitle|requestedbrowser|usedbrowser|fallbackattempts|backendnodeid):" <<<"$SNAP_YAML"; then
+  fail_assert "yaml uses Go field names"
+else
+  pass_assert "yaml uses no Go field names"
+fi
+
+pt_post /frame -d '{"target":"main"}'
+assert_ok "reset frame scope"
+
+end_test
+
+# ─────────────────────────────────────────────────────────────────
 start_test "snapshot: output=file"
 
 pt_post /navigate -d "{\"url\":\"${FIXTURES_URL}/index.html\"}"
