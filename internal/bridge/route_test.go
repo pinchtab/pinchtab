@@ -4,9 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/chromedp/chromedp"
+	"github.com/pinchtab/pinchtab/internal/testbrowser"
 )
 
 func TestGlobMatch(t *testing.T) {
@@ -833,5 +838,42 @@ func TestRouteManager_AddRule_RefusesFulfillOnALiteralProtectedURL(t *testing.T)
 	}
 	if len(rm.List("tab1")) != 0 {
 		t.Fatal("a refused rule was stored")
+	}
+}
+
+func TestRouteManager_RefusedFulfillOnAllowlistedHostReachesRules(t *testing.T) {
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = io.WriteString(w, "real")
+	}))
+	defer site.Close()
+
+	ctx, cancel := context.WithTimeout(testbrowser.Context(t), 30*time.Second)
+	defer cancel()
+	if err := chromedp.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	rm := NewRouteManager(func() []string { return []string{"127.0.0.1"} })
+	const pattern = "*/mocked*"
+	if err := rm.AddRule(ctx, "tab", RouteRule{Pattern: pattern, Action: RouteActionFulfill, Body: "forged"}); err != nil {
+		t.Fatalf("AddRule: %v", err)
+	}
+	defer rm.RemoveTab("tab")
+
+	var body string
+	if err := chromedp.Run(ctx, chromedp.Navigate(site.URL+"/mocked"), chromedp.Evaluate(`document.body.innerText`, &body)); err != nil {
+		t.Fatal(err)
+	}
+	if body != "real" {
+		t.Fatalf("body = %q, want the real page: fulfill on an allowlisted host must fall through", body)
+	}
+
+	rules := rm.List("tab")
+	if len(rules) != 1 || rules[0].ForgeryBlocked == nil {
+		t.Fatalf("rules = %+v, want one fulfill rule carrying forgeryBlocked", rules)
+	}
+	if got := *rules[0].ForgeryBlocked; got.Count < 1 || got.Reason != forgeryRefusedAllowlisted {
+		t.Fatalf("forgeryBlocked = %+v, want at least one refusal naming the allowlist", got)
 	}
 }
