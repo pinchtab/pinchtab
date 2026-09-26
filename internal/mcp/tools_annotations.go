@@ -57,6 +57,7 @@ var toolClasses = map[string]toolClass{
 	"pinchtab_eval":             destructiveTool,
 	"pinchtab_close_tab":        destructiveTool,
 	"pinchtab_cookies_set":      destructiveTool,
+	"pinchtab_cookies_delete":   destructiveTool,
 	"pinchtab_network_clear":    destructiveTool,
 	"pinchtab_network_route":    destructiveTool,
 	"pinchtab_network_unroute":  destructiveTool,

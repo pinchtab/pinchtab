@@ -59,6 +59,7 @@ func rawHandlerMap(c *Client) map[string]func(context.Context, mcp.CallToolReque
 		"pinchtab_health":          handleHealth(c),
 		"pinchtab_cookies":         handleCookies(c),
 		"pinchtab_cookies_set":     handleCookiesSet(c),
+		"pinchtab_cookies_delete":  handleCookiesDelete(c),
 		"pinchtab_connect_profile": handleConnectProfile(c),
 		"pinchtab_handoff":         handleHandoff(c),
 		"pinchtab_resume":          handleResume(c),

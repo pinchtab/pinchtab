@@ -535,6 +535,10 @@ func (m *MockBridge) ClearCookies(ctx context.Context) error {
 	return nil
 }
 
+func (m *MockBridge) DeleteCookie(ctx context.Context, name, url, domain, path string) error {
+	return nil
+}
+
 func (m *MockBridge) Evaluate(ctx context.Context, expression string, result any, opts bridge.EvalOpts) error {
 	return nil
 }

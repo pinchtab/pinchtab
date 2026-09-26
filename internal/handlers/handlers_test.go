@@ -289,6 +289,10 @@ func (m *mockBridge) GetCookies(ctx context.Context, urls []string) ([]bridge.Co
 	return nil, nil
 }
 
+func (m *mockBridge) DeleteCookie(ctx context.Context, name, url, domain, path string) error {
+	return nil
+}
+
 func (m *mockBridge) SetCookie(ctx context.Context, params bridge.SetCookieParams) error {
 	return nil
 }

@@ -113,19 +113,68 @@ type cookieSetRequest struct {
 	Expires  float64 `json:"expires"`
 }
 
-// HandleClearCookies clears all browser cookies.
+// HandleClearCookies clears all browser cookies, or deletes one when ?name= is given.
 //
 // @Endpoint DELETE /cookies
 func (h *Handlers) HandleClearCookies(w http.ResponseWriter, r *http.Request) {
 	if !h.ensureCookiesEnabled(w) {
 		return
 	}
+	h.clearOrDeleteCookies(w, r, r.URL.Query().Get("tabId"))
+}
 
+type cookieSelector struct {
+	name, url, domain, path string
+}
+
+func readCookieSelector(w http.ResponseWriter, r *http.Request) (cookieSelector, bool) {
+	q := r.URL.Query()
+	sel := cookieSelector{name: q.Get("name"), url: q.Get("url"), domain: q.Get("domain"), path: q.Get("path")}
+	if sel.name == "" && (sel.url != "" || sel.domain != "" || sel.path != "") {
+		httpx.Error(w, 400, fmt.Errorf("url, domain and path select one cookie and need name; omit them all to clear every cookie"))
+		return sel, false
+	}
+	return sel, true
+}
+
+func (h *Handlers) clearOrDeleteCookies(w http.ResponseWriter, r *http.Request, tabID string) {
+	sel, ok := readCookieSelector(w, r)
+	if !ok {
+		return
+	}
 	if err := h.ensureBrowser(h.Config); err != nil {
 		httpx.Error(w, http.StatusServiceUnavailable, err)
 		return
 	}
+	if sel.name != "" {
+		h.deleteCookie(w, r, tabID, sel)
+		return
+	}
+	h.clearCookies(w, r)
+}
 
+func (h *Handlers) deleteCookie(w http.ResponseWriter, r *http.Request, tabID string, sel cookieSelector) {
+	ctx, tabID, ok := h.guardedTabContext(w, r, tabID, guardDomainPolicy)
+	if !ok {
+		return
+	}
+	if sel.url != "" && !h.enforceURLDomainPolicy(w, sel.url) {
+		return
+	}
+	tCtx, tCancel := context.WithTimeout(ctx, 10*time.Second)
+	defer tCancel()
+	if err := h.Bridge.DeleteCookie(tCtx, sel.name, sel.url, sel.domain, sel.path); err != nil {
+		if h.writeBridgeUnavailable(w, err) {
+			return
+		}
+		httpx.Error(w, http.StatusInternalServerError, fmt.Errorf("delete cookie: %w", err))
+		return
+	}
+	h.recordActivity(r, activity.Update{Action: "cookies.delete", TabID: tabID, Ref: sel.name})
+	httpx.JSON(w, http.StatusOK, map[string]any{"status": "deleted", "name": sel.name})
+}
+
+func (h *Handlers) clearCookies(w http.ResponseWriter, r *http.Request) {
 	ctx := h.Bridge.BrowserContext()
 	if err := h.Bridge.ClearCookies(ctx); err != nil {
 		if h.writeBridgeUnavailable(w, err) {
@@ -140,11 +189,10 @@ func (h *Handlers) HandleClearCookies(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]any{"status": "cleared"})
 }
 
-// HandleTabClearCookies clears EVERY cookie in the browser, for every origin. The
-// tab id addresses the route and is verified to exist; it does not scope the wipe,
-// and no cookie belonging only to this tab's origin can be cleared on its own. The
-// tab-scoped spelling exists for API consistency with the GET and POST variants,
-// which are genuinely per-tab.
+// HandleTabClearCookies without ?name= clears EVERY cookie in the browser, for
+// every origin: the tab id addresses the route and is verified to exist, it does
+// not scope the wipe. With ?name= it deletes that one cookie, defaulting the URL
+// to this tab's page.
 //
 // @Endpoint DELETE /tabs/{id}/cookies
 func (h *Handlers) HandleTabClearCookies(w http.ResponseWriter, r *http.Request) {
@@ -157,13 +205,12 @@ func (h *Handlers) HandleTabClearCookies(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	// Verify tab exists before clearing.
 	if _, _, err := h.tabContext(r, tabID); err != nil {
 		WriteTabContextError(w, err, 404)
 		return
 	}
 
-	h.HandleClearCookies(w, r)
+	h.clearOrDeleteCookies(w, r, tabID)
 }
 
 func (h *Handlers) HandleSetCookies(w http.ResponseWriter, r *http.Request) {

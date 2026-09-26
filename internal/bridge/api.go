@@ -89,6 +89,7 @@ type BridgeAPI interface {
 	CanClearCache(ctx context.Context) (bool, error)
 
 	ClearCookies(ctx context.Context) error
+	DeleteCookie(ctx context.Context, name, url, domain, path string) error
 
 	Evaluate(ctx context.Context, expression string, result any, opts EvalOpts) error
 

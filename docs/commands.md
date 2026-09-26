@@ -415,6 +415,7 @@ pinchtab state delete <name>            # Delete a saved state file
 pinchtab state clean --older-than <h>   # Remove state files older than <h> hours (default 24)
 pinchtab cookies get                    # Cookies for the tab's current page (--name, --url)
 pinchtab cookies set <name> <value>     # Set a cookie (--domain, --path, --secure, --http-only, --same-site)
+pinchtab cookies delete <name>          # Delete one cookie (--url, --domain, --path; default: the tab's current page)
 pinchtab cookies clear                  # Clear ALL browser cookies, every origin
 ```
 

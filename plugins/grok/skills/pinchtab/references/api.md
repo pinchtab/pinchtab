@@ -526,7 +526,11 @@ curl /cookies
 curl -X POST /cookies -H 'Content-Type: application/json' \
   -d '{"url":"https://pinchtab.com","cookies":[{"name":"session","value":"abc123"}]}'
 
-# Clear cookies (requires security.allowCookies=true)
+# Delete one cookie by name (url/domain/path optional; defaults to the tab's current page)
+curl -X DELETE '/cookies?name=session'
+curl -X DELETE '/cookies?name=session&domain=pinchtab.com&path=/'
+
+# Clear every cookie in the browser (requires security.allowCookies=true)
 curl -X DELETE /cookies
 ```
 

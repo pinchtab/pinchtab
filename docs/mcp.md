@@ -114,7 +114,7 @@ PINCHTAB_TOKEN=<that-host-token> pinchtab --server http://remote:9867 mcp
 
 ## Available Tools
 
-PinchTab currently exposes 47 tools:
+PinchTab currently exposes 48 tools:
 
 - Navigation: 9
 - Interaction: 8
@@ -122,7 +122,7 @@ PinchTab currently exposes 47 tools:
 - Content: 4
 - Recording: 1
 - Site: 1
-- Tab management: 6
+- Tab management: 7
 - Human handoff: 3
 - Wait utilities: 1
 - Network: 6
@@ -178,6 +178,7 @@ PinchTab currently exposes 47 tools:
 - `pinchtab_health`
 - `pinchtab_cookies` (requires `security.allowCookies`)
 - `pinchtab_cookies_set` (requires `security.allowCookies`)
+- `pinchtab_cookies_delete` (requires `security.allowCookies`)
 - `pinchtab_connect_profile`
 
 ### Human Handoff

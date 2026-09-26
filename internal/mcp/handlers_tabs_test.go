@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -91,6 +92,32 @@ func TestHandleCookies(t *testing.T) {
 	text := resultText(t, r)
 	if !strings.Contains(text, "/cookies") {
 		t.Errorf("expected /cookies, got %s", text)
+	}
+}
+
+func TestHandleCookiesDeleteSendsEveryArgumentAsQuery(t *testing.T) {
+	var seen struct {
+		method, path string
+		query        url.Values
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen.method, seen.path, seen.query = r.Method, r.URL.Path, r.URL.Query()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"deleted","name":"sid"}`))
+	}))
+	defer srv.Close()
+
+	callTool(t, "pinchtab_cookies_delete", map[string]any{
+		"name": "sid", "url": "https://h/x", "domain": "h", "path": "/x", "tabId": "t1",
+	}, srv)
+
+	if seen.method != http.MethodDelete || seen.path != "/cookies" {
+		t.Fatalf("request = %s %s, want DELETE /cookies", seen.method, seen.path)
+	}
+	for key, want := range map[string]string{"name": "sid", "url": "https://h/x", "domain": "h", "path": "/x", "tabId": "t1"} {
+		if got := seen.query.Get(key); got != want {
+			t.Errorf("query %s = %q, want %q", key, got, want)
+		}
 	}
 }
 

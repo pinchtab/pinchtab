@@ -88,6 +88,7 @@ A tool refuses any argument it does not declare: the error names the unknown key
 | `pinchtab_health` | Check server health. No params. |
 | `pinchtab_cookies` | Get cookies for current page. Optional: `tabId`. Requires `security.allowCookies: true`; values are session credentials and must not be logged or shared. |
 | `pinchtab_cookies_set` | Set one cookie on the current page (session reuse). Required: `name`, `value`. Optional: `url` (defaults to the tab's current page), `domain`, `path`, `sameSite`, `secure`, `httpOnly`, `expires`, `tabId`. An empty `value` blanks the cookie. Requires `security.allowCookies: true`. |
+| `pinchtab_cookies_delete` | Delete one cookie by name. Required: `name`. Optional: `url` (defaults to the tab's current page), `domain`, `path`, `tabId`. The per-cookie removal verb; do not set a past `expires` instead. Requires `security.allowCookies: true`. |
 | `pinchtab_connect_profile` | Return connect status for a profile. Required: `profile`. |
 
 ### Human Handoff

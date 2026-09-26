@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -159,6 +160,7 @@ type cookieClearMockBridge struct {
 	mockBridge
 	clearCookiesCalled bool
 	clearCookiesErr    error
+	deleted            []deletedCookie
 }
 
 func (m *cookieClearMockBridge) BrowserContext() context.Context {
@@ -170,6 +172,74 @@ func (m *cookieClearMockBridge) BrowserContext() context.Context {
 func (m *cookieClearMockBridge) ClearCookies(ctx context.Context) error {
 	m.clearCookiesCalled = true
 	return m.clearCookiesErr
+}
+
+type deletedCookie struct {
+	name, url, domain, path string
+}
+
+func (m *cookieClearMockBridge) DeleteCookie(ctx context.Context, name, url, domain, path string) error {
+	m.deleted = append(m.deleted, deletedCookie{name, url, domain, path})
+	return nil
+}
+
+func (m *cookieClearMockBridge) CurrentURL(ctx context.Context) (string, error) {
+	return "https://h/app", nil
+}
+
+func TestHandleClearCookies_NamedDeleteCallsTheBridgeWithTheSelector(t *testing.T) {
+	for _, route := range []struct {
+		name string
+		path string
+		call func(h *Handlers, w http.ResponseWriter, r *http.Request)
+	}{
+		{"root", "/cookies?name=sid&url=https://h/x&domain=h&path=/x", (*Handlers).HandleClearCookies},
+		{"tab", "/tabs/t1/cookies?name=sid&url=https://h/x&domain=h&path=/x", (*Handlers).HandleTabClearCookies},
+	} {
+		t.Run(route.name, func(t *testing.T) {
+			b := &cookieClearMockBridge{}
+			h := New(b, &config.RuntimeConfig{AllowCookies: true}, nil, nil, nil)
+			req := httptest.NewRequest("DELETE", route.path, nil)
+			req.SetPathValue("id", "t1")
+			w := httptest.NewRecorder()
+			route.call(h, w, req)
+
+			if w.Code != http.StatusOK {
+				t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+			}
+			want := []deletedCookie{{"sid", "https://h/x", "h", "/x"}}
+			if !reflect.DeepEqual(b.deleted, want) {
+				t.Fatalf("DeleteCookie calls = %v, want %v", b.deleted, want)
+			}
+			if b.clearCookiesCalled {
+				t.Fatal("a named delete must not clear every cookie")
+			}
+			var resp map[string]any
+			if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			if resp["status"] != "deleted" || resp["name"] != "sid" {
+				t.Errorf("response = %v, want status=deleted name=sid", resp)
+			}
+		})
+	}
+}
+
+func TestHandleClearCookies_SelectorWithoutNameIs400(t *testing.T) {
+	for _, query := range []string{"url=https://h/x", "domain=h", "path=/x"} {
+		b := &cookieClearMockBridge{}
+		h := New(b, &config.RuntimeConfig{AllowCookies: true}, nil, nil, nil)
+		req := httptest.NewRequest("DELETE", "/cookies?"+query, nil)
+		w := httptest.NewRecorder()
+		h.HandleClearCookies(w, req)
+
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("%s: expected 400, got %d: %s", query, w.Code, w.Body.String())
+		}
+		if b.clearCookiesCalled || len(b.deleted) > 0 {
+			t.Errorf("%s: an orphan selector must touch no cookie (cleared=%v deleted=%v)", query, b.clearCookiesCalled, b.deleted)
+		}
+	}
 }
 
 func TestHandleClearCookies_Success(t *testing.T) {

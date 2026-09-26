@@ -37,13 +37,26 @@ cookie without deleting it.`,
 	},
 }
 
+var cookiesDeleteCmd = &cobra.Command{
+	Use:   "delete <name>",
+	Short: "Delete one cookie by name",
+	Long: `Delete the cookie with this name that applies to the tab's current URL.
+Pass --url or --domain to select another origin and --path to narrow the match.`,
+	Args: cobra.ExactArgs(1),
+	Run: func(cmd *cobra.Command, args []string) {
+		runCLI(func(rt cliRuntime) {
+			browseractions.CookiesDelete(rt.client, rt.base, rt.token, cmd, args[0])
+		})
+	},
+}
+
 var cookiesClearCmd = &cobra.Command{
 	Use:   "clear",
 	Short: "Clear every cookie in the browser (all origins, not just this tab)",
 	Long: `Clear all browser cookies via CDP. This affects all origins and cannot be
-scoped to one tab or one domain — there is no per-cookie removal verb. Nothing in
-the CLI restores them; re-set what you need with cookies set, or reload a saved
-state with state load.`,
+scoped to one tab or one domain; use cookies delete <name> to remove one cookie.
+Nothing in the CLI restores them; re-set what you need with cookies set, or reload
+a saved state with state load.`,
 	Run: func(cmd *cobra.Command, args []string) {
 		runCLI(func(rt cliRuntime) {
 			browseractions.CookiesClear(rt.client, rt.base, rt.token, cmd)
@@ -52,9 +65,13 @@ state with state load.`,
 }
 
 func init() {
-	cookiesCmd.AddCommand(cookiesGetCmd, cookiesSetCmd, cookiesClearCmd)
+	cookiesCmd.AddCommand(cookiesGetCmd, cookiesSetCmd, cookiesDeleteCmd, cookiesClearCmd)
 
-	addTabFlag(cookiesGetCmd, cookiesSetCmd)
+	addTabFlag(cookiesGetCmd, cookiesSetCmd, cookiesDeleteCmd)
+
+	cookiesDeleteCmd.Flags().String("url", "", "Delete the cookie as seen from this URL (default: the tab's current page)")
+	cookiesDeleteCmd.Flags().String("domain", "", "Delete the cookie set for this domain")
+	cookiesDeleteCmd.Flags().String("path", "", "Only the cookie with this path")
 
 	cookiesGetCmd.Flags().String("name", "", "Only return the cookie with this name")
 	cookiesGetCmd.Flags().String("url", "", "Read cookies for this URL instead of the tab's current page")

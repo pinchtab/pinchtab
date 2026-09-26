@@ -331,6 +331,7 @@ pinchtab cookies get --name session             # one cookie
 pinchtab cookies get --url https://example.com  # read another origin
 pinchtab cookies set session abc123             # reuse a session without replaying a saved state
 pinchtab cookies set session ""                 # blank the value without deleting the cookie
+pinchtab cookies delete session                 # one cookie, matched against the tab's current page (--url/--domain/--path)
 pinchtab cookies clear                          # every cookie in the browser, all origins
 ```
 
@@ -345,7 +346,7 @@ pinchtab cookies clear                          # every cookie in the browser, a
 | `--http-only` | `set` | Mark the cookie HttpOnly |
 | `--tab <id>` | `get`, `set` | Target a specific tab |
 
-`cookies clear` affects **all origins** and cannot be scoped to one tab or one domain — there is no per-cookie removal verb, and `--tab` is deliberately not offered on it. Nothing in the CLI restores what it removes: re-set what you need with `cookies set`, or reload a saved state with `state load`.
+`cookies clear` affects **all origins** and cannot be scoped to one tab or one domain (`cookies delete <name>` is the per-cookie verb), and `--tab` is deliberately not offered on it. Nothing in the CLI restores what it removes: re-set what you need with `cookies set`, or reload a saved state with `state load`.
 
 Requires `security.allowCookies: true`.
 

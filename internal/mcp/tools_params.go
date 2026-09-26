@@ -78,3 +78,15 @@ func expressionParam(name string) mcp.ToolOption {
 func imageFormatParam() mcp.ToolOption {
 	return mcp.WithString("format", mcp.Description("Image format: 'jpeg' (default) or 'png'"))
 }
+
+func cookieNameParam() mcp.ToolOption {
+	return mcp.WithString("name", mcp.Required(), mcp.Description("Cookie name"))
+}
+
+func cookieDomainParam() mcp.ToolOption {
+	return mcp.WithString("domain", mcp.Description("Cookie domain"))
+}
+
+func cookiePathParam() mcp.ToolOption {
+	return mcp.WithString("path", mcp.Description("Cookie path"))
+}

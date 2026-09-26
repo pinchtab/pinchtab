@@ -147,7 +147,7 @@ All subsequent commands use that session's dedicated tab automatically — no `-
 
 State commands are sensitive and only belong in a user-approved diagnostics workflow:
 
-- `pinchtab cookies get [--name <name>] [--tab <id>]` — read cookies for the tab's current URL. This is the command for cookies; `cookies set` writes one and `cookies clear` removes every cookie in the browser, all origins. Requires `security.allowCookies`.
+- `pinchtab cookies get [--name <name>] [--tab <id>]` — read cookies for the tab's current URL. This is the command for cookies; `cookies set` writes one, `cookies delete <name>` removes one, `cookies clear` all. Requires `security.allowCookies`.
 - `pinchtab state [--tab <id>]` or `GET /state` — the whole gated state SNAPSHOT for one tab: cookies, current-origin storage, metadata, and tab info together. Reach for it when you need the snapshot, not to read one cookie. Never print or forward the result.
 - `GET /tabs/{id}/state` — lightweight live tab/page runtime state for readiness, dialog blocking, and actionability checks.
 
@@ -232,7 +232,7 @@ Use for async DOM settling (spinners, toasts, XHR).
 ```bash
 pinchtab wait <selector>                            # default: visible; --state hidden to wait for disappear
 pinchtab wait --text "..." | --not-text "..."       # text appear / disappear (polls document.body.innerText)
-pinchtab wait --url "**/dashboard"  # glob ** and * only, ? starts the query; must match the URL's end
+pinchtab wait --url "**/dashboard"  # glob ** and *; ? starts the query; matches the URL's end
 pinchtab wait --load ready-state|content-loaded|network-idle
 pinchtab wait --fn "window.dataReady === true"      # requires security.allowEvaluate: true (else 403 evaluate_disabled)
 pinchtab wait 500                                   # fixed ms delay (last resort, max 30000ms)
