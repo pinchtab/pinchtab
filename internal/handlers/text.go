@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,6 +25,7 @@ import (
 
 // @Endpoint GET /text
 // @Param mode string query Extraction mode: "" default Readability, "raw"/"full" whole-page innerText, "markdown" seaportal Markdown of the rendered page (falls back to raw text as "markdown_fallback" when the converter yields nothing); any other value is a 400 (optional)
+// @Param format string query Response format: "" or "json" the JSON envelope, "text"/"plain" plain text; any other value is a 400 invalid_format (optional)
 func (h *Handlers) HandleText(w http.ResponseWriter, r *http.Request) {
 	tabID := r.URL.Query().Get("tabId")
 	effectiveCfg, textRoute, ok := h.resolveReadRouting(w, r, tabID, "text", browsers.ShapeRenderedRead)
@@ -40,7 +42,10 @@ func (h *Handlers) HandleText(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, 400, modeErr)
 		return
 	}
-	format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
+	format, ok := resolveTextFormat(w, r.URL.Query().Get("format"))
+	if !ok {
+		return
+	}
 	maxChars := -1
 	if v := r.URL.Query().Get("maxChars"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
@@ -156,6 +161,23 @@ func resolveTextMode(requested string) (string, error) {
 		return "", fmt.Errorf("unknown text mode %q; accepted values are %s (omit mode for the default Readability extraction)", requested, strings.Join(namedTextModes(), ", "))
 	}
 	return mode, nil
+}
+
+var textFormats = []string{"json", "text", "plain"}
+
+func resolveTextFormat(w http.ResponseWriter, requested string) (string, bool) {
+	format := strings.ToLower(strings.TrimSpace(requested))
+	if format == "" || slices.Contains(textFormats, format) {
+		return format, true
+	}
+	details := map[string]any{"accepted": textFormats}
+	if format == "markdown" || format == "md" {
+		details["hint"] = "Markdown is mode=markdown"
+	}
+	httpx.ErrorCode(w, http.StatusBadRequest, "invalid_format",
+		fmt.Sprintf("unknown text format %q; accepted values are %s (omit format for the JSON envelope)", requested, strings.Join(textFormats, "|")),
+		false, details)
+	return "", false
 }
 
 // namedTextModes lists the modes a caller can spell, sorted so the refusal reads the
@@ -449,6 +471,7 @@ func (h *Handlers) writeTextResponse(w http.ResponseWriter, r *http.Request, tCt
 
 // @Endpoint GET /tabs/{id}/text
 // @Param mode string query Extraction mode: "" default Readability, "raw"/"full" whole-page innerText, "markdown" seaportal Markdown of the rendered page (falls back to raw text as "markdown_fallback" when the converter yields nothing); any other value is a 400 (optional)
+// @Param format string query Response format: "" or "json" the JSON envelope, "text"/"plain" plain text; any other value is a 400 invalid_format (optional)
 func (h *Handlers) HandleTabText(w http.ResponseWriter, r *http.Request) {
 	h.withPathTabID(w, r, h.HandleText)
 }

@@ -670,3 +670,43 @@ func TestWriteTextResponse_MarkdownReusesTheTextGuard(t *testing.T) {
 		}
 	}
 }
+
+func TestHandleTextRefusesAnUnknownFormat(t *testing.T) {
+	h := New(&mockBridge{failTab: true}, &config.RuntimeConfig{}, nil, nil, nil)
+	for _, tc := range []struct {
+		format, wantHint string
+		wantStatus       int
+	}{
+		{format: "markdown", wantStatus: http.StatusBadRequest, wantHint: "mode=markdown"},
+		{format: "josn", wantStatus: http.StatusBadRequest},
+		{format: "text", wantStatus: http.StatusNotFound},
+		{format: "json", wantStatus: http.StatusNotFound},
+		{format: "plain", wantStatus: http.StatusNotFound},
+	} {
+		t.Run(tc.format, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			h.HandleText(w, httptest.NewRequest("GET", "/text?tabId=T&format="+tc.format, nil))
+			if w.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d: %s", w.Code, tc.wantStatus, w.Body.String())
+			}
+			if tc.wantStatus != http.StatusBadRequest {
+				return
+			}
+			var payload struct {
+				Code    string         `json:"code"`
+				Error   string         `json:"error"`
+				Details map[string]any `json:"details"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil {
+				t.Fatalf("decode: %v body=%s", err, w.Body.String())
+			}
+			if payload.Code != "invalid_format" || !strings.Contains(payload.Error, "json|text|plain") {
+				t.Errorf("refusal = %s, want invalid_format listing json|text|plain", w.Body.String())
+			}
+			hint, _ := payload.Details["hint"].(string)
+			if tc.wantHint == "" && hint != "" || !strings.Contains(hint, tc.wantHint) {
+				t.Errorf("hint = %q, want %q", hint, tc.wantHint)
+			}
+		})
+	}
+}
