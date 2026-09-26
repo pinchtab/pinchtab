@@ -10,6 +10,7 @@ interface Props {
   embedded?: boolean;
   showTab?: boolean;
   copyTabId?: boolean;
+  showRecorder?: boolean;
   onFilterChange: (key: keyof ActivityFilters, value: string) => void;
 }
 
@@ -21,6 +22,7 @@ export default function ActivityTimeline({
   embedded = false,
   showTab = true,
   copyTabId = false,
+  showRecorder = false,
   onFilterChange,
 }: Props) {
   return (
@@ -62,6 +64,7 @@ export default function ActivityTimeline({
                 event={event}
                 showTab={showTab}
                 copyTabId={copyTabId}
+                showRecorder={showRecorder}
                 onFilterChange={onFilterChange}
               />
             ))}

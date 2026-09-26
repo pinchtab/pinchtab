@@ -109,6 +109,7 @@ interface Props {
   copyTabId?: boolean;
   sessionLabel?: string;
   inHandoff?: boolean;
+  showRecorder?: boolean;
   onFilterChange?: (key: keyof ActivityFilters, value: string) => void;
 }
 
@@ -118,6 +119,7 @@ export default function ActivityItemLine({
   copyTabId = false,
   sessionLabel,
   inHandoff = false,
+  showRecorder = false,
   onFilterChange,
 }: Props) {
   const variant = activityStatusVariant(event.status);
@@ -176,6 +178,12 @@ export default function ActivityItemLine({
       {sessionLabel && (
         <span className="truncate rounded-sm border border-border-subtle bg-white/3 px-1.5 py-0.5 text-[0.68rem] text-text-muted">
           {sessionLabel}
+        </span>
+      )}
+
+      {showRecorder && (
+        <span className="dashboard-mono shrink-0 rounded-sm border border-border-subtle px-1.5 py-0.5 text-[0.68rem] text-text-muted">
+          {event.recorder || "earlier version"}
         </span>
       )}
 

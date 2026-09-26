@@ -21,6 +21,7 @@ export interface ActivityFilters {
   pathPrefix: string;
   ageSec: string;
   limit: string;
+  allRecorders: boolean;
 }
 
 export interface ActivityQuery {
@@ -38,4 +39,5 @@ export interface ActivityQuery {
   until?: string;
   ageSec?: number;
   limit?: number;
+  all?: boolean;
 }

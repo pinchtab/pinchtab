@@ -37,6 +37,7 @@ func RegisterHandlers(mux *http.ServeMux, rec Recorder) {
 			resp.Events = append(resp.Events, apiTypes.ActivityLogEvent{
 				Timestamp:   event.Timestamp,
 				Source:      event.Source,
+				Recorder:    event.Recorder,
 				RequestID:   event.RequestID,
 				SessionID:   event.SessionID,
 				AgentID:     event.AgentID,

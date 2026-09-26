@@ -29,6 +29,7 @@ export const defaultActivityFilters: ActivityFilters = {
   pathPrefix: "",
   ageSec: "3600",
   limit: "200",
+  allRecorders: false,
 };
 
 export const actionOptions = [
@@ -57,6 +58,7 @@ export function buildActivityQuery(filters: ActivityFilters): ActivityQuery {
       query.ageSec = ageSec;
     }
   }
+  if (filters.allRecorders) query.all = true;
   if (filters.limit.trim()) {
     const limit = Number(filters.limit);
     if (Number.isFinite(limit) && limit > 0) {
@@ -89,7 +91,8 @@ export function sameActivityFilters(
     left.action === right.action &&
     left.pathPrefix === right.pathPrefix &&
     left.ageSec === right.ageSec &&
-    left.limit === right.limit
+    left.limit === right.limit &&
+    left.allRecorders === right.allRecorders
   );
 }
 
