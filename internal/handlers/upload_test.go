@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -35,6 +36,16 @@ type recordingUploadBridge struct {
 	refCache      *bridge.RefCache
 	gotRefCache   *bridge.RefCache
 	gotFrameID    string
+	multiple      bool
+}
+
+func (m *recordingUploadBridge) CallFunctionOnNode(_ context.Context, _ int64, _ string, _ []map[string]any, result any) error {
+	files := len(m.attachedPaths)
+	if !m.multiple && files > 1 {
+		files = 1
+	}
+	*result.(*bridge.FileInputState) = bridge.FileInputState{Multiple: m.multiple, Files: files}
+	return nil
 }
 
 func (m *recordingUploadBridge) GetRefCache(string) *bridge.RefCache { return m.refCache }
@@ -558,7 +569,7 @@ func TestNewCleansStaleUploadStagingDirs(t *testing.T) {
 func stagedNames(t *testing.T, body string) []string {
 	t.Helper()
 
-	rec := &recordingUploadBridge{}
+	rec := &recordingUploadBridge{multiple: true}
 	h := New(rec, &config.RuntimeConfig{AllowUpload: true, StateDir: t.TempDir(), ActionTimeout: time.Second}, nil, nil, nil)
 
 	req := httptest.NewRequest("POST", "/upload", strings.NewReader(body))
@@ -640,7 +651,7 @@ func TestHandleUpload_ShortFileNamesListNamesOnlyItsOwnFiles(t *testing.T) {
 // name — a de-duplicating rename would corrupt the very thing this fixes, and a
 // shared path would let os.WriteFile truncate the first file away.
 func TestHandleUpload_DuplicateNamesInOneRequestStayDistinctFiles(t *testing.T) {
-	rec := &recordingUploadBridge{}
+	rec := &recordingUploadBridge{multiple: true}
 	h := New(rec, &config.RuntimeConfig{AllowUpload: true, StateDir: t.TempDir(), ActionTimeout: time.Second}, nil, nil, nil)
 
 	first := base64.StdEncoding.EncodeToString([]byte("first file"))
@@ -774,5 +785,46 @@ func TestHandleUpload_SuppliedNameWinsOverSniffedContent(t *testing.T) {
 	names := stagedNames(t, fmt.Sprintf(`{"files":[%q],"fileNames":["actually-a-png.csv"]}`, png))
 	if len(names) != 1 || names[0] != "actually-a-png.csv" {
 		t.Fatalf("staged %v, want [actually-a-png.csv]", names)
+	}
+}
+
+func TestHandleUpload_RefusesSeveralFilesForASingleFileInput(t *testing.T) {
+	rec := &recordingUploadBridge{}
+	h := New(rec, &config.RuntimeConfig{AllowUpload: true, StateDir: t.TempDir(), ActionTimeout: time.Second}, nil, nil, nil)
+	req := httptest.NewRequest("POST", "/upload?tabId=t1", bytes.NewReader([]byte(`{"selector":"#f","files":["YQ==","Yg=="]}`)))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.HandleUpload(w, req)
+
+	if w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422: %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "single_file_input") {
+		t.Fatalf("body does not carry single_file_input: %s", w.Body.String())
+	}
+	if rec.attachedPaths != nil {
+		t.Fatalf("files were attached to the single-file input anyway: %v", rec.attachedPaths)
+	}
+}
+
+func TestHandleUpload_MultipleInputTakesSeveralFilesAndReportsTheAttachedCount(t *testing.T) {
+	rec := &recordingUploadBridge{multiple: true}
+	h := New(rec, &config.RuntimeConfig{AllowUpload: true, StateDir: t.TempDir(), ActionTimeout: time.Second}, nil, nil, nil)
+	req := httptest.NewRequest("POST", "/upload?tabId=t1", bytes.NewReader([]byte(`{"selector":"#f","files":["YQ==","Yg=="]}`)))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.HandleUpload(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", w.Code, w.Body.String())
+	}
+	var body struct {
+		Files int `json:"files"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Files != 2 || len(rec.attachedPaths) != 2 {
+		t.Fatalf("files = %d, attached %v, want 2 and 2", body.Files, rec.attachedPaths)
 	}
 }

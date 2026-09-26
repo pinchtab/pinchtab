@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/pinchtab/pinchtab/internal/activity"
+	"github.com/pinchtab/pinchtab/internal/bridge"
 	"github.com/pinchtab/pinchtab/internal/httpx"
 	"github.com/pinchtab/pinchtab/internal/routes"
 )
@@ -208,8 +209,23 @@ func (h *Handlers) HandleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	before, err := bridge.ReadFileInputState(tCtx, h.Bridge, nodeID)
+	if err != nil {
+		httpx.Error(w, 500, fmt.Errorf("upload: inspect file input: %w", err))
+		return
+	}
+	if !before.Multiple && len(allPaths) > 1 {
+		httpx.ErrorCode(w, http.StatusUnprocessableEntity, "single_file_input", "this input accepts one file; send one per input", false, map[string]any{"sent": len(allPaths)})
+		return
+	}
+
 	if err := h.Bridge.SetFileInputFiles(tCtx, nodeID, allPaths); err != nil {
 		httpx.Error(w, 500, fmt.Errorf("upload: %w", err))
+		return
+	}
+	after, err := bridge.ReadFileInputState(tCtx, h.Bridge, nodeID)
+	if err != nil {
+		httpx.Error(w, 500, fmt.Errorf("upload: read attached files: %w", err))
 		return
 	}
 
@@ -224,7 +240,7 @@ func (h *Handlers) HandleUpload(w http.ResponseWriter, r *http.Request) {
 
 	httpx.JSON(w, 200, map[string]any{
 		"status": "ok",
-		"files":  len(allPaths),
+		"files":  after.Files,
 	})
 }
 
