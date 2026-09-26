@@ -37,7 +37,7 @@ var dialogBlockedBranches = []struct {
 	{"click timeout", func(*bridge.DialogState) error { return context.DeadlineExceeded }, "timed out"},
 	{"dialog blocking", func(d *bridge.DialogState) error {
 		return &bridge.ErrDialogBlocking{DialogType: d.Type, DialogMessage: d.Message}
-	}, "click blocked"},
+	}, "click opened"},
 }
 
 func TestBatchAndMacroStepsCarryTheDialogRemedyExactlyOnce(t *testing.T) {

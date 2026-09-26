@@ -95,3 +95,70 @@ func TestFocusClassifiesTheElementInsteadOfEchoingCDP(t *testing.T) {
 		})
 	}
 }
+
+type dialogDispatchedFailure struct {
+	Code    string `json:"code"`
+	Error   string `json:"error"`
+	Details struct {
+		Dispatched bool `json:"dispatched"`
+	} `json:"details"`
+}
+
+func TestDialogBlockedSaysWhetherTheActionRan(t *testing.T) {
+	dialog := &bridge.DialogState{Type: "confirm", Message: "sure?"}
+	raised := &bridge.ErrDialogBlocking{DialogType: dialog.Type, DialogMessage: dialog.Message}
+	openedByPreviousStep := func() bridge.BridgeAPI { return &dialogRaisingBridge{dialog: dialog} }
+	alreadyOpen := func() bridge.BridgeAPI {
+		b := &mockBridge{}
+		b.GetDialogManager().SetPending("tab1", dialog)
+		return b
+	}
+	for _, tc := range []struct {
+		name         string
+		single       func() bridge.BridgeAPI
+		batch        func() bridge.BridgeAPI
+		batchActions string
+		failedStep   int
+		dispatched   bool
+		message      string
+	}{
+		{"click opens a confirm",
+			func() bridge.BridgeAPI { return &dialogRaisingBridge{dialog: dialog, err: raised} },
+			func() bridge.BridgeAPI { return &dialogRaisingBridge{dialog: dialog, err: raised} },
+			`[{"kind":"click"}]`, 0, true, `click opened a JavaScript dialog (confirm: "sure?"); the action ran`},
+		{"dialog already open", alreadyOpen, openedByPreviousStep,
+			`[{"kind":"click"},{"kind":"click"}]`, 1, false, `tab tab1 is blocked by a JavaScript dialog (confirm: "sure?")`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := New(tc.single(), &config.RuntimeConfig{}, nil, nil, nil)
+			rec := httptest.NewRecorder()
+			h.HandleAction(rec, httptest.NewRequest(http.MethodPost, "/action", strings.NewReader(`{"kind":"click","tabId":"tab1"}`)))
+			var single dialogDispatchedFailure
+			if err := json.Unmarshal(rec.Body.Bytes(), &single); err != nil {
+				t.Fatal(err)
+			}
+			if rec.Code != http.StatusConflict || single.Code != dialogBlockedCode || single.Details.Dispatched != tc.dispatched || !strings.Contains(single.Error, tc.message) {
+				t.Fatalf("single action: %d %s", rec.Code, rec.Body.String())
+			}
+
+			h = New(tc.batch(), &config.RuntimeConfig{}, nil, nil, nil)
+			rec = httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, "/actions", strings.NewReader(`{"tabId":"tab1","actions":`+tc.batchActions+`}`))
+			req.Header.Set("Content-Type", "application/json")
+			h.HandleActions(rec, req)
+			var batch struct {
+				Results []dialogDispatchedFailure `json:"results"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &batch); err != nil {
+				t.Fatal(err)
+			}
+			if len(batch.Results) != tc.failedStep+1 {
+				t.Fatalf("batch results: %d %s", rec.Code, rec.Body.String())
+			}
+			step := batch.Results[tc.failedStep]
+			if step.Code != dialogBlockedCode || step.Details.Dispatched != tc.dispatched || !strings.Contains(step.Error, tc.message) {
+				t.Fatalf("batch step: %d %s", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}

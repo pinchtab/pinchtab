@@ -135,7 +135,7 @@ func (h *Handlers) classifyActionError(err error, req bridge.ActionRequest, tabI
 		return actionErrorReply{status: http.StatusForbidden, code: "idpi_blocked", message: err.Error()}
 	}
 	if message, dialog, ok := h.mapDialogBlockingError(err, req.Kind, tabID); ok {
-		return actionErrorReply{status: http.StatusConflict, code: dialogBlockedCode, message: message, details: dialogBlockedDetails(tabID, dialog)}
+		return actionErrorReply{status: http.StatusConflict, code: dialogBlockedCode, message: message, details: dialogBlockedDetails(tabID, dialog, true)}
 	}
 	switch {
 	case errors.Is(err, ErrTargetNotFound):
@@ -225,7 +225,8 @@ func actionFailureIsRetryable(err error, dispatchMayHaveLanded bool) bool {
 func (h *Handlers) mapDialogBlockingError(err error, kind, tabID string) (string, *bridge.DialogState, bool) {
 	var dialogErr *bridge.ErrDialogBlocking
 	if errors.As(err, &dialogErr) {
-		return err.Error(), &bridge.DialogState{Type: dialogErr.DialogType, Message: dialogErr.DialogMessage}, true
+		dialog := &bridge.DialogState{Type: dialogErr.DialogType, Message: dialogErr.DialogMessage}
+		return dialogOpenedMessage(kind, dialog), dialog, true
 	}
 	if isTimeoutWithPendingDialog(err, tabID, h.Bridge) {
 		dialog := pendingTabDialog(h.Bridge, tabID)

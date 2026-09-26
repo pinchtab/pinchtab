@@ -36,11 +36,16 @@ func dialogBlockedMessage(tabID string, dialog *bridge.DialogState) string {
 	return fmt.Sprintf("tab %s is blocked by a JavaScript dialog (%s: %q)", tabID, dialog.Type, dialog.Message)
 }
 
-func dialogBlockedDetails(tabID string, dialog *bridge.DialogState) map[string]any {
+func dialogOpenedMessage(kind string, dialog *bridge.DialogState) string {
+	return fmt.Sprintf("%s opened a JavaScript dialog (%s: %q); the action ran, answer the dialog and do not repeat it", kind, dialog.Type, dialog.Message)
+}
+
+func dialogBlockedDetails(tabID string, dialog *bridge.DialogState, dispatched bool) map[string]any {
 	details := remedy.Details(dialogBlockedHint, dialogBlockedRemedy.Remedy())
 	details["tabId"] = tabID
 	details["dialogType"] = dialog.Type
 	details["dialogMessage"] = dialog.Message
+	details["dispatched"] = dispatched
 	return details
 }
 
@@ -48,7 +53,7 @@ func writeDialogBlocked(w http.ResponseWriter, tabID string, dialog *bridge.Dial
 	if message == "" {
 		message = dialogBlockedMessage(tabID, dialog)
 	}
-	httpx.ErrorCode(w, http.StatusConflict, dialogBlockedCode, message, false, dialogBlockedDetails(tabID, dialog))
+	httpx.ErrorCode(w, http.StatusConflict, dialogBlockedCode, message, false, dialogBlockedDetails(tabID, dialog, false))
 }
 
 func (h *Handlers) refuseIfDialogBlocked(w http.ResponseWriter, tabID string) bool {
@@ -66,6 +71,6 @@ func dialogBlockedActionResult(index int, tabID string, dialog *bridge.DialogSta
 		Success: false,
 		Error:   dialogBlockedStepError(dialogBlockedMessage(tabID, dialog)),
 		Code:    dialogBlockedCode,
-		Details: dialogBlockedDetails(tabID, dialog),
+		Details: dialogBlockedDetails(tabID, dialog, false),
 	}
 }

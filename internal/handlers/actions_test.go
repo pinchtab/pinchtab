@@ -1436,7 +1436,7 @@ func TestClassifyActionErrorGivesEveryBranchItsWireShape(t *testing.T) {
 		{name: "idpi block", err: &browserops.IDPIBlockedError{Reason: "outbound"}, req: bridge.ActionRequest{Kind: "click"},
 			wantStatus: 403, wantCode: "idpi_blocked"},
 		{name: "dialog blocking", err: &bridge.ErrDialogBlocking{DialogType: "alert", DialogMessage: "hi"}, req: bridge.ActionRequest{Kind: "click"},
-			wantStatus: 409, wantCode: dialogBlockedCode, wantDetails: dialogBlockedDetails("tab1", &bridge.DialogState{Type: "alert", Message: "hi"})},
+			wantStatus: 409, wantCode: dialogBlockedCode, wantDetails: dialogBlockedDetails("tab1", &bridge.DialogState{Type: "alert", Message: "hi"}, true)},
 		{name: "target not found", err: ErrTargetNotFound, req: bridge.ActionRequest{Kind: "click"}, rr: recovered,
 			wantStatus: 404, wantCode: "ref_not_found", wantDetails: map[string]any{"dispatched": false, "recovery": recovered}},
 		{name: "no option match", err: &bridgecdpops.NoOptionMatchError{Value: "Purple", Available: options}, req: bridge.ActionRequest{Kind: "select"},
