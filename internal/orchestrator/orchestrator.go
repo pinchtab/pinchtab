@@ -111,8 +111,7 @@ func (o *Orchestrator) EmitEvent(eventType string, inst *bridge.Instance) {
 
 type InstanceInternal struct {
 	bridge.Instance
-	URL   string
-	Error string
+	URL string
 
 	authToken string
 	cdpPort   int
@@ -126,6 +125,7 @@ type InstanceInternal struct {
 	effectiveBinary   string
 
 	lastFailureReason LaunchFailureReason
+	launchBlocked     bool
 }
 
 type LaunchOptions struct {

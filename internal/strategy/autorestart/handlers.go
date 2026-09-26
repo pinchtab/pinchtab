@@ -65,6 +65,12 @@ func (s *Strategy) ensureRunning(r *http.Request) (string, int, error) {
 				lastStatus = status
 				return "", false, err
 			}
+			if t == "" {
+				if reason, blocked := s.orch.LaunchBlockedReason(); blocked {
+					lastStatus = http.StatusServiceUnavailable
+					return "", false, errors.New(reason)
+				}
+			}
 			return t, t != "", nil
 		})
 	if err != nil {

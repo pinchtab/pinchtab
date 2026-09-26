@@ -99,10 +99,22 @@ func CleanupOrphanedChromeProcesses(profileDir string) error {
 	return nil
 }
 
-func reapOrphanedChrome(table []osProcess, profileDir string) error {
-	chrome := chromeUsingProfile(table, profileDir)
+func ProfileOwner(profileDir string) error {
+	table := processTableFunc()
+	return profileInUse(table, chromeUsingProfile(table, profileDir), profileDir)
+}
+
+func profileInUse(table, chrome []osProcess, profileDir string) error {
 	if owner := profileOwnerPID(table, chrome, profileDir); owner != 0 {
 		return &ProfileInUseError{ProfileDir: profileDir, OwnerPID: owner}
+	}
+	return nil
+}
+
+func reapOrphanedChrome(table []osProcess, profileDir string) error {
+	chrome := chromeUsingProfile(table, profileDir)
+	if err := profileInUse(table, chrome, profileDir); err != nil {
+		return err
 	}
 	if len(chrome) == 0 {
 		return nil

@@ -53,3 +53,14 @@ func (o *Orchestrator) BrowserUnavailableReason(r *http.Request) (string, bool) 
 	}
 	return "", false
 }
+
+func (o *Orchestrator) LaunchBlockedReason() (string, bool) {
+	o.mu.RLock()
+	defer o.mu.RUnlock()
+	for _, inst := range o.instances {
+		if inst.launchBlocked {
+			return inst.Error, true
+		}
+	}
+	return "", false
+}

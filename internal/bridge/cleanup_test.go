@@ -201,3 +201,34 @@ func TestHasArgMatchesWholeUserDataDirOnly(t *testing.T) {
 		t.Fatal("command line: exact profile10 with a space in its path did not match")
 	}
 }
+
+func TestProfileOwnerNamesTheLiveOwner(t *testing.T) {
+	profile := t.TempDir()
+	fake := withFakeProcesses(t, []osProcess{
+		pinchtabProcess(400),
+		chromeMain(500, 400, profile),
+	}, 0)
+
+	var inUse *ProfileInUseError
+	if err := ProfileOwner(profile); !errors.As(err, &inUse) || inUse.OwnerPID != 400 {
+		t.Fatalf("want ProfileInUseError naming owner 400, got %v", err)
+	}
+	if len(fake.killed) != 0 || len(fake.forceKilled) != 0 {
+		t.Fatalf("owner check killed %v / %v", fake.killed, fake.forceKilled)
+	}
+}
+
+func TestProfileOwnerLeavesOrphanedChromeAlive(t *testing.T) {
+	profile := t.TempDir()
+	fake := withFakeProcesses(t, []osProcess{
+		chromeMain(500, 1, profile),
+		chromeRenderer(501, 500, profile),
+	}, 0)
+
+	if err := ProfileOwner(profile); err != nil {
+		t.Fatalf("orphaned chrome has no live owner, got %v", err)
+	}
+	if len(fake.killed) != 0 || len(fake.forceKilled) != 0 {
+		t.Fatalf("owner check killed %v / %v", fake.killed, fake.forceKilled)
+	}
+}

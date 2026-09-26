@@ -36,6 +36,26 @@ func logLaunchBinaryFailure(instanceID, profile, binary string, cause error) {
 	slog.Error("instance launch failed to exec the launch binary", attrs...)
 }
 
+var profileOwnerCheck = bridge.ProfileOwner
+
+func (o *Orchestrator) recordBlockedLaunch(inst *InstanceInternal) {
+	o.mu.Lock()
+	o.dropBlockedLaunchesLocked(inst.ProfileName)
+	o.instances[inst.ID] = inst
+	o.syncInstanceToManager(&inst.Instance)
+	o.mu.Unlock()
+	slog.Error("instance launch blocked: profile held by another process", "id", inst.ID, "profile", inst.ProfileName, "err", inst.Error)
+}
+
+func (o *Orchestrator) dropBlockedLaunchesLocked(profileName string) {
+	for id, inst := range o.instances {
+		if inst.launchBlocked && inst.ProfileName == profileName {
+			delete(o.instances, id)
+			o.removeInstanceFromManager(id)
+		}
+	}
+}
+
 func (o *Orchestrator) Launch(name, port string, headless bool, extensionPaths []string) (*bridge.Instance, error) {
 	opts := LaunchOptions{
 		ExtensionPaths: extensionPaths,
@@ -189,6 +209,21 @@ func (o *Orchestrator) LaunchWithOptions(name, port string, headless bool, opts 
 			profilePath = resolvedPath
 		}
 	}
+	if err := profileOwnerCheck(profilePath); err != nil {
+		o.recordBlockedLaunch(&InstanceInternal{
+			Instance: bridge.Instance{
+				ID:          instanceID,
+				ProfileID:   profileID,
+				ProfileName: name,
+				Port:        port,
+				Status:      "error",
+				Error:       err.Error(),
+				StartTime:   time.Now(),
+			},
+			launchBlocked: true,
+		})
+		return nil, err
+	}
 	if err := os.MkdirAll(filepath.Join(profilePath, "Default"), 0755); err != nil {
 		return nil, fmt.Errorf("create profile dir: %w", err)
 	}
@@ -298,6 +333,7 @@ func (o *Orchestrator) LaunchWithOptions(name, port string, headless bool, opts 
 	// snapshotWithFallbackMetadata already returns a detached copy for the
 	// fallback path; this makes the plain path agree.
 	o.mu.Lock()
+	o.dropBlockedLaunchesLocked(name)
 	o.instances[instanceID] = inst
 	snapshot := inst.Instance
 	o.mu.Unlock()
