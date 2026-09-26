@@ -882,3 +882,18 @@ func TestHandleUploadReportsTheSentFilesEvenWhenThePageClearsTheInput(t *testing
 		t.Errorf("page saw %q, want both files", names)
 	}
 }
+
+func TestHandleUpload_BodyOverItsCapIs413(t *testing.T) {
+	const limit = 64
+	h := New(&failingSelectorUploadBridge{}, &config.RuntimeConfig{AllowUpload: true, StateDir: t.TempDir(), UploadMaxRequestBytes: limit}, nil, nil, nil)
+	for body, want := range map[string]int{
+		`{"files":["` + strings.Repeat("A", limit) + `"]}`: http.StatusRequestEntityTooLarge,
+		`{"files":`: http.StatusBadRequest,
+	} {
+		w := httptest.NewRecorder()
+		h.HandleUpload(w, httptest.NewRequest("POST", "/upload?tabId=t1", strings.NewReader(body)))
+		if w.Code != want {
+			t.Errorf("body of %d bytes answered %d, want %d: %s", len(body), w.Code, want, w.Body.String())
+		}
+	}
+}
