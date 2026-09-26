@@ -3,15 +3,18 @@ package handlers
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/chromedp/chromedp"
 	"github.com/pinchtab/pinchtab/internal/bridge"
+	bridgecdpops "github.com/pinchtab/pinchtab/internal/bridge/cdpops"
 	"github.com/pinchtab/pinchtab/internal/config"
 	"github.com/pinchtab/pinchtab/internal/testbrowser"
 )
@@ -165,6 +168,38 @@ func TestHandleGetCheckedClassifiesThroughTheSharedCheckableDefinition(t *testin
 			h.HandleTabGetChecked(w, req)
 			if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.want) {
 				t.Fatalf("status %d body %s, want %d with %s", w.Code, w.Body.String(), tc.status, tc.want)
+			}
+		})
+	}
+}
+
+func TestAnElementStateAnswersAlikeOnActionsAndReadVerbs(t *testing.T) {
+	h := New(classifierBridge(nil), &config.RuntimeConfig{ActionTimeout: time.Second}, nil, nil, nil)
+	for _, state := range []bridgecdpops.ElementState{
+		bridgecdpops.ElementNotVisible, bridgecdpops.ElementNotEditable, bridgecdpops.ElementNotCheckable,
+	} {
+		t.Run(string(state), func(t *testing.T) {
+			stateErr := &bridgecdpops.ElementStateError{State: state, Element: "input#x", Reason: "refused"}
+
+			action := httptest.NewRecorder()
+			h.classifyActionError(stateErr, bridge.ActionRequest{}, "tab1", nil, false).write(action)
+			read := httptest.NewRecorder()
+			h.respondResolutionFailure(read, selectorFailureStatus(stateErr), stateErr)
+
+			type reply struct {
+				Code      string         `json:"code"`
+				Retryable bool           `json:"retryable"`
+				Details   map[string]any `json:"details"`
+			}
+			var fromAction, fromRead reply
+			if err := json.Unmarshal(action.Body.Bytes(), &fromAction); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(read.Body.Bytes(), &fromRead); err != nil {
+				t.Fatal(err)
+			}
+			if action.Code != read.Code || !reflect.DeepEqual(fromAction, fromRead) {
+				t.Fatalf("action %d %+v, read verb %d %+v: one state must answer alike", action.Code, fromAction, read.Code, fromRead)
 			}
 		})
 	}
