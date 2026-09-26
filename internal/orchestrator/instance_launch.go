@@ -96,6 +96,15 @@ func (e *PortInUseError) Details() map[string]any {
 	return details
 }
 
+func (o *Orchestrator) activeInstanceOnPortLocked(port string) (*InstanceInternal, bool) {
+	for _, inst := range o.instances {
+		if inst.Port == port && instanceIsActive(inst) {
+			return inst, true
+		}
+	}
+	return nil, false
+}
+
 func (o *Orchestrator) LaunchWithOptions(name, port string, headless bool, opts LaunchOptions) (*bridge.Instance, error) {
 	// Validate profile name to prevent path traversal attacks
 	if err := profiles.ValidateProfileName(name); err != nil {
@@ -120,12 +129,17 @@ func (o *Orchestrator) LaunchWithOptions(name, port string, headless bool, opts 
 		reservedPorts = append(reservedPorts, allocatedPort)
 		o.mu.Lock()
 	} else {
-		o.mu.Unlock()
 		portInt, err := parsePortNumber(port)
 		if err != nil {
+			o.mu.Unlock()
 			return nil, err
 		}
 		port = strconv.Itoa(portInt)
+		if holder, held := o.activeInstanceOnPortLocked(port); held {
+			o.mu.Unlock()
+			return nil, &InstanceAlreadyRunningError{Instance: holder.Instance, PortClash: true}
+		}
+		o.mu.Unlock()
 		if err := o.ports().ReservePort(portInt); err != nil {
 			return nil, fmt.Errorf("failed to reserve port %s: %w", port, err)
 		}
@@ -135,11 +149,11 @@ func (o *Orchestrator) LaunchWithOptions(name, port string, headless bool, opts 
 		o.mu.Lock()
 	}
 
+	if holder, held := o.activeInstanceOnPortLocked(port); held {
+		o.mu.Unlock()
+		return nil, &InstanceAlreadyRunningError{Instance: holder.Instance, PortClash: true}
+	}
 	for _, inst := range o.instances {
-		if inst.Port == port && instanceIsActive(inst) {
-			o.mu.Unlock()
-			return nil, &InstanceAlreadyRunningError{Instance: inst.Instance, PortClash: true}
-		}
 		if inst.ProfileName == name && instanceIsActive(inst) {
 			o.mu.Unlock()
 			return nil, &InstanceAlreadyRunningError{Instance: inst.Instance}

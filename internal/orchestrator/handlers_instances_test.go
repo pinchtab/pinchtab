@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -980,14 +981,25 @@ func TestHandleStartByID_SecondStartReturnsTheSameConflict(t *testing.T) {
 }
 
 func TestHandleStartInstance_PortClashNamesTheHoldingInstance(t *testing.T) {
-	o := startConflictOrchestrator(t)
-	if w := postStartInstance(t, o, `{"profileId":"work","port":"9999"}`); w.Code != http.StatusCreated {
-		t.Fatalf("first start: status = %d body=%s", w.Code, w.Body.String())
+	for _, tc := range []struct {
+		name string
+		port func(o *Orchestrator) string
+	}{
+		{"inside the allocator range", func(o *Orchestrator) string { return strconv.Itoa(o.ports().start + 2) }},
+		{"outside the allocator range", func(o *Orchestrator) string { return "9999" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := startConflictOrchestrator(t)
+			port := tc.port(o)
+			if w := postStartInstance(t, o, `{"profileId":"work","port":"`+port+`"}`); w.Code != http.StatusCreated {
+				t.Fatalf("first start: status = %d body=%s", w.Code, w.Body.String())
+			}
+
+			details := decodeAlreadyRunning(t, postStartInstance(t, o, `{"profileId":"play","port":"`+port+`"}`))
+
+			requireDetailsNameInstance(t, details, o.List()[0])
+		})
 	}
-
-	details := decodeAlreadyRunning(t, postStartInstance(t, o, `{"profileId":"play","port":"9999"}`))
-
-	requireDetailsNameInstance(t, details, o.List()[0])
 }
 
 func TestClassifyLaunchErrorLeavesConflictsToTheTypedError(t *testing.T) {
