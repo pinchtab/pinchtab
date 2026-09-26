@@ -1062,3 +1062,28 @@ func TestHandleNavigateNewTabOpensATab(t *testing.T) {
 		t.Fatalf("a plain navigate changed the tab count: %d -> %d", countAfterNewTab, reuse)
 	}
 }
+
+// The server says when a move had nowhere to go; the tool must hand that through
+// rather than reducing the reply to the landed URL.
+func TestHistoryToolsPassThroughNavigatedAndHint(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"tabId":"ABC123","url":"https://example.com/a","navigated":false,"hint":"no earlier history entry"}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	for _, tool := range []string{"pinchtab_back", "pinchtab_forward"} {
+		t.Run(tool, func(t *testing.T) {
+			result := callTool(t, tool, map[string]any{}, srv)
+			if result.IsError {
+				t.Fatalf("%s failed: %s", tool, resultText(t, result))
+			}
+			text := resultText(t, result)
+			for _, want := range []string{`"navigated":false`, "no earlier history entry"} {
+				if !strings.Contains(text, want) {
+					t.Errorf("result %q does not carry %q", text, want)
+				}
+			}
+		})
+	}
+}

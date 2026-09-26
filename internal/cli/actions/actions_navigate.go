@@ -32,9 +32,10 @@ func Reload(client *http.Client, base, token string, cmd *cobra.Command) {
 }
 
 // historyNav is the one body behind back, forward and reload. The server answers
-// all three from a single handler returning {"tabId","url"}, so the CLI reports
-// the landed URL the same way for each rather than keeping three copies that
-// drift — reload used to discard the response and print a bare OK.
+// all three from a single handler returning {"tabId","url","navigated"}, so the
+// CLI reports the landed URL the same way for each rather than keeping three
+// copies that drift. A move with nowhere to go still prints the URL on stdout;
+// the server's hint goes to stderr so a script reading stdout sees no change.
 func historyNav(client *http.Client, base, token, action string, cmd *cobra.Command) {
 	tabID, _ := cmd.Flags().GetString("tab")
 	path := "/" + action
@@ -54,6 +55,11 @@ func historyNav(client *http.Client, base, token, action string, cmd *cobra.Comm
 		output.Value(landed)
 	} else {
 		output.Success()
+	}
+	if navigated, ok := result["navigated"].(bool); ok && !navigated {
+		if hint, _ := result["hint"].(string); hint != "" {
+			output.Hint(hint)
+		}
 	}
 
 	printPostActionOutput(client, base, token, tabID, cmd)

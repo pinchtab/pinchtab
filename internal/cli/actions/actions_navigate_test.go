@@ -811,3 +811,41 @@ func fallbackNoticeLine(t *testing.T, stderr string) string {
 	t.Fatalf("no fallback notice in stderr:\n%s", stderr)
 	return ""
 }
+
+// Back at the start of the history is not an error, so the URL still lands on
+// stdout for scripts; the server's hint goes to stderr where a human sees it.
+func TestBackWithNoEarlierEntryPrintsTheHintOnStderr(t *testing.T) {
+	m := newMockServer()
+	defer m.close()
+	m.response = `{"tabId":"TAB1","url":"https://example.com/a.html","navigated":false,"hint":"no earlier history entry"}`
+	client := m.server.Client()
+
+	var stdout string
+	stderr := captureStderr(t, func() {
+		stdout = captureStdout(t, func() {
+			Back(client, m.base(), "", newHistoryCmd())
+		})
+	})
+	if strings.TrimSpace(stdout) != "https://example.com/a.html" {
+		t.Errorf("stdout = %q, want only the URL the tab is still on", stdout)
+	}
+	if !strings.Contains(stderr, "no earlier history entry") {
+		t.Errorf("stderr = %q, want the server's hint", stderr)
+	}
+}
+
+func TestARealBackPrintsNoHint(t *testing.T) {
+	m := newMockServer()
+	defer m.close()
+	m.response = `{"tabId":"TAB1","url":"https://example.com/a.html","navigated":true}`
+	client := m.server.Client()
+
+	stderr := captureStderr(t, func() {
+		_ = captureStdout(t, func() {
+			Back(client, m.base(), "", newHistoryCmd())
+		})
+	})
+	if strings.Contains(stderr, "HINT") {
+		t.Errorf("stderr = %q, want no hint after a real move", stderr)
+	}
+}
