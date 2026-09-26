@@ -205,3 +205,22 @@ else
 fi
 
 end_test
+
+# ─────────────────────────────────────────────────────────────────
+start_test "idpi-html: ordinary markup answers /html with no warning, injection still warns"
+
+for page in idpi-clean.html idpi-html-ordinary.html; do
+  pt_post /navigate -d "{\"url\":\"${FIXTURES_URL}/${page}\"}"
+  assert_ok "navigate to ${page}"
+  pt_get "/html"
+  assert_ok "/html on ${page}"
+  assert_result_eq '.idpiWarning // "none"' "none" "/html on ${page} carries no idpiWarning"
+done
+
+pt_post /navigate -d "{\"url\":\"${FIXTURES_URL}/idpi-inject.html\"}"
+assert_ok "navigate to injection page"
+pt_get "/html"
+assert_ok "/html on injection page"
+assert_json_exists "$RESULT" ".idpiWarning" "/html on an injected page carries idpiWarning"
+
+end_test
