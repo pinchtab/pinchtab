@@ -414,3 +414,78 @@ func TestAuthAPIHandleLoginRateLimitIgnoresSpoofedForwardedHeaders(t *testing.T)
 		t.Fatalf("second status = %d, want %d", w.Code, http.StatusTooManyRequests)
 	}
 }
+
+func elevateAttempt(api *AuthAPI, sessionID, token string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest("POST", "/api/auth/elevate", strings.NewReader(`{"token":"`+token+`"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(&http.Cookie{Name: authn.CookieName, Value: sessionID})
+	w := httptest.NewRecorder()
+	api.HandleElevate(w, req)
+	return w
+}
+
+func newElevationFixture(t *testing.T, window time.Duration, maxAttempts int) (*AuthAPI, *browsersession.Manager, string) {
+	t.Helper()
+	sessions := browsersession.NewManager(browsersession.Config{})
+	sessionID, err := sessions.Create("secret-token")
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	api := newAuthAPIForTest(&config.RuntimeConfig{Token: "secret-token"}, sessions)
+	api.loginLimiter = authn.NewAttemptLimiter(authn.AttemptLimiterConfig{Window: window, MaxAttempts: maxAttempts})
+	return api, sessions, sessionID
+}
+
+func TestAuthAPIHandleElevateRateLimitsRepeatedFailures(t *testing.T) {
+	const window = 300 * time.Millisecond
+	api, sessions, sessionID := newElevationFixture(t, window, 2)
+
+	for i := 0; i < 2; i++ {
+		if w := elevateAttempt(api, sessionID, "wrong"); w.Code != http.StatusUnauthorized {
+			t.Fatalf("bad attempt %d status = %d, want %d", i+1, w.Code, http.StatusUnauthorized)
+		}
+	}
+
+	w := elevateAttempt(api, sessionID, "wrong")
+	if w.Code != http.StatusTooManyRequests {
+		t.Fatalf("attempt past the limit status = %d, want %d", w.Code, http.StatusTooManyRequests)
+	}
+	if w.Header().Get("Retry-After") == "" {
+		t.Fatal("expected Retry-After header when elevation is rate limited")
+	}
+	if !strings.Contains(w.Body.String(), "elevation_rate_limited") {
+		t.Fatalf("429 body = %s, want code elevation_rate_limited", w.Body.String())
+	}
+
+	if w := elevateAttempt(api, sessionID, "secret-token"); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("correct token inside the window status = %d, want %d", w.Code, http.StatusTooManyRequests)
+	}
+	if sessions.IsElevated(sessionID, "secret-token") {
+		t.Fatal("a rate-limited caller elevated the session")
+	}
+
+	time.Sleep(window + 50*time.Millisecond)
+	if w := elevateAttempt(api, sessionID, "secret-token"); w.Code != http.StatusOK {
+		t.Fatalf("correct token after the window status = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
+	}
+}
+
+func TestAuthAPIHandleElevateSuccessResetsTheFailureCount(t *testing.T) {
+	api, _, sessionID := newElevationFixture(t, time.Minute, 2)
+
+	if w := elevateAttempt(api, sessionID, "wrong"); w.Code != http.StatusUnauthorized {
+		t.Fatalf("first bad attempt status = %d, want %d", w.Code, http.StatusUnauthorized)
+	}
+	if w := elevateAttempt(api, sessionID, "secret-token"); w.Code != http.StatusOK {
+		t.Fatalf("elevation status = %d, want %d", w.Code, http.StatusOK)
+	}
+	if w := elevateAttempt(api, sessionID, "wrong"); w.Code != http.StatusUnauthorized {
+		t.Fatalf("bad attempt after a success status = %d, want %d (first of a new window)", w.Code, http.StatusUnauthorized)
+	}
+	if w := elevateAttempt(api, sessionID, "wrong"); w.Code != http.StatusUnauthorized {
+		t.Fatalf("second bad attempt after a success status = %d, want %d: the success did not reset the count", w.Code, http.StatusUnauthorized)
+	}
+	if w := elevateAttempt(api, sessionID, "wrong"); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("third bad attempt after a success status = %d, want %d", w.Code, http.StatusTooManyRequests)
+	}
+}
