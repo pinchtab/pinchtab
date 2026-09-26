@@ -1081,3 +1081,21 @@ func TestScrollHintsTheKeywordsOnlyForABareWord(t *testing.T) {
 		}
 	}
 }
+
+func TestPrintActionResultNamesAnAmbiguousMatchOnStderrAndStillSucceeds(t *testing.T) {
+	reply := map[string]any{
+		"success":  true,
+		"result":   map[string]any{"clicked": true},
+		"resolved": map[string]any{"role": "button", "name": "Delete draft", "matchCount": float64(2), "hint": "text:Delete matched 2 elements"},
+	}
+	if out := captureStdout(t, func() { printActionResult("click", reply) }); out != "OK\n" {
+		t.Fatalf("stdout = %q, want OK", out)
+	}
+	if hint := captureStderr(t, func() { printActionResult("click", reply) }); !strings.Contains(hint, "text:Delete matched 2 elements") {
+		t.Fatalf("stderr = %q, want the ambiguity hint", hint)
+	}
+	delete(reply["resolved"].(map[string]any), "hint")
+	if hint := captureStderr(t, func() { printActionResult("click", reply) }); hint != "" {
+		t.Fatalf("stderr = %q for an unambiguous match, want nothing", hint)
+	}
+}

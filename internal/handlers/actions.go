@@ -1023,7 +1023,9 @@ func (h *Handlers) runBatchStep(
 		missing := missingParameter("kind")
 		return actionResult{Index: index, Success: false, Error: missing.Error(), Code: CodeMissingParameter, Details: missing.details()}, ctx, resolvedTabID
 	}
-	return h.runMultiStepActionTail(ctx, tCtx, r, w, action, cfg, resolvedTabID, index, selectorResolution.refMissing)
+	result, ctx, resolvedTabID := h.runMultiStepActionTail(ctx, tCtx, r, w, action, cfg, resolvedTabID, index, selectorResolution.refMissing)
+	result.Resolved = selectorResolution.resolved
+	return result, ctx, resolvedTabID
 }
 
 type multiStepRun struct {
@@ -1278,6 +1280,7 @@ func (h *Handlers) HandleMacro(w http.ResponseWriter, r *http.Request) {
 		var result actionResult
 		result, ctx, resolvedTabID = h.runMultiStepActionTail(ctx, tCtx, r, w, &step, macroEffectiveCfg, resolvedTabID, i, selectorResolution.refMissing)
 		cancel()
+		result.Resolved = selectorResolution.resolved
 		run.record(result)
 	}
 

@@ -36,9 +36,9 @@ type stubAt struct {
 	positional bool
 }
 
-func (s *stubScope) resolveAt(_ context.Context, sel selector.Selector, index int, fromEnd bool, positional bool) (int64, error) {
+func (s *stubScope) resolveAt(_ context.Context, sel selector.Selector, index int, fromEnd bool, positional bool) (SelectorMatch, error) {
 	s.atCalls = append(s.atCalls, stubAt{sel.Kind, sel.Value, index, fromEnd, positional})
-	return s.nodeID, nil
+	return SelectorMatch{NodeID: s.nodeID, Count: 1}, nil
 }
 
 func (s *stubScope) resolveRef(_ context.Context, sel selector.Selector, _ *RefCache) (int64, error) {
@@ -78,8 +78,8 @@ func TestResolveWrapperUnwrapsToTheSameLeafForEveryForm(t *testing.T) {
 			if err != nil {
 				t.Fatalf("resolveParsed(%q): %v", tc.raw, err)
 			}
-			if got != 42 {
-				t.Errorf("node id = %d, want 42", got)
+			if got.NodeID != 42 {
+				t.Errorf("node id = %d, want 42", got.NodeID)
 			}
 			if len(scope.atCalls) != 1 || scope.atCalls[0] != tc.want {
 				t.Errorf("leaf calls = %+v, want exactly one %+v", scope.atCalls, tc.want)
@@ -280,12 +280,12 @@ func TestWrapperArmsAreWiredToTheirOwnScope(t *testing.T) {
 		other string
 	}{
 		{
-			entry: "func ResolveUnifiedSelectorInFrame(",
+			entry: "func ResolveUnifiedSelectorMatchInFrame(",
 			want:  "frameScope{frameID}",
 			other: "nodeScope{",
 		},
 		{
-			entry: "func ResolveUnifiedSelectorWithinNode(",
+			entry: "func ResolveUnifiedSelectorMatchWithinNode(",
 			want:  "nodeScope{scopeBackendNodeID}",
 			other: "frameScope{",
 		},
@@ -297,9 +297,9 @@ func TestWrapperArmsAreWiredToTheirOwnScope(t *testing.T) {
 	// resolveParsed is an unguarded scope decision, which is how the swap this test
 	// exists to catch comes back.
 	allowed := map[string]bool{
-		"ResolveUnifiedSelectorInFrame":    true,
-		"ResolveUnifiedSelectorWithinNode": true,
-		"resolveNested":                    true,
+		"ResolveUnifiedSelectorMatchInFrame":    true,
+		"ResolveUnifiedSelectorMatchWithinNode": true,
+		"resolveNested":                         true,
 	}
 	callers := map[string]bool{}
 	for _, chunk := range strings.Split(src, "\nfunc ") {

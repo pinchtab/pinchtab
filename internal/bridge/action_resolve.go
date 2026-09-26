@@ -164,9 +164,17 @@ func backendNodeIDFromObjectID(ctx context.Context, objectID string) (int64, err
 }
 
 func resolveNodeInFrame(ctx context.Context, frameID, functionDeclaration string, args []map[string]any) (int64, error) {
-	docObjectID, err := frameDocumentObjectID(ctx, frameID)
+	objectID, err := callOnFrameDocument(ctx, frameID, functionDeclaration, args)
 	if err != nil {
 		return 0, err
+	}
+	return backendNodeIDFromObjectID(ctx, objectID)
+}
+
+func callOnFrameDocument(ctx context.Context, frameID, functionDeclaration string, args []map[string]any) (string, error) {
+	docObjectID, err := frameDocumentObjectID(ctx, frameID)
+	if err != nil {
+		return "", err
 	}
 
 	var callResult json.RawMessage
@@ -179,14 +187,82 @@ func resolveNodeInFrame(ctx context.Context, frameID, functionDeclaration string
 		}, &callResult)
 	}))
 	if err != nil {
-		return 0, err
+		return "", err
 	}
+	return resolvedObjectID(callResult)
+}
 
-	objectID, err := resolvedObjectID(callResult)
+func AXRoleAndName(ctx context.Context, backendNodeID int64) (string, string, error) {
+	var raw json.RawMessage
+	err := chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
+		return chromedp.FromContext(ctx).Target.Execute(ctx, "Accessibility.getPartialAXTree", map[string]any{
+			"backendNodeId":  backendNodeID,
+			"fetchRelatives": false,
+		}, &raw)
+	}))
 	if err != nil {
-		return 0, err
+		return "", "", err
 	}
-	return backendNodeIDFromObjectID(ctx, objectID)
+	var tree struct {
+		Nodes []RawAXNode `json:"nodes"`
+	}
+	if err := json.Unmarshal(raw, &tree); err != nil {
+		return "", "", err
+	}
+	for _, node := range tree.Nodes {
+		if node.BackendDOMNodeID == backendNodeID {
+			return node.Role.String(), node.Name.String(), nil
+		}
+	}
+	return "", "", nil
+}
+
+// SelectorMatch is the node a selector resolved to and how many elements it
+// matched; Count is zero for a ref, which names one node by construction.
+type SelectorMatch struct {
+	NodeID int64
+	Count  int
+}
+
+// matchFromObjectID reads the {element, count} pair resolveSelectorAtFn returns.
+func matchFromObjectID(ctx context.Context, objectID string) (SelectorMatch, error) {
+	var propsResult json.RawMessage
+	err := chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
+		return chromedp.FromContext(ctx).Target.Execute(ctx, "Runtime.getProperties", map[string]any{
+			"objectId":      objectID,
+			"ownProperties": true,
+		}, &propsResult)
+	}))
+	if err != nil {
+		return SelectorMatch{}, fmt.Errorf("read selector match: %w", err)
+	}
+	var props struct {
+		Result []struct {
+			Name  string `json:"name"`
+			Value struct {
+				ObjectID string          `json:"objectId"`
+				Value    json.RawMessage `json:"value"`
+			} `json:"value"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(propsResult, &props); err != nil {
+		return SelectorMatch{}, err
+	}
+	var elementObjectID string
+	var match SelectorMatch
+	for _, prop := range props.Result {
+		switch prop.Name {
+		case "element":
+			elementObjectID = prop.Value.ObjectID
+		case "count":
+			_ = json.Unmarshal(prop.Value.Value, &match.Count)
+		}
+	}
+	if elementObjectID == "" {
+		return SelectorMatch{}, fmt.Errorf("%w", ErrSelectorNoMatch)
+	}
+	match.NodeID, err = backendNodeIDFromObjectID(ctx, elementObjectID)
+	return match, err
 }
 
 type callFunctionOnReply struct {
@@ -347,12 +423,11 @@ func TopmostModalNodeID(ctx context.Context, frameID string) (int64, bool, error
 	return TopmostModalNodeIDInFrame(ctx, frameID)
 }
 
-// resolveNodeWithinBackendNode invokes functionDeclaration with the scope
-// element as `this` and converts the returned DOM object to a backend node ID.
-func resolveNodeWithinBackendNode(ctx context.Context, scopeBackendNodeID int64, functionDeclaration string, args []map[string]any) (int64, error) {
+// callOnBackendNode invokes functionDeclaration with the scope element as `this`.
+func callOnBackendNode(ctx context.Context, scopeBackendNodeID int64, functionDeclaration string, args []map[string]any) (string, error) {
 	scopeObjectID, err := IsolatedNodeObjectID(ctx, scopeBackendNodeID)
 	if err != nil {
-		return 0, fmt.Errorf("resolve scope node: %w", err)
+		return "", fmt.Errorf("resolve scope node: %w", err)
 	}
 
 	params := map[string]any{
@@ -369,14 +444,14 @@ func resolveNodeWithinBackendNode(ctx context.Context, scopeBackendNodeID int64,
 		return chromedp.FromContext(ctx).Target.Execute(ctx, "Runtime.callFunctionOn", params, &callResult)
 	}))
 	if err != nil {
-		return 0, err
+		return "", err
 	}
 
 	objectID, err := resolvedObjectID(callResult)
 	if err != nil {
-		return 0, fmt.Errorf("scoped %w", err)
+		return "", fmt.Errorf("scoped %w", err)
 	}
-	return backendNodeIDFromObjectID(ctx, objectID)
+	return objectID, nil
 }
 
 // BackendNodeWithinScope reports whether target is the scope node or one of
@@ -483,7 +558,8 @@ func ResolveTextToNodeID(ctx context.Context, text string) (int64, error) {
 }
 
 func ResolveTextToNodeIDInFrame(ctx context.Context, frameID, text string) (int64, error) {
-	return resolveSelectorAtInFrame(ctx, frameID, selector.Selector{Kind: selector.KindText, Value: text}, 0, false, false)
+	match, err := resolveSelectorAtInFrame(ctx, frameID, selector.Selector{Kind: selector.KindText, Value: text}, 0, false, false)
+	return match.NodeID, err
 }
 
 const resolveSelectorAtFn = `function(kind, value, index, fromEnd, positional) {
@@ -507,6 +583,7 @@ const resolveSelectorAtFn = `function(kind, value, index, fromEnd, positional) {
 		if (idx < 0 || idx >= items.length) return null;
 		return items[idx];
 	};
+	const matched = (element, items) => element ? { element, count: unique(items).length } : null;
 	const deepQueryAll = (selector, from) => {
 		const out = [];
 		const visit = (scope) => {
@@ -613,8 +690,10 @@ const resolveSelectorAtFn = `function(kind, value, index, fromEnd, positional) {
 
 	try {
 		switch (kind) {
-		case "css":
-			return pick(deepQueryAll(value));
+		case "css": {
+			const items = deepQueryAll(value);
+			return matched(pick(items), items);
+		}
 		case "xpath": {
 			const document = root.ownerDocument || root;
 			const result = document.evaluate(value, root, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
@@ -623,12 +702,12 @@ const resolveSelectorAtFn = `function(kind, value, index, fromEnd, positional) {
 				const item = result.snapshotItem(i);
 				if (root.nodeType === 9 || item === root || (root.contains && root.contains(item))) items.push(item);
 			}
-			return pick(items);
+			return matched(pick(items), items);
 		}
 		case "text": {
 			const items = unique(textCandidates(needle, positional));
 			if (!items.length) return null;
-			return positional ? pick(items) : bestRanked(items, needle);
+			return matched(positional ? pick(items) : bestRanked(items, needle), items);
 		}
 		default:
 			return null;
@@ -651,11 +730,11 @@ const textLookupDeadline = 3 * time.Second
 // text: and first:text: arrive with the same index and direction — 0 and forward —
 // so the two cannot be told apart from the pair alone, and they must be: a bare
 // text: ranks by control-likeness while a wrapper indexes the document.
-func resolveSelectorAt(ctx context.Context, sel selector.Selector, index int, fromEnd bool, positional bool, scopeLabel string, call func(context.Context, []map[string]any) (int64, error)) (int64, error) {
+func resolveSelectorAt(ctx context.Context, sel selector.Selector, index int, fromEnd bool, positional bool, scopeLabel string, call func(context.Context, []map[string]any) (SelectorMatch, error)) (SelectorMatch, error) {
 	switch sel.Kind {
 	case selector.KindCSS, selector.KindXPath, selector.KindText:
 	default:
-		return 0, fmt.Errorf("%s selector cannot be used with first/last/nth", sel.Kind)
+		return SelectorMatch{}, fmt.Errorf("%s selector cannot be used with first/last/nth", sel.Kind)
 	}
 
 	lookupCtx := ctx
@@ -665,7 +744,7 @@ func resolveSelectorAt(ctx context.Context, sel selector.Selector, index int, fr
 		defer cancel()
 	}
 
-	nid, err := call(lookupCtx, []map[string]any{
+	match, err := call(lookupCtx, []map[string]any{
 		{"value": string(sel.Kind)},
 		{"value": sel.Value},
 		{"value": index},
@@ -674,31 +753,30 @@ func resolveSelectorAt(ctx context.Context, sel selector.Selector, index int, fr
 	})
 	if err != nil {
 		if lookupCtx.Err() != nil && ctx.Err() == nil {
-			return 0, fmt.Errorf("%s %q%s lookup timed out after %s (page may be large or unresponsive): %w", sel.Kind, sel.Value, scopeLabel, textLookupDeadline, err)
+			return SelectorMatch{}, fmt.Errorf("%s %q%s lookup timed out after %s (page may be large or unresponsive): %w", sel.Kind, sel.Value, scopeLabel, textLookupDeadline, err)
 		}
-		return 0, fmt.Errorf("%s %q%s: %w", sel.Kind, sel.Value, scopeLabel, err)
+		return SelectorMatch{}, fmt.Errorf("%s %q%s: %w", sel.Kind, sel.Value, scopeLabel, err)
 	}
-	return nid, nil
+	return match, nil
 }
 
-func resolveSelectorAtInFrame(ctx context.Context, frameID string, sel selector.Selector, index int, fromEnd bool, positional bool) (int64, error) {
-	return resolveSelectorAt(ctx, sel, index, fromEnd, positional, "", func(ctx context.Context, args []map[string]any) (int64, error) {
-		var backendNodeID int64
-		err := chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
-			nid, err := resolveNodeInFrame(ctx, frameID, resolveSelectorAtFn, args)
-			if err != nil {
-				return err
-			}
-			backendNodeID = nid
-			return nil
-		}))
-		return backendNodeID, err
+func resolveSelectorAtInFrame(ctx context.Context, frameID string, sel selector.Selector, index int, fromEnd bool, positional bool) (SelectorMatch, error) {
+	return resolveSelectorAt(ctx, sel, index, fromEnd, positional, "", func(ctx context.Context, args []map[string]any) (SelectorMatch, error) {
+		objectID, err := callOnFrameDocument(ctx, frameID, resolveSelectorAtFn, args)
+		if err != nil {
+			return SelectorMatch{}, err
+		}
+		return matchFromObjectID(ctx, objectID)
 	})
 }
 
-func resolveSelectorAtWithinNode(ctx context.Context, scopeBackendNodeID int64, sel selector.Selector, index int, fromEnd bool, positional bool) (int64, error) {
-	return resolveSelectorAt(ctx, sel, index, fromEnd, positional, " inside topmost dialog", func(ctx context.Context, args []map[string]any) (int64, error) {
-		return resolveNodeWithinBackendNode(ctx, scopeBackendNodeID, resolveSelectorAtFn, args)
+func resolveSelectorAtWithinNode(ctx context.Context, scopeBackendNodeID int64, sel selector.Selector, index int, fromEnd bool, positional bool) (SelectorMatch, error) {
+	return resolveSelectorAt(ctx, sel, index, fromEnd, positional, " inside topmost dialog", func(ctx context.Context, args []map[string]any) (SelectorMatch, error) {
+		objectID, err := callOnBackendNode(ctx, scopeBackendNodeID, resolveSelectorAtFn, args)
+		if err != nil {
+			return SelectorMatch{}, err
+		}
+		return matchFromObjectID(ctx, objectID)
 	})
 }
 
@@ -706,13 +784,13 @@ func resolveSelectorAtWithinNode(ctx context.Context, scopeBackendNodeID int64, 
 // first:/last:/nth: — does not depend on it, so the recursion below is written
 // once against this interface rather than once per scope kind.
 type resolveScope interface {
-	resolveAt(ctx context.Context, sel selector.Selector, index int, fromEnd bool, positional bool) (int64, error)
+	resolveAt(ctx context.Context, sel selector.Selector, index int, fromEnd bool, positional bool) (SelectorMatch, error)
 	resolveRef(ctx context.Context, sel selector.Selector, refCache *RefCache) (int64, error)
 }
 
 type frameScope struct{ frameID string }
 
-func (s frameScope) resolveAt(ctx context.Context, sel selector.Selector, index int, fromEnd bool, positional bool) (int64, error) {
+func (s frameScope) resolveAt(ctx context.Context, sel selector.Selector, index int, fromEnd bool, positional bool) (SelectorMatch, error) {
 	return resolveSelectorAtInFrame(ctx, s.frameID, sel, index, fromEnd, positional)
 }
 
@@ -727,7 +805,7 @@ func (s frameScope) resolveRef(_ context.Context, sel selector.Selector, refCach
 
 type nodeScope struct{ backendNodeID int64 }
 
-func (s nodeScope) resolveAt(ctx context.Context, sel selector.Selector, index int, fromEnd bool, positional bool) (int64, error) {
+func (s nodeScope) resolveAt(ctx context.Context, sel selector.Selector, index int, fromEnd bool, positional bool) (SelectorMatch, error) {
 	return resolveSelectorAtWithinNode(ctx, s.backendNodeID, sel, index, fromEnd, positional)
 }
 
@@ -774,7 +852,7 @@ func errHandlerLayerKind(kind selector.Kind) error {
 // case selector.KindFirst, selector.KindLast, selector.KindNth arm, and those arms
 // are still the narrow kind check. Keeping a second switch alive to hold an
 // unreachable error would be this duplication wearing a different hat.
-func resolveParsed(ctx context.Context, scope resolveScope, sel selector.Selector, refCache *RefCache, index int, fromEnd bool, positional bool) (int64, error) {
+func resolveParsed(ctx context.Context, scope resolveScope, sel selector.Selector, refCache *RefCache, index int, fromEnd bool, positional bool) (SelectorMatch, error) {
 	switch sel.Kind {
 	case selector.KindFirst:
 		return resolveNested(ctx, scope, sel.Value, refCache, 0, false, true)
@@ -783,22 +861,23 @@ func resolveParsed(ctx context.Context, scope resolveScope, sel selector.Selecto
 	case selector.KindNth:
 		nth, nestedRaw, err := selector.ParseNth(sel.Value)
 		if err != nil {
-			return 0, err
+			return SelectorMatch{}, err
 		}
 		return resolveNested(ctx, scope, nestedRaw, refCache, nth, false, true)
 	case selector.KindRef:
 		if fromEnd || index != 0 {
-			return 0, fmt.Errorf("ref selector cannot be used with last/nth")
+			return SelectorMatch{}, fmt.Errorf("ref selector cannot be used with last/nth")
 		}
-		return scope.resolveRef(ctx, sel, refCache)
+		nodeID, err := scope.resolveRef(ctx, sel, refCache)
+		return SelectorMatch{NodeID: nodeID}, err
 	case selector.KindSemantic:
-		return 0, errSemanticAtResolver()
+		return SelectorMatch{}, errSemanticAtResolver()
 	default:
 		return scope.resolveAt(ctx, sel, index, fromEnd, positional)
 	}
 }
 
-func resolveNested(ctx context.Context, scope resolveScope, raw string, refCache *RefCache, index int, fromEnd bool, positional bool) (int64, error) {
+func resolveNested(ctx context.Context, scope resolveScope, raw string, refCache *RefCache, index int, fromEnd bool, positional bool) (SelectorMatch, error) {
 	return resolveParsed(ctx, scope, selector.Parse(raw), refCache, index, fromEnd, positional)
 }
 
@@ -816,14 +895,16 @@ func ResolveCSSToNodeIDInFrame(ctx context.Context, frameID, css string) (int64,
 	// shadow root, not just the light DOM (issue #591). For light-DOM pages this
 	// returns the same first match as document.querySelector, and it works for both
 	// the main frame (frameID == "") and sub-frames.
-	return resolveSelectorAtInFrame(ctx, frameID, selector.Selector{Kind: selector.KindCSS, Value: css}, 0, false, false)
+	match, err := resolveSelectorAtInFrame(ctx, frameID, selector.Selector{Kind: selector.KindCSS, Value: css}, 0, false, false)
+	return match.NodeID, err
 }
 
 // XPath does not pierce shadow roots: document.evaluate cannot cross a shadow
 // boundary. It resolves through the shared walker for consistency and
 // isolated-world execution, not for shadow support.
 func ResolveXPathToNodeIDInFrame(ctx context.Context, frameID, xpath string) (int64, error) {
-	return resolveSelectorAtInFrame(ctx, frameID, selector.Selector{Kind: selector.KindXPath, Value: xpath}, 0, false, false)
+	match, err := resolveSelectorAtInFrame(ctx, frameID, selector.Selector{Kind: selector.KindXPath, Value: xpath}, 0, false, false)
+	return match.NodeID, err
 }
 
 func ResolveFrameElementMetaInFrame(ctx context.Context, sel selector.Selector, frameID string) (FrameElementMeta, error) {
@@ -865,32 +946,15 @@ func ResolveFrameElementMetaInFrame(ctx context.Context, sel selector.Selector, 
 // Ref selectors still use the ref cache directly; non-ref selectors honor the
 // provided frame scope.
 func ResolveUnifiedSelectorInFrame(ctx context.Context, sel selector.Selector, refCache *RefCache, frameID string) (int64, error) {
-	switch sel.Kind {
-	case selector.KindRef:
-		return frameScope{frameID}.resolveRef(ctx, sel, refCache)
+	match, err := ResolveUnifiedSelectorMatchInFrame(ctx, sel, refCache, frameID)
+	return match.NodeID, err
+}
 
-	case selector.KindCSS:
-		return ResolveCSSToNodeIDInFrame(ctx, frameID, sel.Value)
-
-	case selector.KindXPath:
-		return ResolveXPathToNodeIDInFrame(ctx, frameID, sel.Value)
-
-	case selector.KindText:
-		return ResolveTextToNodeIDInFrame(ctx, frameID, sel.Value)
-
-	case selector.KindSemantic:
-		return 0, errSemanticAtResolver()
-
-	case selector.KindRole, selector.KindLabel, selector.KindPlaceholder,
-		selector.KindAlt, selector.KindTitle, selector.KindTestID:
-		return 0, errHandlerLayerKind(sel.Kind)
-
-	case selector.KindFirst, selector.KindLast, selector.KindNth:
-		return resolveParsed(ctx, frameScope{frameID}, sel, refCache, 0, false, false)
-
-	default:
-		return 0, fmt.Errorf("unknown selector kind: %q", sel.Kind)
+func ResolveUnifiedSelectorMatchInFrame(ctx context.Context, sel selector.Selector, refCache *RefCache, frameID string) (SelectorMatch, error) {
+	if err := unifiedSelectorKindError(sel.Kind); err != nil {
+		return SelectorMatch{}, err
 	}
+	return resolveParsed(ctx, frameScope{frameID}, sel, refCache, 0, false, false)
 }
 
 // ResolveUnifiedSelectorWithinNode resolves a selector strictly inside a DOM
@@ -898,29 +962,32 @@ func ResolveUnifiedSelectorInFrame(ctx context.Context, sel selector.Selector, r
 // still contained by that subtree; all other supported selectors are
 // evaluated with the scope element as their root.
 func ResolveUnifiedSelectorWithinNode(ctx context.Context, sel selector.Selector, refCache *RefCache, scopeBackendNodeID int64) (int64, error) {
+	match, err := ResolveUnifiedSelectorMatchWithinNode(ctx, sel, refCache, scopeBackendNodeID)
+	return match.NodeID, err
+}
+
+func ResolveUnifiedSelectorMatchWithinNode(ctx context.Context, sel selector.Selector, refCache *RefCache, scopeBackendNodeID int64) (SelectorMatch, error) {
 	if scopeBackendNodeID == 0 {
-		return 0, fmt.Errorf("dialog scope is missing")
+		return SelectorMatch{}, fmt.Errorf("dialog scope is missing")
 	}
+	if err := unifiedSelectorKindError(sel.Kind); err != nil {
+		return SelectorMatch{}, err
+	}
+	return resolveParsed(ctx, nodeScope{scopeBackendNodeID}, sel, refCache, 0, false, false)
+}
 
-	switch sel.Kind {
-	case selector.KindRef:
-		return nodeScope{scopeBackendNodeID}.resolveRef(ctx, sel, refCache)
-
-	case selector.KindCSS, selector.KindXPath, selector.KindText:
-		return nodeScope{scopeBackendNodeID}.resolveAt(ctx, sel, 0, false, false)
-
+func unifiedSelectorKindError(kind selector.Kind) error {
+	switch kind {
+	case selector.KindRef, selector.KindCSS, selector.KindXPath, selector.KindText,
+		selector.KindFirst, selector.KindLast, selector.KindNth:
+		return nil
 	case selector.KindSemantic:
-		return 0, errSemanticAtResolver()
-
+		return errSemanticAtResolver()
 	case selector.KindRole, selector.KindLabel, selector.KindPlaceholder,
 		selector.KindAlt, selector.KindTitle, selector.KindTestID:
-		return 0, errHandlerLayerKind(sel.Kind)
-
-	case selector.KindFirst, selector.KindLast, selector.KindNth:
-		return resolveParsed(ctx, nodeScope{scopeBackendNodeID}, sel, refCache, 0, false, false)
-
+		return errHandlerLayerKind(kind)
 	default:
-		return 0, fmt.Errorf("unknown selector kind: %q", sel.Kind)
+		return fmt.Errorf("unknown selector kind: %q", kind)
 	}
 }
 

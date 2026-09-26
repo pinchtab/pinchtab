@@ -188,9 +188,9 @@ func TestResolveSelectorAtBoundsTextLookupsOnly(t *testing.T) {
 		var deadline time.Time
 		var hasDeadline bool
 		_, err := resolveSelectorAt(context.Background(), selector.Selector{Kind: tc.kind, Value: "x"}, 0, false, false, "",
-			func(ctx context.Context, _ []map[string]any) (int64, error) {
+			func(ctx context.Context, _ []map[string]any) (SelectorMatch, error) {
 				deadline, hasDeadline = ctx.Deadline()
-				return 7, nil
+				return SelectorMatch{NodeID: 7}, nil
 			})
 		if err != nil {
 			t.Fatalf("%s: %v", tc.kind, err)
@@ -210,9 +210,9 @@ func TestResolveSelectorAtBoundsTextLookupsOnly(t *testing.T) {
 func TestResolveSelectorAtRejectsUnwrappableKinds(t *testing.T) {
 	called := false
 	_, err := resolveSelectorAt(context.Background(), selector.Selector{Kind: selector.KindSemantic, Value: "Save"}, 0, false, false, "",
-		func(context.Context, []map[string]any) (int64, error) {
+		func(context.Context, []map[string]any) (SelectorMatch, error) {
 			called = true
-			return 0, nil
+			return SelectorMatch{}, nil
 		})
 	if err == nil {
 		t.Fatal("semantic selector should not be resolvable through the unified resolver")

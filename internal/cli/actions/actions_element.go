@@ -217,6 +217,11 @@ func printActionResult(kind string, result map[string]any) {
 		output.Error(kind, errMsg, output.ExitNotFound)
 		return
 	}
+	if resolved, ok := result["resolved"].(map[string]any); ok {
+		if hint, _ := resolved["hint"].(string); hint != "" {
+			output.Hint(hint)
+		}
+	}
 	if actionResult, ok := result["result"].(map[string]any); ok {
 		// A submit reports its own bounded post-state, which says more than "it
 		// moved" — so it is the headline, and the navigation rides underneath it

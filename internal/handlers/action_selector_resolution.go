@@ -13,7 +13,7 @@ import (
 type actionSelectorResolution struct {
 	refMissing bool
 	status     int
-	resolved   *SemanticResolution
+	resolved   *TargetResolution
 }
 
 func (r actionSelectorResolution) httpStatus() int {
@@ -97,18 +97,18 @@ func (h *Handlers) resolveActionRequestSelectorInScope(
 		}
 		return actionSelectorResolution{resolved: resolved}, nil
 	}
-	resolve := func(sel selector.Selector) (int64, error) {
+	resolve := func(sel selector.Selector) (bridge.SelectorMatch, error) {
 		if modalOpen {
-			return bridge.ResolveUnifiedSelectorWithinNode(ctx, sel, h.Bridge.GetRefCache(tabID), modalNodeID)
+			return bridge.ResolveUnifiedSelectorMatchWithinNode(ctx, sel, h.Bridge.GetRefCache(tabID), modalNodeID)
 		}
-		return bridge.ResolveUnifiedSelectorInFrame(ctx, sel, h.Bridge.GetRefCache(tabID), frameID)
+		return bridge.ResolveUnifiedSelectorMatchInFrame(ctx, sel, h.Bridge.GetRefCache(tabID), frameID)
 	}
 
 	switch sel.Kind {
 	case selector.KindRef:
 		req.Ref = sel.Value
 		req.Selector = ""
-		nid, err := resolve(sel)
+		match, err := resolve(sel)
 		if err != nil {
 			if errors.Is(err, bridge.ErrSelectorNoMatch) {
 				if modalOpen {
@@ -118,8 +118,8 @@ func (h *Handlers) resolveActionRequestSelectorInScope(
 			}
 			return actionSelectorResolution{status: selectorFailureStatus(err)}, frameScopedSelectorError("ref selector", err)
 		}
-		req.NodeID = nid
-		if nid == 0 {
+		req.NodeID = match.NodeID
+		if match.NodeID == 0 {
 			return actionSelectorResolution{refMissing: true}, nil
 		}
 		if modalOpen {
@@ -130,24 +130,42 @@ func (h *Handlers) resolveActionRequestSelectorInScope(
 			req.Ref = ""
 		}
 	case selector.KindCSS, selector.KindXPath, selector.KindText:
-		nid, err := resolve(sel)
+		match, err := resolve(sel)
 		if err != nil {
 			return actionSelectorResolution{status: selectorFailureStatus(err)}, frameScopedSelectorError(string(sel.Kind)+" selector", err)
 		}
-		req.NodeID, req.Selector, req.Ref = nid, "", ""
+		req.NodeID, req.Selector, req.Ref = match.NodeID, "", ""
+		return actionSelectorResolution{resolved: h.describeSelectorMatch(ctx, tabID, sel, match)}, nil
 	case selector.KindRole, selector.KindLabel, selector.KindPlaceholder,
 		selector.KindAlt, selector.KindTitle, selector.KindTestID,
 		selector.KindFirst, selector.KindLast, selector.KindNth:
-		nid, err := resolve(sel)
+		match, err := resolve(sel)
 		if err != nil {
 			return actionSelectorResolution{status: selectorFailureStatus(err)}, frameScopedSelectorError("selector", err)
 		}
-		req.NodeID = nid
+		req.NodeID = match.NodeID
 		req.Selector = ""
 		req.Ref = ""
+		return actionSelectorResolution{resolved: h.describeSelectorMatch(ctx, tabID, sel, match)}, nil
 	case selector.KindSemantic:
 		return actionSelectorResolution{status: http.StatusBadRequest}, fmt.Errorf("semantic selector requires a non-empty query")
 	}
 
 	return actionSelectorResolution{}, nil
+}
+
+func (h *Handlers) describeSelectorMatch(ctx context.Context, tabID string, sel selector.Selector, match bridge.SelectorMatch) *TargetResolution {
+	node := h.cachedNodeByBackendID(tabID, match.NodeID)
+	resolved := &TargetResolution{Ref: node.Ref, Role: node.Role, Name: node.Name, MatchCount: match.Count}
+	if resolved.Role == "" && resolved.Name == "" {
+		resolved.Role, resolved.Name, _ = bridge.AXRoleAndName(ctx, match.NodeID)
+	}
+	if match.Count > 1 && !isPositional(sel) {
+		resolved.Hint = fmt.Sprintf("%s matched %d elements and the action went to the one named here; use a ref from a snapshot or a narrower selector to pick another", sel, match.Count)
+	}
+	return resolved
+}
+
+func isPositional(sel selector.Selector) bool {
+	return sel.Kind == selector.KindFirst || sel.Kind == selector.KindLast || sel.Kind == selector.KindNth
 }

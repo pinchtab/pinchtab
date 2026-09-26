@@ -29,7 +29,7 @@ func TestResolveSelectorAtFnSearchesOpenShadowRoots(t *testing.T) {
 	if !strings.Contains(resolveSelectorAtFn, "shadowRoot") {
 		t.Fatal("selector resolver should walk open shadow roots")
 	}
-	if !strings.Contains(resolveSelectorAtFn, "return pick(deepQueryAll(value))") {
+	if !strings.Contains(resolveSelectorAtFn, "const items = deepQueryAll(value);") {
 		t.Fatal("css selectors should use deepQueryAll")
 	}
 	if strings.Contains(resolveSelectorAtFn, "return pick(Array.from(root.querySelectorAll(value)))") {

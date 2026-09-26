@@ -56,7 +56,7 @@ func TestSemanticActionSelectorRefusesALowConfidenceMatch(t *testing.T) {
 	if resolution.httpStatus() != http.StatusNotFound || selectorFailureCode(err) != CodeElementNotFound {
 		t.Fatalf("status %d code %q, want 404 element_not_found", resolution.httpStatus(), selectorFailureCode(err))
 	}
-	want := SemanticResolution{Ref: "e0", Role: "button", Name: "Delete account", Score: 0.497, Confidence: "low"}
+	want := TargetResolution{Ref: "e0", Role: "button", Name: "Delete account", Score: 0.497, Confidence: "low"}
 	if low.Best != want || low.Details()["bestCandidate"] != want {
 		t.Fatalf("best candidate = %+v, want %+v", low.Best, want)
 	}
@@ -73,7 +73,7 @@ func TestSemanticActionSelectorPublishesTheResolvedTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := SemanticResolution{Ref: "e0", Role: "button", Name: "Delete account", Score: 0.91, Confidence: "high"}
+	want := TargetResolution{Ref: "e0", Role: "button", Name: "Delete account", Score: 0.91, Confidence: "high"}
 	if resolution.resolved == nil || *resolution.resolved != want {
 		t.Fatalf("resolved = %+v, want %+v", resolution.resolved, want)
 	}
@@ -105,14 +105,14 @@ func TestALowConfidenceRefusalListsTheCandidateInItsDetails(t *testing.T) {
 	var body struct {
 		Code    string `json:"code"`
 		Details struct {
-			BestCandidate SemanticResolution `json:"bestCandidate"`
-			Dispatched    *bool              `json:"dispatched"`
+			BestCandidate TargetResolution `json:"bestCandidate"`
+			Dispatched    *bool            `json:"dispatched"`
 		} `json:"details"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	want := SemanticResolution{Ref: "e0", Role: "button", Name: "Delete account", Score: 0.497, Confidence: "low"}
+	want := TargetResolution{Ref: "e0", Role: "button", Name: "Delete account", Score: 0.497, Confidence: "low"}
 	if w.Code != http.StatusNotFound || body.Code != CodeElementNotFound || body.Details.BestCandidate != want {
 		t.Fatalf("reply = %d %s %+v, want 404 element_not_found listing %+v", w.Code, body.Code, body.Details.BestCandidate, want)
 	}
@@ -143,13 +143,13 @@ func TestAnActionOnASemanticSelectorRepliesWithTheResolvedTarget(t *testing.T) {
 	h.HandleAction(w, httptest.NewRequest("POST", "/action", strings.NewReader(`{"kind":"click","selector":"semantic:delete account button","tabId":"tab1"}`)))
 
 	var body struct {
-		Success  bool                `json:"success"`
-		Resolved *SemanticResolution `json:"resolved"`
+		Success  bool              `json:"success"`
+		Resolved *TargetResolution `json:"resolved"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode %q: %v", w.Body.String(), err)
 	}
-	want := SemanticResolution{Ref: "e0", Role: "button", Name: "Delete account", Score: 0.91, Confidence: "high"}
+	want := TargetResolution{Ref: "e0", Role: "button", Name: "Delete account", Score: 0.91, Confidence: "high"}
 	if w.Code != http.StatusOK || !body.Success || body.Resolved == nil || *body.Resolved != want {
 		t.Fatalf("reply %d %s, want 200 with resolved %+v", w.Code, w.Body.String(), want)
 	}
@@ -172,7 +172,7 @@ func TestABatchStepRefusedForLowConfidenceListsTheCandidate(t *testing.T) {
 
 	step := h.failedStep(0, req, "tab1", err, nil)
 
-	want := SemanticResolution{Ref: "e0", Role: "button", Name: "Delete account", Score: 0.497, Confidence: "low"}
+	want := TargetResolution{Ref: "e0", Role: "button", Name: "Delete account", Score: 0.497, Confidence: "low"}
 	if step.Code != CodeElementNotFound || step.Details["bestCandidate"] != want {
 		t.Fatalf("step = %s %+v, want element_not_found listing %+v", step.Code, step.Details, want)
 	}

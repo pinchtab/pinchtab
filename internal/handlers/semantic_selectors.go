@@ -19,16 +19,18 @@ func (h *Handlers) applySemanticActionSelectorInFrame(ctx context.Context, tabID
 	return handled, err
 }
 
-type SemanticResolution struct {
-	Ref        string  `json:"ref"`
+type TargetResolution struct {
+	Ref        string  `json:"ref,omitempty"`
 	Role       string  `json:"role,omitempty"`
 	Name       string  `json:"name,omitempty"`
-	Score      float64 `json:"score"`
-	Confidence string  `json:"confidence"`
+	Score      float64 `json:"score,omitempty"`
+	Confidence string  `json:"confidence,omitempty"`
+	MatchCount int     `json:"matchCount,omitempty"`
+	Hint       string  `json:"hint,omitempty"`
 }
 
-func semanticResolutionOf(result semantic.FindResult) SemanticResolution {
-	resolved := SemanticResolution{Ref: result.BestRef, Score: result.BestScore, Confidence: result.ConfidenceLabel()}
+func semanticResolutionOf(result semantic.FindResult) TargetResolution {
+	resolved := TargetResolution{Ref: result.BestRef, Score: result.BestScore, Confidence: result.ConfidenceLabel()}
 	for _, match := range result.Matches {
 		if match.Ref == result.BestRef {
 			resolved.Role = match.Role
@@ -41,7 +43,7 @@ func semanticResolutionOf(result semantic.FindResult) SemanticResolution {
 
 type LowConfidenceMatchError struct {
 	Query string
-	Best  SemanticResolution
+	Best  TargetResolution
 }
 
 func (e *LowConfidenceMatchError) Error() string {
@@ -54,7 +56,7 @@ func (e *LowConfidenceMatchError) Details() map[string]any {
 	return map[string]any{"bestCandidate": e.Best, "dispatched": false}
 }
 
-func (h *Handlers) resolveSemanticActionTarget(ctx context.Context, tabID, frameID string, scopeBackendNodeID int64, sel selector.Selector, req *bridge.ActionRequest) (*SemanticResolution, bool, error) {
+func (h *Handlers) resolveSemanticActionTarget(ctx context.Context, tabID, frameID string, scopeBackendNodeID int64, sel selector.Selector, req *bridge.ActionRequest) (*TargetResolution, bool, error) {
 	candidate := *req
 	resolved, handled, err := h.resolveSemanticTarget(ctx, tabID, frameID, scopeBackendNodeID, sel, &candidate)
 	if err == nil && resolved != nil && resolved.Confidence == "low" {
@@ -65,7 +67,7 @@ func (h *Handlers) resolveSemanticActionTarget(ctx context.Context, tabID, frame
 	return resolved, handled, err
 }
 
-func (h *Handlers) resolveSemanticTarget(ctx context.Context, tabID, frameID string, scopeBackendNodeID int64, sel selector.Selector, req *bridge.ActionRequest) (*SemanticResolution, bool, error) {
+func (h *Handlers) resolveSemanticTarget(ctx context.Context, tabID, frameID string, scopeBackendNodeID int64, sel selector.Selector, req *bridge.ActionRequest) (*TargetResolution, bool, error) {
 	query, ok := sel.SemanticQuery()
 	if !ok {
 		return nil, false, nil
