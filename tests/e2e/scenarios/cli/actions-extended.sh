@@ -235,6 +235,24 @@ assert_output_contains "down:Enter" "lowercase enter dispatched as Enter"
 end_test
 
 # ─────────────────────────────────────────────────────────────────
+start_test "pinchtab cookies delete removes one cookie by name"
+
+pt_ok nav "${FIXTURES_URL}/index.html"
+pt_ok cookies set cli_keep 1
+pt_ok cookies set cli_drop 1
+
+pt_ok cookies delete cli_drop
+pt_ok cookies get
+assert_output_contains "cli_keep" "the other cookie survives"
+assert_output_not_contains "cli_drop" "the named cookie is gone"
+
+pt_fail cookies delete ""
+pt_ok cookies get
+assert_output_contains "cli_keep" "a blank name clears nothing"
+
+end_test
+
+# ─────────────────────────────────────────────────────────────────
 start_test "pinchtab keyboard type <text>"
 
 pt_ok nav "${FIXTURES_URL}/form.html"

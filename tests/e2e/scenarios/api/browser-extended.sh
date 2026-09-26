@@ -11,7 +11,7 @@ TAB_ID=$(get_tab_id)
 show_tab "created" "$TAB_ID"
 
 pt_post /action -d '{"kind":"click","selector":"[invalid:::selector]"}'
-assert_http_error 404 "matched no element" "invalid selector rejected"
+assert_http_error 400 "invalid_selector" "invalid selector rejected as unparseable"
 
 end_test
 
@@ -134,6 +134,53 @@ assert_json_eq "$RESULT" '.set' '1'
 pt_get "/cookies?tabId=${TAB_ID}&url=${FIXTURES_URL}/index.html"
 assert_ok "get cookies after set"
 assert_json_exists "$RESULT" '.cookies[] | select(.name == "test_e2e")'
+
+end_test
+
+# ─────────────────────────────────────────────────────────────────
+start_test "DELETE /cookies?name= deletes one cookie and leaves the rest"
+
+pt_post /navigate "{\"url\":\"${FIXTURES_URL}/index.html\"}"
+TAB_ID=$(get_tab_id)
+
+cookie_names() {
+  pt_get "/cookies?tabId=${TAB_ID}&url=$1" >/dev/null
+  NAMES=$(echo "$RESULT" | jq -r '[.cookies[].name] | sort | join(",")')
+}
+
+pt_post /cookies "{
+  \"tabId\": \"${TAB_ID}\",
+  \"url\": \"${FIXTURES_URL}/index.html\",
+  \"cookies\": [{\"name\": \"keep_me\", \"value\": \"1\", \"path\": \"/\"}, {\"name\": \"drop_me\", \"value\": \"1\", \"path\": \"/\"}, {\"name\": \"tab_drop\", \"value\": \"1\", \"path\": \"/\"}, {\"name\": \"deep\", \"value\": \"1\", \"path\": \"/sub\"}]
+}"
+assert_json_eq "$RESULT" '.set' '4' "four cookies set"
+
+pt_delete "/cookies?tabId=${TAB_ID}&name=drop_me"
+assert_ok "named delete"
+assert_json_eq "$RESULT" '.status' 'deleted' "status deleted"
+assert_json_eq "$RESULT" '.name' 'drop_me' "reply names the cookie"
+
+pt_delete "/tabs/${TAB_ID}/cookies?name=tab_drop"
+assert_ok "named delete on the tab route"
+assert_json_eq "$RESULT" '.status' 'deleted' "tab route status deleted"
+
+cookie_names "${FIXTURES_URL}/index.html"
+[[ ",$NAMES," == *",keep_me,"* && ",$NAMES," != *",drop_me,"* && ",$NAMES," != *",tab_drop,"* ]] \
+  && pass_assert "only the named cookies are gone ($NAMES)" || fail_assert "cookies after named deletes: $NAMES"
+
+for q in "domain=fixtures" "url=${FIXTURES_URL}/index.html" "path=/" "name=" "name=&domain=fixtures"; do
+  pt_delete "/cookies?tabId=${TAB_ID}&${q}"
+  assert_http_status 400 "orphan or blank selector ${q}"
+done
+cookie_names "${FIXTURES_URL}/index.html"
+[[ ",$NAMES," == *",keep_me,"* ]] && pass_assert "a refused selector clears nothing" || fail_assert "cookies after refused selectors: $NAMES"
+
+cookie_names "${FIXTURES_URL}/sub/page.html"
+[[ ",$NAMES," == *",deep,"* ]] && pass_assert "the path-scoped cookie is present" || fail_assert "deep was never set: $NAMES"
+pt_delete "/cookies?tabId=${TAB_ID}&name=deep&path=/sub"
+assert_ok "named delete with path"
+cookie_names "${FIXTURES_URL}/sub/page.html"
+[[ ",$NAMES," != *",deep,"* ]] && pass_assert "a path-scoped cookie is deleted by name and path" || fail_assert "deep survived: $NAMES"
 
 end_test
 

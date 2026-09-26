@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pinchtab/pinchtab/internal/activity"
 	"github.com/pinchtab/pinchtab/internal/bridge"
 	"github.com/pinchtab/pinchtab/internal/config"
 )
@@ -658,5 +659,31 @@ func TestHandleSetCookiesCountsAnExpiredSetAsSetWhenTheCookieIsGone(t *testing.T
 	}
 	if len(b.stored) != 0 {
 		t.Fatalf("jar still holds %+v after the expired set", b.stored)
+	}
+}
+
+func TestHandleClearCookies_NamedDeleteRecordsCookiesDeleteWithTheName(t *testing.T) {
+	logDir := t.TempDir()
+	store, err := activity.NewStore(logDir, 1)
+	if err != nil {
+		t.Fatalf("activity store: %v", err)
+	}
+	h := New(&cookieClearMockBridge{}, &config.RuntimeConfig{AllowCookies: true}, nil, nil, nil)
+	chain := activity.Middleware(store, "client", http.HandlerFunc(h.HandleClearCookies))
+	chain.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("DELETE", "/cookies?name=sid", nil))
+
+	event := lastActivityEvent(t, logDir)
+	if event["action"] != "cookies.delete" || event["ref"] != "sid" {
+		t.Fatalf("activity event = %v, want action cookies.delete ref sid", event)
+	}
+}
+
+func TestHandleClearCookies_NamedDeleteIsGatedByAllowCookies(t *testing.T) {
+	b := &cookieClearMockBridge{}
+	h := New(b, &config.RuntimeConfig{AllowCookies: false}, nil, nil, nil)
+	w := httptest.NewRecorder()
+	h.HandleClearCookies(w, httptest.NewRequest("DELETE", "/cookies?name=sid", nil))
+	if w.Code != http.StatusForbidden || len(b.deleted) != 0 || b.clearCookiesCalled {
+		t.Fatalf("status %d, deleted %v, cleared %v; want 403 and no bridge call", w.Code, b.deleted, b.clearCookiesCalled)
 	}
 }
