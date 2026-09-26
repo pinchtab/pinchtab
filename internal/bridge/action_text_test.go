@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/chromedp"
 	bridgecdpops "github.com/pinchtab/pinchtab/internal/bridge/cdpops"
 	"github.com/pinchtab/pinchtab/internal/testbrowser"
@@ -159,5 +160,49 @@ func TestTypeRefusesATargetThatCannotTakeFocus(t *testing.T) {
 				t.Fatalf("focused field = %q, want it untouched", got)
 			}
 		})
+	}
+}
+
+func TestTypeReachesAnInputInsideAShadowRoot(t *testing.T) {
+	ctx := newTypeFixture(t)
+	page := `<!doctype html><x-field></x-field><script>
+customElements.define('x-field', class extends HTMLElement {
+	constructor() { super(); this.attachShadow({mode: 'open'}).innerHTML = '<input value="start">'; }
+});
+</script>`
+	const inner = `document.querySelector('x-field').shadowRoot.querySelector('input')`
+	if err := chromedp.Run(ctx, chromedp.Navigate("data:text/html;base64,"+base64.StdEncoding.EncodeToString([]byte(page)))); err != nil {
+		t.Fatal(err)
+	}
+	var nodes []*cdp.Node
+	if err := chromedp.Run(ctx, chromedp.Nodes(inner, &nodes, chromedp.ByJSPath)); err != nil || len(nodes) == 0 {
+		t.Fatalf("resolve shadow input: %v", err)
+	}
+	req := ActionRequest{Kind: "type", NodeID: int64(nodes[0].BackendNodeID)}
+	shadowValue := func() string {
+		var v string
+		if err := chromedp.Run(ctx, chromedp.Evaluate(inner+`.value`, &v)); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+
+	req.Text = "X"
+	if _, err := (&Bridge{}).actionType(ctx, req); err != nil {
+		t.Fatalf("actionType: %v", err)
+	}
+	if got := shadowValue(); got != "startX" {
+		t.Fatalf("value = %q, want startX", got)
+	}
+
+	if err := DispatchNamedKey(ctx, "Home", 0); err != nil {
+		t.Fatal(err)
+	}
+	req.Text = "Y"
+	if _, err := (&Bridge{}).actionType(ctx, req); err != nil {
+		t.Fatalf("actionType on the focused shadow input: %v", err)
+	}
+	if got := shadowValue(); got != "YstartX" {
+		t.Fatalf("value = %q, want the caret the agent placed kept (YstartX)", got)
 	}
 }

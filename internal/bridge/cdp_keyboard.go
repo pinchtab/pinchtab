@@ -197,9 +197,10 @@ func dispatchKeyChord(ctx context.Context, key, code string, vk int64, text stri
 // single-line, so an End key finishes the job there.
 const placeCaretJS = `function() {
 	var doc = this.ownerDocument;
-	if (doc.activeElement === this) return {caret: 'kept'};
+	var root = this.getRootNode();
+	if (root.activeElement === this) return {caret: 'kept'};
 	this.focus();
-	if (doc.activeElement !== this) {
+	if (root.activeElement !== this) {
 		return {caret: 'unfocusable', element: this.tagName.toLowerCase() + (this.id ? '#' + this.id : '')};
 	}
 	if (this.isContentEditable) {
