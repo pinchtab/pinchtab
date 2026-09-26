@@ -58,7 +58,9 @@ func startupFatalHints(err error) []string {
 }
 
 func RunDashboard(cfg *config.RuntimeConfig, version string) {
-	providerhooks.CleanupProfile(config.NormalizeBrowser(cfg.DefaultBrowser), cfg.ProfileDir)
+	if err := providerhooks.CleanupProfile(config.NormalizeBrowser(cfg.DefaultBrowser), cfg.ProfileDir); err != nil {
+		slog.Warn("default profile is held by another running process; leaving its chrome alone", "err", err)
+	}
 
 	dashPort := cfg.Port
 	startedAt := time.Now()

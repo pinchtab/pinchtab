@@ -430,7 +430,7 @@ func ProfileOwnedByRunningPinchtab(profileDir string) (bool, int) {
 }
 
 func isProfileOwnedByRunningPinchtab(profileDir string) (bool, int) {
-	pidFile := filepath.Join(profileDir, "pinchtab.pid")
+	pidFile := profileLockPath(profileDir)
 	data, err := os.ReadFile(pidFile)
 	if err != nil {
 		if !os.IsNotExist(err) {
@@ -483,6 +483,10 @@ func isProfileOwnedByRunningPinchtab(profileDir string) (bool, int) {
 	return false, 0
 }
 
+func profileLockPath(profileDir string) string {
+	return filepath.Join(profileDir, "pinchtab.pid")
+}
+
 func AcquireProfileLock(profileDir string) error {
 	if profileDir == "" {
 		return nil
@@ -495,7 +499,7 @@ func AcquireProfileLock(profileDir string) error {
 		return fmt.Errorf("profile %s is already in use by pinchtab process %d", profileDir, pid)
 	}
 
-	pidFile := filepath.Join(profileDir, "pinchtab.pid")
+	pidFile := profileLockPath(profileDir)
 	slog.Debug("acquiring profile lock", "profile", profileDir, "pid", os.Getpid())
 	return os.WriteFile(pidFile, []byte(fmt.Sprintf("%d", os.Getpid())), 0644)
 }

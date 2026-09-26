@@ -106,7 +106,7 @@ func init() {
 		},
 		CleanupProfile: bridge.CleanupOrphanedChromeProcesses,
 		Shutdown: func() {
-			bridge.KillAllPinchtabChrome()
+			bridge.KillDescendantChrome()
 		},
 	})
 }

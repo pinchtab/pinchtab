@@ -247,7 +247,9 @@ func (o *Orchestrator) cleanupStoppedProfile(profileName, browser string) {
 		// strictly worse than a chrome-targeted one.
 		browser = config.BrowserChrome
 	}
-	providerhooks.CleanupProfile(browser, profilePath)
+	if err := providerhooks.CleanupProfile(browser, profilePath); err != nil {
+		slog.Warn("stopped instance's profile is still held; its chrome was left running", "profile", profileName, "err", err)
+	}
 
 	if strings.HasPrefix(profileName, "instance-") {
 		if err := os.RemoveAll(profilePath); err != nil {

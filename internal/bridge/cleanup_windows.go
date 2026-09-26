@@ -3,46 +3,41 @@
 package bridge
 
 import (
-	"bytes"
-	"fmt"
 	"log/slog"
-	"os"
 	"os/exec"
 	"strconv"
 	"strings"
 )
 
-const findPIDsByPowerShellScript = `$needle = $env:PINCHTAB_NEEDLE
-if ([string]::IsNullOrEmpty($needle)) { exit 0 }
-Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" |
-Where-Object { $_.CommandLine -and $_.CommandLine.Contains($needle) } |
-Select-Object -ExpandProperty ProcessId`
+const processTablePowerShellScript = `Get-CimInstance Win32_Process |
+ForEach-Object { "$($_.ProcessId)` + "`t" + `$($_.ParentProcessId)` + "`t" + `$($_.CommandLine)" }`
 
-func findPIDsByPowerShell(needle string) []int {
-	cmd := exec.Command("powershell", "-NoProfile", "-Command", findPIDsByPowerShellScript)
-	cmd.Env = append(os.Environ(), "PINCHTAB_NEEDLE="+needle)
-
-	out, err := cmd.Output()
+func processTable() []osProcess {
+	out, err := exec.Command("powershell", "-NoProfile", "-Command", processTablePowerShellScript).Output()
 	if err != nil {
 		return nil
 	}
-
-	var pids []int
-	for _, line := range bytes.Split(out, []byte{'\n'}) {
-		pidStr := strings.TrimSpace(string(line))
-		if pidStr == "" {
+	var table []osProcess
+	for _, line := range strings.Split(string(out), "\n") {
+		fields := strings.SplitN(strings.TrimRight(line, "\r"), "\t", 3)
+		if len(fields) < 2 {
 			continue
 		}
-		pid, err := strconv.Atoi(pidStr)
-		if err != nil || pid <= 0 {
+		pid, pidErr := strconv.Atoi(strings.TrimSpace(fields[0]))
+		ppid, ppidErr := strconv.Atoi(strings.TrimSpace(fields[1]))
+		if pidErr != nil || ppidErr != nil || pid <= 0 {
 			continue
 		}
-		pids = append(pids, pid)
+		p := osProcess{PID: pid, PPID: ppid}
+		if len(fields) == 3 {
+			p.CommandLine = fields[2]
+		}
+		table = append(table, p)
 	}
-	return pids
+	return table
 }
 
-func taskkillPIDs(pids []int) int {
+func killChromePIDs(pids []int) int {
 	killed := 0
 	for _, pid := range pids {
 		// #nosec G204 -- pid is an int, not user-controlled string
@@ -55,27 +50,13 @@ func taskkillPIDs(pids []int) int {
 	return killed
 }
 
-// Test seam: overridden in tests.
-var findChromePIDsByProfileDirFunc = findChromePIDsByProfileDir
-
-func findChromePIDsByProfileDir(profileDir string) []int {
-	return findPIDsByPowerShell(fmt.Sprintf("--user-data-dir=%s", profileDir))
-}
-
-func killChromeByProfileDir(profileDir string) int {
-	pids := findChromePIDsByProfileDirFunc(profileDir)
-	if len(pids) == 0 {
-		return 0
-	}
-	return taskkillPIDs(pids)
+func forceKillChromePIDs(pids []int) int {
+	return killChromePIDs(pids)
 }
 
 // taskkill without /F (no SIGKILL escalation).
 func terminateChromeByProfileDir(profileDir string) int {
 	pids := findChromePIDsByProfileDirFunc(profileDir)
-	if len(pids) == 0 {
-		return 0
-	}
 	for _, pid := range pids {
 		// #nosec G204 -- pid is an int, not user-controlled string
 		cmd := exec.Command("taskkill", "/PID", strconv.Itoa(pid))
@@ -84,36 +65,4 @@ func terminateChromeByProfileDir(profileDir string) int {
 		}
 	}
 	return len(pids)
-}
-
-func KillAllPinchtabChrome() int {
-	var pids []int
-	seen := make(map[int]bool)
-
-	for _, needle := range []string{"pinchtab-profile", ".pinchtab\\profiles"} {
-		for _, pid := range findPIDsByPowerShell(needle) {
-			if !seen[pid] {
-				seen[pid] = true
-				pids = append(pids, pid)
-			}
-		}
-	}
-
-	if len(pids) == 0 {
-		return 0
-	}
-
-	killed := taskkillPIDs(pids)
-	slog.Info("shutdown: killed pinchtab chrome processes", "count", killed)
-	return killed
-}
-
-func CleanupOrphanedChromeProcesses(profileDir string) {
-	if profileDir == "" {
-		return
-	}
-	killed := killChromeByProfileDir(profileDir)
-	if killed > 0 {
-		slog.Info("cleanup: killed orphaned chrome processes", "count", killed, "profileDir", profileDir)
-	}
 }

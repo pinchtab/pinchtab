@@ -1325,11 +1325,11 @@ func TestAttach_ConcurrentDuplicateNameSpawnsOneChild(t *testing.T) {
 // runtime config — it defaults to the chrome sweep instead of no-opping.
 func TestCleanupStoppedProfile_EmptyBrowserStillRunsCleanupHook(t *testing.T) {
 	var swept []string
-	providerhooks.Register("chrome", providerhooks.Hooks{CleanupProfile: func(p string) { swept = append(swept, p) }})
+	providerhooks.Register("chrome", providerhooks.Hooks{CleanupProfile: func(p string) error { swept = append(swept, p); return nil }})
 	t.Cleanup(func() {
 		providerhooks.Register("chrome", providerhooks.Hooks{
 			CleanupProfile: bridge.CleanupOrphanedChromeProcesses,
-			Shutdown:       func() { bridge.KillAllPinchtabChrome() },
+			Shutdown:       func() { bridge.KillDescendantChrome() },
 		})
 	})
 
