@@ -363,7 +363,7 @@ func allTools() []mcp.Tool {
 		),
 
 		mcp.NewTool("pinchtab_record",
-			mcp.WithDescription("Record browser activity; 'action' picks which. action='start': start recording — requires security.allowScreencast, and GIF works without ffmpeg while WebM/MP4 need ffmpeg. action='stop': stop recording and save the encoded file; encoding may take a while for long recordings. action='status': check active recording status (format, fps, duration, frame count)."),
+			mcp.WithDescription("Record browser activity; 'action' picks which. action='start': start recording — requires security.allowScreencast, and GIF works without ffmpeg while WebM/MP4 need ffmpeg. action='stop': stop recording and save the encoded file; encoding may take a while for long recordings. action='status': check recording status. tabId scopes stop/status to the recording tab (409 otherwise)."),
 			mcp.WithString("action", mcp.Required(), mcp.Enum("start", "stop", "status"), mcp.Description("Recording action to take")),
 			mcp.WithString("file", mcp.Description("Output file path for action start/stop (.gif, .webm, or .mp4); the format is read from the extension, and stop must be given the same path start was")),
 			mcp.WithNumber("fps", mcp.Description("Frames per second 1-30 (default: 5)")),

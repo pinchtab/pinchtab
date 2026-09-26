@@ -318,7 +318,7 @@ func TestTwoRecordStopsInOneSecondKeepBothRecordings(t *testing.T) {
 		defer m.close()
 		m.setResponse("POST", "/record/stop", 200, recordStopBody(t, serverPath))
 		m.setResponse("GET", "/record/status", 200, `{"state":"finished"}`)
-		return captureStdout(t, func() { RecordStop(m.server.Client(), m.base(), "") })
+		return captureStdout(t, func() { RecordStop(m.server.Client(), m.base(), "", &cobra.Command{}) })
 	}
 
 	firstOut := stop("srv-a.gif")
@@ -387,7 +387,7 @@ func runFailedRenameChild(dir string) {
 	}))
 	defer srv.Close()
 
-	RecordStop(srv.Client(), srv.URL, "")
+	RecordStop(srv.Client(), srv.URL, "", &cobra.Command{})
 }
 
 func assertNonEmpty(t *testing.T, path string) {

@@ -111,7 +111,7 @@ func TestRecorderStart_AlreadyRecording(t *testing.T) {
 	if err == nil {
 		t.Fatal("second start should fail")
 	}
-	if err.Error() != "recording already in progress" {
+	if err.Error() != "recording already in progress on tab tab1" {
 		t.Errorf("unexpected error: %v", err)
 	}
 

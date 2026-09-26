@@ -26,7 +26,7 @@ var recordStopCmd = &cobra.Command{
 	Short: "Stop recording and save",
 	Run: func(cmd *cobra.Command, args []string) {
 		runCLI(func(rt cliRuntime) {
-			browseractions.RecordStop(rt.client, rt.base, rt.token)
+			browseractions.RecordStop(rt.client, rt.base, rt.token, cmd)
 		})
 	},
 }
@@ -36,7 +36,7 @@ var recordStatusCmd = &cobra.Command{
 	Short: "Check recording status",
 	Run: func(cmd *cobra.Command, args []string) {
 		runCLI(func(rt cliRuntime) {
-			browseractions.RecordStatus(rt.client, rt.base, rt.token)
+			browseractions.RecordStatus(rt.client, rt.base, rt.token, cmd)
 		})
 	},
 }

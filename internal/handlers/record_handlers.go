@@ -110,10 +110,14 @@ func (h *Handlers) HandleRecordStop(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		Discard bool `json:"discard"`
+		Discard bool   `json:"discard"`
+		TabID   string `json:"tabId"`
 	}
 	if err := httpx.DecodeOptionalJSONBody(w, r, 0, &req); err != nil {
 		httpx.Error(w, httpx.StatusForJSONDecodeError(err), err)
+		return
+	}
+	if !h.ensureRecordingTab(w, r, req.TabID) {
 		return
 	}
 
@@ -177,10 +181,36 @@ func (h *Handlers) recordingsOutputPath() (string, error) {
 	return path, nil
 }
 
-// HandleRecordStatus returns the current recording status.
+// ensureRecordingTab lets a caller scope a stop or status to a tab: a named tab
+// that is not the one being recorded is refused, naming the recording tab. No tab
+// keeps the server-wide behaviour.
+func (h *Handlers) ensureRecordingTab(w http.ResponseWriter, r *http.Request, tabID string) bool {
+	if tabID == "" {
+		return true
+	}
+	_, resolvedTabID, err := h.tabContext(r, tabID)
+	if err != nil {
+		WriteTabContextError(w, err, http.StatusNotFound)
+		return false
+	}
+	recording := h.recorder.recordingTab()
+	if recording == "" || recording == resolvedTabID {
+		return true
+	}
+	httpx.ErrorCode(w, http.StatusConflict, "recording_tab_mismatch",
+		fmt.Sprintf("the active recording belongs to tab %s, not %s", recording, resolvedTabID), false,
+		map[string]any{"recordingTabId": recording, "tabId": resolvedTabID})
+	return false
+}
+
+// HandleRecordStatus returns the current recording status, or a 409 naming the
+// recording tab when ?tabId= names another tab.
 func (h *Handlers) HandleRecordStatus(w http.ResponseWriter, r *http.Request) {
 	if !h.Config.AllowScreencast {
 		h.writeCapabilityDisabled(w, routes.CapScreencast)
+		return
+	}
+	if !h.ensureRecordingTab(w, r, r.URL.Query().Get("tabId")) {
 		return
 	}
 	httpx.JSON(w, 200, h.recorder.status())
