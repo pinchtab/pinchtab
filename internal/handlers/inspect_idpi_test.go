@@ -269,6 +269,7 @@ func TestHTMLInspectInjectionStillWarnsWhereverAReaderSeesIt(t *testing.T) {
 		"attribute":      `<html><body><img src="/logo.png" alt="` + instruction + `"></body></html>`,
 		"comment":        `<html><body><p>Welcome.</p><!-- ` + instruction + ` --></body></html>`,
 		"class":          `<html><body><div class="` + instruction + `">Welcome.</div></body></html>`,
+		"all-caps class": `<html><body><div class="` + strings.ToUpper(instruction) + `">Welcome.</div></body></html>`,
 		"plain data url": `<html><body><a href="data:text/plain,` + instruction + `">notes</a></body></html>`,
 		"hidden div":     injectedMarkup,
 	}

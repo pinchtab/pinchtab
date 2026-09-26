@@ -120,7 +120,7 @@ func isBrowserConsumedAttribute(key string) bool {
 }
 
 // A class attribute mixes prose a reader sees with hashed CSS-module and
-// utility tokens; a word is letters alone with no capital past the first.
+// utility tokens; a word is letters alone in lower, Capitalised or UPPER case.
 func proseClassTokens(val string) string {
 	var words []string
 	for _, token := range strings.Fields(val) {
@@ -132,12 +132,13 @@ func proseClassTokens(val string) string {
 }
 
 func isWord(token string) bool {
-	for i, r := range token {
-		if !unicode.IsLetter(r) || (i > 0 && unicode.IsUpper(r)) {
+	for _, r := range token {
+		if !unicode.IsLetter(r) {
 			return false
 		}
 	}
-	return true
+	rest := strings.TrimLeftFunc(token, unicode.IsUpper)
+	return token == "" || rest == strings.ToLower(rest) || token == strings.ToUpper(token)
 }
 
 // A base64 data: URL is opaque bytes; a plain one is readable text and stays in.
