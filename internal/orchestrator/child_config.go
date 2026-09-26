@@ -18,6 +18,24 @@ func (o *Orchestrator) childInstanceBaseURL(port string) string {
 	return httpBaseURL(host, port)
 }
 
+// childEnv is the environment a spawned bridge runs with: the parent's PINCHTAB_*
+// variables are dropped so the child config is the only source of settings, except
+// the state key, which stays in the environment so an env-supplied secret is never
+// written to disk.
+func (o *Orchestrator) childEnv(port, configPath string) []string {
+	overrides := map[string]string{
+		"PINCHTAB_PORT":   port,
+		"PINCHTAB_CONFIG": configPath,
+	}
+	if o.internalToken != "" {
+		overrides["PINCHTAB_INTERNAL_TOKEN"] = o.internalToken
+	}
+	if key := os.Getenv(config.StateEncryptionKeyEnv); key != "" {
+		overrides[config.StateEncryptionKeyEnv] = key
+	}
+	return mergeEnvWithOverrides(filterEnvWithPrefixes(os.Environ(), "PINCHTAB_"), overrides)
+}
+
 // buildChildFileConfig builds the per-child FileConfig; nil effectiveCfg falls back to o.cfg().
 func (o *Orchestrator) buildChildFileConfig(effectiveCfg *config.RuntimeConfig, port string, cdpPort int, profilePath, instanceStateDir string, headless bool, extensionPaths []string, securityPolicy *bridge.SecurityPolicy) config.FileConfig {
 	if effectiveCfg == nil {

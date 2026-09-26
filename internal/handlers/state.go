@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pinchtab/pinchtab/internal/config"
 	"github.com/pinchtab/pinchtab/internal/httpx"
 	"github.com/pinchtab/pinchtab/internal/state"
 )
@@ -85,7 +86,7 @@ func writeStateError(w http.ResponseWriter, name, verb string, err error) {
 // `config set` while nothing read it, so setting it stored a secret that did
 // nothing and the request still refused for want of a key.
 func (h *Handlers) stateEncryptionKey() string {
-	if key := strings.TrimSpace(os.Getenv("PINCHTAB_STATE_KEY")); key != "" {
+	if key := strings.TrimSpace(os.Getenv(config.StateEncryptionKeyEnv)); key != "" {
 		return key
 	}
 	if h == nil || h.Config == nil {

@@ -672,18 +672,13 @@ func addSettledDefaults(resolved *FileConfig, cfg *RuntimeConfig) {
 		resolved.Server.LogLevel = safelog.LevelName(safelog.DefaultLevel)
 	}
 	// The writer omits a false tab-restore (a vanilla tab policy is left out of a file the
-	// operator did not ask for) and omits the state encryption key entirely, so a generated
-	// child instance config never carries a secret. Both are settled values a reader has to
-	// see, taken off the RuntimeConfig rather than restated here.
+	// operator did not ask for), a settled value a reader has to see, taken off the
+	// RuntimeConfig rather than restated here.
 	if resolved.InstanceDefaults.TabPolicy == nil {
 		resolved.InstanceDefaults.TabPolicy = &TabPolicyDefaults{}
 	}
 	if resolved.InstanceDefaults.TabPolicy.Restore == nil {
 		resolved.InstanceDefaults.TabPolicy.Restore = boolPtrValue(cfg.TabRestore)
-	}
-	if resolved.Security.StateEncryptionKey == nil && cfg.StateEncryptionKey != "" {
-		key := cfg.StateEncryptionKey
-		resolved.Security.StateEncryptionKey = &key
 	}
 	resolved.Scheduler = SchedulerFileConfig{
 		Enabled:           boolPtrValue(cfg.Scheduler.Enabled),
