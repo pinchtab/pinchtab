@@ -159,3 +159,15 @@ func TestCloseTabRefusesTheOnlyTab(t *testing.T) {
 		t.Fatalf("closed %v, want the last tab left open", *closed)
 	}
 }
+
+func TestCloseTabPurgesATrackedTabWhoseTargetIsGoneBesideOneLiveTab(t *testing.T) {
+	f := newCloseFixture(t, errors.New("No target with given id found"), []string{"CDP2"})
+	f.bridge.listTargetsFn = func() ([]*target.Info, error) {
+		return []*target.Info{{TargetID: "CDP2", Type: TargetTypePage}}, nil
+	}
+
+	if err := f.bridge.CloseTab("tab1"); err != nil {
+		t.Fatalf("CloseTab of a stale tracked tab beside the only live tab = %v, want nil", err)
+	}
+	assertPurged(t, f)
+}
