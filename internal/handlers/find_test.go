@@ -26,6 +26,7 @@ type findMockBridge struct {
 
 func (m *findMockBridge) GetDialogManager() *bridge.DialogManager        { return nil }
 func (m *findMockBridge) EnsureBrowser(cfg *config.RuntimeConfig) error  { return nil }
+func (m *findMockBridge) BrowserContext() context.Context                { return nil }
 func (m *findMockBridge) RestartBrowser(cfg *config.RuntimeConfig) error { return nil }
 
 func (m *findMockBridge) TabContext(tabID string) (*bridge.TabHandle, string, error) {

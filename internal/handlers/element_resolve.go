@@ -104,8 +104,18 @@ func selectorFailureCode(err error) string {
 // status from the owner above, and a named code for the miss so the class is
 // readable without parsing the message. Handlers that must return rather than write
 // (the screenshot clip path) call selectorFailureStatus directly.
-func respondSelectorFailure(w http.ResponseWriter, err error) {
-	status := selectorFailureStatus(err)
+func (h *Handlers) respondSelectorFailure(w http.ResponseWriter, err error) {
+	h.respondResolutionFailure(w, selectorFailureStatus(err), err)
+}
+
+// respondResolutionFailure writes a failure whose status the caller already holds,
+// and is the one writer of a selector failure's code. A crashed browser wins over
+// the code, because the miss is then a symptom rather than the caller's problem.
+func (h *Handlers) respondResolutionFailure(w http.ResponseWriter, status int, err error) {
+	if _, crashed := h.browserCrash(); crashed {
+		h.errorWithCrashContext(w, status, err)
+		return
+	}
 	if state, ok := errors.AsType[*bridgecdpops.ElementStateError](err); ok {
 		httpx.ErrorCode(w, status, string(state.State), err.Error(), false, nil)
 		return

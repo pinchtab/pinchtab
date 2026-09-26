@@ -727,12 +727,12 @@ func (h *Handlers) HandleAction(w http.ResponseWriter, r *http.Request) {
 
 	selectorResolution, err := h.resolveActionRequestSelector(tCtx, resolvedTabID, &req)
 	if err != nil {
-		h.errorWithCrashContext(w, selectorResolution.httpStatus(), err)
+		h.respondResolutionFailure(w, selectorResolution.httpStatus(), err)
 		return
 	}
 	destinationResolution, err := h.resolveActionRequestDestination(tCtx, resolvedTabID, &req)
 	if err != nil {
-		h.errorWithCrashContext(w, destinationResolution.httpStatus(), err)
+		h.respondResolutionFailure(w, destinationResolution.httpStatus(), err)
 		return
 	}
 	// Both ends of a drag come from one snapshot, so a stale destination gets the

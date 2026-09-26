@@ -185,7 +185,7 @@ func (h *Handlers) handleWaitCore(w http.ResponseWriter, r *http.Request, req wa
 	err = pollUntil(tCtx, pollInterval, func() (bool, error) { return condition.probe(tCtx) })
 	switch {
 	case errors.Is(err, bridge.ErrInvalidSelector):
-		respondSelectorFailure(w, err)
+		h.respondSelectorFailure(w, err)
 	case errors.Is(err, errInvalidWaitFn):
 		httpx.ErrorCode(w, 400, "invalid_fn", err.Error(), false, nil)
 	case err == nil:

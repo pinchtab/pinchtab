@@ -111,7 +111,7 @@ func (h *Handlers) resolveActionRequestSelectorInScope(
 		if err != nil {
 			if errors.Is(err, bridge.ErrSelectorNoMatch) {
 				if modalOpen {
-					return actionSelectorResolution{status: http.StatusNotFound}, frameScopedSelectorError("ref selector inside topmost dialog", err)
+					return actionSelectorResolution{status: selectorFailureStatus(err)}, frameScopedSelectorError("ref selector inside topmost dialog", err)
 				}
 				return actionSelectorResolution{refMissing: true}, nil
 			}

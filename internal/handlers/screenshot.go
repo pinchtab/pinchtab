@@ -132,14 +132,7 @@ func (h *Handlers) HandleScreenshot(w http.ResponseWriter, r *http.Request) {
 	clip, clipErr := h.resolveScreenshotClip(tCtx, resolvedTabID, req.selector)
 	h.publishVocabIfReepoched(w, resolvedTabID, vocabBefore)
 	if clipErr != nil {
-		// A selector that matched nothing answers like every other read verb,
-		// named code included; a clip failure is still a server fault and keeps
-		// the crash annotation, which is what that path exists for.
-		if clipErr.status == http.StatusNotFound {
-			respondSelectorFailure(w, clipErr.err)
-			return
-		}
-		h.errorWithCrashContext(w, clipErr.status, clipErr.err)
+		h.respondResolutionFailure(w, clipErr.status, clipErr.err)
 		return
 	}
 

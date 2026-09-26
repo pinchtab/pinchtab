@@ -103,7 +103,7 @@ func (h *Handlers) handleInspect(w http.ResponseWriter, r *http.Request, kind in
 	payload, err := h.inspectPayload(tCtx, resolvedTabID, targetFrameID, r.URL.Query().Get("selector"), r.URL.Query().Get("ref"), kind)
 	h.publishVocabIfReepoched(w, resolvedTabID, vocabBefore)
 	if err != nil {
-		respondSelectorFailure(w, err)
+		h.respondSelectorFailure(w, err)
 		return
 	}
 

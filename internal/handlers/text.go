@@ -76,7 +76,7 @@ func (h *Handlers) HandleText(w http.ResponseWriter, r *http.Request) {
 		if !ghostRoute {
 			modalNodeID, modalOpen, err = bridge.TopmostModalNodeID(tCtx, targetFrameID)
 			if err != nil {
-				respondSelectorFailure(w, err)
+				h.respondSelectorFailure(w, err)
 				return
 			}
 		}
@@ -96,7 +96,7 @@ func (h *Handlers) HandleText(w http.ResponseWriter, r *http.Request) {
 		if !ghostRoute {
 			afterNodeID, afterOpen, scopeErr := bridge.TopmostModalNodeID(tCtx, targetFrameID)
 			if scopeErr != nil {
-				respondSelectorFailure(w, fmt.Errorf("recheck topmost dialog: %w", scopeErr))
+				h.respondSelectorFailure(w, fmt.Errorf("recheck topmost dialog: %w", scopeErr))
 				return
 			}
 			stable = modalNodeID == afterNodeID && modalOpen == afterOpen
@@ -106,7 +106,7 @@ func (h *Handlers) HandleText(w http.ResponseWriter, r *http.Request) {
 		}
 		if err != nil {
 			if selectorParam != "" || refParam != "" {
-				respondSelectorFailure(w, fmt.Errorf("element text extract: %w", err))
+				h.respondSelectorFailure(w, fmt.Errorf("element text extract: %w", err))
 				return
 			}
 			httpx.Error(w, http.StatusInternalServerError, err)

@@ -238,13 +238,13 @@ func TestOneMapperServesEverySelectorResolvingPath(t *testing.T) {
 	pkg := srccensus.Load(t, ".", 20)
 
 	callers := map[string]bool{}
-	for _, name := range []string{"selectorFailureStatus", "respondSelectorFailure"} {
+	for _, name := range []string{"selectorFailureStatus", "h.respondSelectorFailure"} {
 		for _, site := range pkg.Calls(t, name) {
 			callers[site.Func] = true
 		}
 	}
 	exits := map[string]bool{}
-	for _, site := range pkg.Calls(t, "respondSelectorFailure") {
+	for _, site := range pkg.Calls(t, "h.respondSelectorFailure") {
 		exits[site.Func] = true
 	}
 	for _, required := range []string{"HandleText", "HandleSnapshot", "handleInspect"} {
