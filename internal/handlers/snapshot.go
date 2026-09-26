@@ -89,15 +89,8 @@ func estimateSnapshotTokens(bytes int) int {
 // IDPI.Enabled && IDPI.WrapContent — so it is knowable here, ahead of the scan
 // that deliberately runs after truncation. It is also the larger of the two
 // framings, being a fixed advisory paragraph.
-func (h *Handlers) snapshotFramingReserve(format, title, url string, count int, scope *frameDisclosure, hint string, ignored []string, maxTokens int) int {
-	var header string
-	switch format {
-	case "text":
-		header = snapshotTextHeader(title, url, count, scope)
-	default:
-		header = snapshotCompactHeader(title, url, count, scope)
-	}
-	n := len(snapshotFraming(format, header, hint, ignored, true, maxTokens))
+func (h *Handlers) snapshotFramingReserve(format, timestamp, title, url string, count int, scope *frameDisclosure, hint string, ignored []string, maxTokens int) int {
+	n := len(snapshotFraming(format, snapshotHeader(format, timestamp, title, url, count, scope), hint, ignored, true, maxTokens))
 	if h.Config != nil && h.Config.IDPI.Enabled && h.Config.IDPI.WrapContent && h.IDPIGuard != nil {
 		n += len(h.IDPIGuard.WrapContent("", url))
 	}
@@ -106,19 +99,19 @@ func (h *Handlers) snapshotFramingReserve(format, title, url string, count int, 
 
 // snapshotFramingIsReserved reports whether the reply carries the plain-text framing
 // the reserve prices. json and yaml carry no header or advisory — only the node
-// array is budgeted — and a file export writes its own layout.
-func snapshotFramingIsReserved(format, output string) bool {
-	return output != "file" && (format == "compact" || format == "text")
+// array is budgeted.
+func snapshotFramingIsReserved(format string) bool {
+	return format == "compact" || format == "text"
 }
 
 // snapshotNodeBudget is what is left of maxTokens for nodes once the framing is paid
 // for. It holds back one token more than the framing: the truncator rounds its
 // charge down, so it can spend up to three bytes past the budget it is handed.
-func (h *Handlers) snapshotNodeBudget(format, output, title, url string, count int, scope *frameDisclosure, hint string, ignored []string, maxTokens int) int {
-	if !snapshotFramingIsReserved(format, output) {
+func (h *Handlers) snapshotNodeBudget(format, timestamp, title, url string, count int, scope *frameDisclosure, hint string, ignored []string, maxTokens int) int {
+	if !snapshotFramingIsReserved(format) {
 		return maxTokens
 	}
-	reserve := estimateSnapshotTokens(h.snapshotFramingReserve(format, title, url, count, scope, hint, ignored, maxTokens))
+	reserve := estimateSnapshotTokens(h.snapshotFramingReserve(format, timestamp, title, url, count, scope, hint, ignored, maxTokens))
 	return max(maxTokens-reserve-1, 0)
 }
 
@@ -315,6 +308,10 @@ func (h *Handlers) HandleSnapshot(w http.ResponseWriter, r *http.Request) {
 	}
 	compactDiff := prevNodes != nil && format == "compact"
 	removedLine := snapshotRemovedLine(removed, -1)
+	var fileStamp string
+	if output == "file" {
+		fileStamp = time.Now().Format(time.RFC3339)
+	}
 
 	truncated := false
 	if maxTokens > 0 {
@@ -329,7 +326,7 @@ func (h *Handlers) HandleSnapshot(w http.ResponseWriter, r *http.Request) {
 		// so where the two readings differ this takes the larger one. The node count
 		// in the header is the pre-truncation one for the same reason — it has at
 		// least as many digits as the count that will be printed.
-		nodeBudget := h.snapshotNodeBudget(format, output, title, url, len(flat), scopeInfo, scopedEmptyHint, controls.Ignored, maxTokens)
+		nodeBudget := h.snapshotNodeBudget(format, fileStamp, title, url, len(flat), scopeInfo, scopedEmptyHint, controls.Ignored, maxTokens)
 		if compactDiff {
 			flat, truncated, removedLine = fitCompactDiff(prevNodes, flat, removed, nodeBudget)
 		} else {
@@ -365,6 +362,7 @@ func (h *Handlers) HandleSnapshot(w http.ResponseWriter, r *http.Request) {
 		maxTokens:       maxTokens,
 		vocabularyToken: cache.DomEpoch,
 		idpi:            idpiResult,
+		timestamp:       fileStamp,
 	}
 	if h.IDPIGuard != nil {
 		render.wrap = h.IDPIGuard.WrapContent
@@ -388,7 +386,6 @@ func (h *Handlers) HandleSnapshot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	timestamp := exportTimestamp()
-	render.timestamp = time.Now().Format(time.RFC3339)
 	content, _, ext, err := renderSnapshot(format, render)
 	if err != nil {
 		httpx.Error(w, 500, err)
@@ -484,7 +481,7 @@ func renderSnapshot(format string, in snapshotRender) (content []byte, contentTy
 }
 
 func renderSnapshotCompact(in snapshotRender) string {
-	header := snapshotCompactHeader(in.title, in.url, len(in.nodes), in.scope)
+	header := snapshotHeader("compact", in.timestamp, in.title, in.url, len(in.nodes), in.scope)
 	if !in.diff() {
 		return snapshotFraming("compact", header, in.hint, in.ignored, in.truncated, in.maxTokens) +
 			in.wrapped(bridge.FormatSnapshotCompact(in.nodes))
@@ -496,10 +493,7 @@ func renderSnapshotCompact(in snapshotRender) string {
 }
 
 func renderSnapshotText(in snapshotRender) string {
-	header := snapshotTextHeader(in.title, in.url, len(in.nodes), in.scope)
-	if in.timestamp != "" {
-		header += "\n# " + in.timestamp
-	}
+	header := snapshotHeader("text", in.timestamp, in.title, in.url, len(in.nodes), in.scope)
 	return snapshotFraming("text", header, in.hint, in.ignored, in.truncated, in.maxTokens) +
 		in.wrapped(bridge.FormatSnapshotText(in.nodes))
 }
@@ -608,6 +602,17 @@ func fitCompactDiff(prev, nodes, removed []bridge.A11yNode, nodeBudget int) ([]b
 		}
 		return kept, truncated, removedLine
 	}
+}
+
+func snapshotHeader(format, timestamp, title, url string, count int, scope *frameDisclosure) string {
+	if format != "text" {
+		return snapshotCompactHeader(title, url, count, scope)
+	}
+	header := snapshotTextHeader(title, url, count, scope)
+	if timestamp != "" {
+		header += "\n# " + timestamp
+	}
+	return header
 }
 
 func snapshotTextHeader(title, url string, count int, scope *frameDisclosure) string {

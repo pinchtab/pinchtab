@@ -101,7 +101,7 @@ func TestFramingReserveIsTheFramingItself(t *testing.T) {
 			header = snapshotTextHeader(title, url, 7, nil)
 		}
 		want := len(snapshotFraming(format, header, "", nil, true, 500))
-		got := h.snapshotFramingReserve(format, title, url, 7, nil, "", nil, 500)
+		got := h.snapshotFramingReserve(format, "", title, url, 7, nil, "", nil, 500)
 		if got != want {
 			t.Errorf("%s: reserved %d bytes but the framing it writes is %d", format, got, want)
 		}
@@ -122,8 +122,8 @@ func TestFramingReserveChargesTheUntrustedContentWrapper(t *testing.T) {
 		IDPIGuard: idpi.NewGuard(config.IDPIConfig{Enabled: true, WrapContent: true}, nil),
 	}
 
-	bare := plain.snapshotFramingReserve("compact", title, url, 7, nil, "", nil, 500)
-	wrapped := wrapping.snapshotFramingReserve("compact", title, url, 7, nil, "", nil, 500)
+	bare := plain.snapshotFramingReserve("compact", "", title, url, 7, nil, "", nil, 500)
+	wrapped := wrapping.snapshotFramingReserve("compact", "", title, url, 7, nil, "", nil, 500)
 	if wrapped <= bare {
 		t.Fatalf("wrapping config reserved %d bytes, no more than the %d reserved without it", wrapped, bare)
 	}
@@ -132,8 +132,8 @@ func TestFramingReserveChargesTheUntrustedContentWrapper(t *testing.T) {
 	}
 }
 
-// json and yaml carry no plain-text header or advisory, and a file export writes its
-// own layout, so none of them give up node budget to framing they never send. json
+// json and yaml carry no plain-text header or advisory, so neither gives up node
+// budget to framing it never sends. json
 // is the default format: charging it the compact header and the advisory left a
 // 100-token budget with no nodes at all on a long title and URL.
 func TestNodeBudgetIsNotChargedFramingTheReplyDoesNotCarry(t *testing.T) {
@@ -146,11 +146,9 @@ func TestNodeBudgetIsNotChargedFramingTheReplyDoesNotCarry(t *testing.T) {
 		url   = "https://example.com/a-fairly-long-marketing-path/with-nested-segments/"
 	)
 
-	for _, tc := range []struct{ format, output string }{
-		{"json", ""}, {"yaml", ""}, {"compact", "file"}, {"text", "file"}, {"json", "file"},
-	} {
-		if got := h.snapshotNodeBudget(tc.format, tc.output, title, url, 80, nil, "", nil, 100); got != 100 {
-			t.Errorf("format=%s output=%q: node budget %d, want the full 100", tc.format, tc.output, got)
+	for _, format := range []string{"json", "yaml"} {
+		if got := h.snapshotNodeBudget(format, "", title, url, 80, nil, "", nil, 100); got != 100 {
+			t.Errorf("format=%s: node budget %d, want the full 100", format, got)
 		}
 	}
 	if got := h.snapshotNodeBudget("compact", "", title, url, 80, nil, "", nil, 100); got >= 100 {
@@ -220,5 +218,37 @@ func requireCompactDiffWithinBudget(t *testing.T, budget int) {
 	}
 	if budget == 100 && !strings.Contains(body, "more\n") {
 		t.Errorf("removed line lists every ref; forty refs do not fit half of a %d-token budget:\n%s", budget, body)
+	}
+}
+
+func TestSnapshotFileBodyStaysWithinTheBudget(t *testing.T) {
+	h := &Handlers{
+		Config:    &config.RuntimeConfig{},
+		IDPIGuard: idpi.NewGuard(config.IDPIConfig{}, nil),
+	}
+	const (
+		title = "Enterprise Platform Pricing, Plans and Frequently Asked Questions"
+		url   = "https://example.com/a-fairly-long-marketing-path/with-nested-segments/"
+	)
+	stamp := time.Now().Format(time.RFC3339)
+	nodes := framingProbeNodes(80)
+
+	for _, format := range []string{"compact", "text"} {
+		for _, budget := range []int{100, 300} {
+			nodeBudget := h.snapshotNodeBudget(format, stamp, title, url, len(nodes), nil, "", nil, budget)
+			kept, truncated := bridge.TruncateToTokens(nodes, nodeBudget, format)
+			content, _, _, err := renderSnapshot(format, snapshotRender{
+				title: title, url: url, nodes: kept, truncated: truncated, maxTokens: budget, timestamp: stamp,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if format == "text" && !strings.Contains(string(content), stamp) {
+				t.Fatalf("%s file body lacks its timestamp, so this does not price the file layout:\n%s", format, content)
+			}
+			if total := estimateSnapshotTokens(len(content)); total > budget {
+				t.Errorf("%s file budget=%d: body is ~%d tokens; the budget is a ceiling on the file too", format, budget, total)
+			}
+		}
 	}
 }
