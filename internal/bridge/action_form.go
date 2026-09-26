@@ -44,6 +44,14 @@ func (s CheckableState) Refusal() error {
 	return &bridgecdpops.ElementStateError{State: bridgecdpops.ElementNotCheckable, Reason: s.Error}
 }
 
+func (s CheckableState) UncheckRefusal() error {
+	if s.State != "true" || (s.Kind != "radio" && s.Kind != "aria-radio" && s.Kind != "aria-menuitemradio") {
+		return nil
+	}
+	return &bridgecdpops.ElementStateError{State: bridgecdpops.ElementNotUncheckable,
+		Reason: "a checked radio cannot be unchecked: check another option in its group instead"}
+}
+
 func readCheckableState(ctx context.Context, objectID string) (CheckableState, error) {
 	var callResult json.RawMessage
 	err := chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
@@ -171,6 +179,8 @@ func checkUncheck(ctx context.Context, req ActionRequest, wantChecked bool) (map
 	desired := "false"
 	if wantChecked {
 		desired = "true"
+	} else if err := state.UncheckRefusal(); err != nil {
+		return nil, err
 	}
 
 	// Click only if state needs to change. Use the JS-dispatch path so the

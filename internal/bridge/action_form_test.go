@@ -138,3 +138,48 @@ func TestCheckActionTogglesAnARIASwitchAndRefusesATextInput(t *testing.T) {
 		t.Fatalf("check on a text input = %v, want not_checkable", err)
 	}
 }
+
+func TestUncheckRefusesACheckedRadioBeforeClickingAndPassesAnUncheckedOne(t *testing.T) {
+	ctx, cancel := context.WithTimeout(testbrowser.Context(t), 30*time.Second)
+	defer cancel()
+	page := `<!doctype html><form>
+<input id="a" type="radio" name="r" value="a" checked><input id="b" type="radio" name="r" value="b">
+<div id="ar" role="radio" aria-checked="true">One</div>
+<div id="mr" role="menuitemradio" aria-checked="true">Two</div>
+<input id="cb" type="checkbox" checked>
+</form>`
+	if err := chromedp.Run(ctx, chromedp.Navigate("data:text/html;base64,"+base64.StdEncoding.EncodeToString([]byte(page)))); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, selector := range []string{"#a", "#ar", "#mr"} {
+		started := time.Now()
+		_, err := checkUncheck(ctx, ActionRequest{Kind: "uncheck", Selector: selector}, false)
+		var stateErr *bridgecdpops.ElementStateError
+		if !errors.As(err, &stateErr) || stateErr.State != bridgecdpops.ElementNotUncheckable {
+			t.Fatalf("uncheck on checked %s = %v, want not_uncheckable", selector, err)
+		}
+		if !strings.Contains(err.Error(), "check another option") {
+			t.Fatalf("uncheck on checked %s = %q, want a hint to check another option in the group", selector, err)
+		}
+		if time.Since(started) >= 500*time.Millisecond {
+			t.Fatalf("uncheck on checked %s took %v; the refusal must come before the verify poll", selector, time.Since(started))
+		}
+	}
+	var stillChecked bool
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById("a").checked`, &stillChecked)); err != nil {
+		t.Fatal(err)
+	}
+	if !stillChecked {
+		t.Fatal("the refused uncheck clicked the radio")
+	}
+
+	result, err := checkUncheck(ctx, ActionRequest{Kind: "uncheck", Selector: "#b"}, false)
+	if err != nil || result["checked"] != false || result["verified"] != true {
+		t.Fatalf("uncheck on an unchecked radio = %v, %v; want it verified off", result, err)
+	}
+	result, err = checkUncheck(ctx, ActionRequest{Kind: "uncheck", Selector: "#cb"}, false)
+	if err != nil || result["checked"] != false || result["verified"] != true {
+		t.Fatalf("uncheck on a checked checkbox = %v, %v; want it verified off", result, err)
+	}
+}

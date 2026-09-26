@@ -33,13 +33,14 @@ func (e *NoOptionMatchError) Error() string {
 type ElementState string
 
 const (
-	ElementNotCheckable ElementState = "not_checkable"
-	ElementNotFillable  ElementState = "not_fillable"
-	ElementNotEditable  ElementState = "not_editable"
-	ElementNotVisible   ElementState = "not_visible"
-	ElementNotFocusable ElementState = "not_focusable"
-	ElementNotSelect    ElementState = "not_a_select"
-	ElementReplaced     ElementState = "element_replaced"
+	ElementNotCheckable   ElementState = "not_checkable"
+	ElementNotUncheckable ElementState = "not_uncheckable"
+	ElementNotFillable    ElementState = "not_fillable"
+	ElementNotEditable    ElementState = "not_editable"
+	ElementNotVisible     ElementState = "not_visible"
+	ElementNotFocusable   ElementState = "not_focusable"
+	ElementNotSelect      ElementState = "not_a_select"
+	ElementReplaced       ElementState = "element_replaced"
 )
 
 // ElementStates lists every state above; a client keyed on the wire code reads
@@ -47,6 +48,7 @@ const (
 func ElementStates() []ElementState {
 	return []ElementState{
 		ElementNotCheckable,
+		ElementNotUncheckable,
 		ElementNotFillable,
 		ElementNotEditable,
 		ElementNotVisible,
