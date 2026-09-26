@@ -38,6 +38,38 @@ func TestHandleNavigate_InvalidJSON(t *testing.T) {
 	}
 }
 
+func TestHandleNavigateWithoutAURLAnswersMissingParameter(t *testing.T) {
+	m := &mockBridge{}
+	h := New(m, &config.RuntimeConfig{}, nil, nil, nil)
+	for _, req := range []*http.Request{
+		httptest.NewRequest("POST", "/navigate", bytes.NewReader([]byte(`{}`))),
+		httptest.NewRequest("POST", "/navigate", bytes.NewReader([]byte(`{"url":"  "}`))),
+		httptest.NewRequest("GET", "/navigate", nil),
+	} {
+		w := httptest.NewRecorder()
+		h.HandleNavigate(w, req)
+		var body struct {
+			Code    string            `json:"code"`
+			Details map[string]string `json:"details"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if w.Code != 400 || body.Code != CodeMissingParameter || body.Details["parameter"] != "url" {
+			t.Fatalf("%s without url = %d %s, want 400 missing_parameter naming url", req.Method, w.Code, w.Body.String())
+		}
+	}
+	if m.ensureBrowserCall != 0 {
+		t.Fatalf("EnsureBrowser ran %d times before the url was checked", m.ensureBrowserCall)
+	}
+
+	w := httptest.NewRecorder()
+	h.HandleNavigate(w, httptest.NewRequest("POST", "/navigate", bytes.NewReader([]byte(`{"url":"ftp://example.com"}`))))
+	if w.Code != 400 || strings.Contains(w.Body.String(), CodeMissingParameter) {
+		t.Fatalf("unsupported scheme = %d %s, want its own 400", w.Code, w.Body.String())
+	}
+}
+
 func TestHandleNavigate_EnsureBrowserFailureStopsBeforeCreateTab(t *testing.T) {
 	m := &mockBridge{ensureBrowserErr: fmt.Errorf("bridge init failed")}
 	h := New(m, &config.RuntimeConfig{}, nil, nil, nil)

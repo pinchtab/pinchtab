@@ -56,6 +56,10 @@ func (h *Handlers) HandleNavigate(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if strings.TrimSpace(req.URL) == "" {
+		respondMissingParameter(w, missingParameter("url"))
+		return
+	}
 	h.navigateToURL(w, r, req)
 }
 
