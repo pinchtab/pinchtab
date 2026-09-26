@@ -38,9 +38,9 @@ const (
 	backgroundHealthHeader  = "PinchTab-Background-Marker"
 )
 
-// streamRevalidateInterval bounds how long a long-lived response outlives the
-// cookie or agent session that authorised it, since auth runs once at connect.
-var streamRevalidateInterval = 15 * time.Second
+// defaultStreamRevalidateInterval bounds how long a long-lived response outlives
+// the cookie or agent session that authorised it, since auth runs once at connect.
+const defaultStreamRevalidateInterval = 15 * time.Second
 
 // streamAuthWriter starts the credential poller the moment the handler commits a
 // long-lived response — a text/event-stream content type or a hijack — rather
@@ -93,8 +93,8 @@ func (w *streamAuthWriter) Unwrap() http.ResponseWriter {
 	return w.ResponseWriter
 }
 
-func pollStreamCredential(ctx context.Context, cancel context.CancelFunc, stillValid func() bool) {
-	t := time.NewTicker(streamRevalidateInterval)
+func pollStreamCredential(ctx context.Context, cancel context.CancelFunc, every time.Duration, stillValid func() bool) {
+	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
 		select {
@@ -201,6 +201,12 @@ func AuthMiddleware(live *config.Live, next http.Handler) http.Handler {
 }
 
 func AuthMiddlewareWithSessions(live *config.Live, sessions *browsersession.Manager, agentSessions *session.Store, next http.Handler) http.Handler {
+	return streamAuthMiddleware(live, sessions, agentSessions, defaultStreamRevalidateInterval, next)
+}
+
+// revalidateEvery is a parameter rather than a package variable so a test can
+// shorten it per handler while streams from earlier tests still tick.
+func streamAuthMiddleware(live *config.Live, sessions *browsersession.Manager, agentSessions *session.Store, revalidateEvery time.Duration, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cfg := live.Get()
 		if isPublicDashboardPath(r.URL.Path) || isPublicAuthPath(r.URL.Path) {
@@ -309,7 +315,7 @@ func AuthMiddlewareWithSessions(live *config.Live, sessions *browsersession.Mana
 			defer cancel()
 			r = r.WithContext(ctx)
 			w = &streamAuthWriter{ResponseWriter: w, onStream: func() {
-				go pollStreamCredential(ctx, cancel, revalidate)
+				go pollStreamCredential(ctx, cancel, revalidateEvery, revalidate)
 			}}
 		}
 
