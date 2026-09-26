@@ -222,11 +222,14 @@ func elementStateFailure(err *bridgecdpops.ElementStateError, message string, re
 }
 
 func waitTarget(req bridge.ActionRequest) string {
-	if req.RequestedSelector != "" {
-		return strconv.Quote(req.RequestedSelector)
-	}
-	if req.Selector != "" {
-		return strconv.Quote(req.Selector)
+	for _, requested := range []string{req.RequestedSelector, req.Selector} {
+		if requested == "" {
+			continue
+		}
+		if selector.Parse(requested).Kind == selector.KindRef {
+			break
+		}
+		return strconv.Quote(requested)
 	}
 	return "'<selector>'"
 }

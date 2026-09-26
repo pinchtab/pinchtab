@@ -178,29 +178,40 @@ func TestAnElementStateAnswersAlikeOnActionsAndReadVerbs(t *testing.T) {
 	for _, state := range []bridgecdpops.ElementState{
 		bridgecdpops.ElementNotVisible, bridgecdpops.ElementNotEditable, bridgecdpops.ElementNotCheckable,
 	} {
-		t.Run(string(state), func(t *testing.T) {
-			stateErr := &bridgecdpops.ElementStateError{State: state, Element: "input#x", Reason: "refused"}
+		for _, target := range []struct {
+			requested string
+			action    bridge.ActionRequest
+		}{
+			{"#x", bridge.ActionRequest{RequestedSelector: "#x"}},
+			{"e0", bridge.ActionRequest{Ref: "e0"}},
+		} {
+			t.Run(string(state)+"/"+target.requested, func(t *testing.T) {
+				stateErr := &bridgecdpops.ElementStateError{State: state, Element: "input#x", Reason: "refused"}
 
-			action := httptest.NewRecorder()
-			h.classifyActionError(stateErr, bridge.ActionRequest{RequestedSelector: "#x"}, "tab1", nil, false).write(action)
-			read := httptest.NewRecorder()
-			h.respondResolutionFailureFor(read, selectorFailureStatus(stateErr), stateErr, "#x")
+				action := httptest.NewRecorder()
+				h.classifyActionError(stateErr, target.action, "tab1", nil, false).write(action)
+				read := httptest.NewRecorder()
+				h.respondResolutionFailureFor(read, selectorFailureStatus(stateErr), stateErr, target.requested)
 
-			type reply struct {
-				Code      string         `json:"code"`
-				Retryable bool           `json:"retryable"`
-				Details   map[string]any `json:"details"`
-			}
-			var fromAction, fromRead reply
-			if err := json.Unmarshal(action.Body.Bytes(), &fromAction); err != nil {
-				t.Fatal(err)
-			}
-			if err := json.Unmarshal(read.Body.Bytes(), &fromRead); err != nil {
-				t.Fatal(err)
-			}
-			if action.Code != read.Code || !reflect.DeepEqual(fromAction, fromRead) {
-				t.Fatalf("action %d %+v, read verb %d %+v: one state must answer alike", action.Code, fromAction, read.Code, fromRead)
-			}
-		})
+				type reply struct {
+					Code      string         `json:"code"`
+					Retryable bool           `json:"retryable"`
+					Details   map[string]any `json:"details"`
+				}
+				var fromAction, fromRead reply
+				if err := json.Unmarshal(action.Body.Bytes(), &fromAction); err != nil {
+					t.Fatal(err)
+				}
+				if err := json.Unmarshal(read.Body.Bytes(), &fromRead); err != nil {
+					t.Fatal(err)
+				}
+				if action.Code != read.Code || !reflect.DeepEqual(fromAction, fromRead) {
+					t.Fatalf("action %d %+v, read verb %d %+v: one state must answer alike", action.Code, fromAction, read.Code, fromRead)
+				}
+				if hint, _ := fromRead.Details["hint"].(string); strings.Contains(hint, `wait "e0"`) {
+					t.Fatalf("hint %q hands a ref to pinchtab wait, which takes no ref", hint)
+				}
+			})
+		}
 	}
 }
