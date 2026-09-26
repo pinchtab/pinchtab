@@ -2,6 +2,7 @@ package navguard
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/netip"
 	"strings"
@@ -204,8 +205,21 @@ func TestValidateTarget_RejectsResolvedPrivateIP(t *testing.T) {
 	})
 
 	v := &Validator{}
-	if _, err := v.ValidateTarget(context.Background(), "https://example.com/app", false); err == nil {
-		t.Fatal("ValidateTarget should reject hosts resolving to private IPs")
+	_, err := v.ValidateTarget(context.Background(), "https://example.com/app", false)
+	if !errors.Is(err, ErrTargetInternalBlocked) || errors.Is(err, ErrHostUnresolved) {
+		t.Fatalf("want ErrTargetInternalBlocked, got %v", err)
+	}
+}
+
+func TestValidateTarget_ReportsUnresolvedHost(t *testing.T) {
+	stubHostResolution(t, func(context.Context, string, string) ([]net.IP, error) {
+		return nil, errors.New("no such host")
+	})
+
+	v := &Validator{}
+	_, err := v.ValidateTarget(context.Background(), "http://no-such-host.invalid/", false)
+	if !errors.Is(err, ErrHostUnresolved) || !strings.Contains(err.Error(), "no-such-host.invalid") {
+		t.Fatalf("want ErrHostUnresolved naming the host, got %v", err)
 	}
 }
 

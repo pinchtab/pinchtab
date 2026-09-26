@@ -14,6 +14,11 @@ import (
 	"github.com/pinchtab/pinchtab/internal/security"
 )
 
+var (
+	ErrHostUnresolved        = errors.New("could not resolve navigation host")
+	ErrTargetInternalBlocked = errors.New("navigation target resolves to blocked private/internal IP")
+)
+
 // ValidateTarget resolves a navigation URL's target host and enforces SSRF
 // protections using the Validator's TrustedResolveCIDRs. IDPI domain
 // allowlisting happens upstream: callers compute allowExplicitInternal from
@@ -64,7 +69,7 @@ func ValidateTarget(ctx context.Context, raw string, allowExplicitInternal bool,
 
 	ips, err := ResolveHostAddrs(ctx, host)
 	if err != nil {
-		return nil, fmt.Errorf("could not resolve navigation host")
+		return nil, fmt.Errorf("%w %q", ErrHostUnresolved, host)
 	}
 	if err := validateResolvedPublicIPs(ips); err != nil {
 		if errors.Is(err, netguard.ErrPrivateInternalIP) {
@@ -87,9 +92,9 @@ func ValidateTarget(ctx context.Context, raw string, allowExplicitInternal bool,
 				)
 				return &ValidatedTarget{TrustedResolvedIP: ips}, nil
 			}
-			return nil, fmt.Errorf("navigation target resolves to blocked private/internal IP")
+			return nil, fmt.Errorf("%w (host %q)", ErrTargetInternalBlocked, host)
 		}
-		return nil, fmt.Errorf("could not resolve navigation host")
+		return nil, fmt.Errorf("%w %q", ErrHostUnresolved, host)
 	}
 	return &ValidatedTarget{}, nil
 }

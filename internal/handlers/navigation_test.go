@@ -3,8 +3,10 @@ package handlers
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"strings"
@@ -442,8 +444,29 @@ func TestHandleNavigate_RejectsResolvedPrivateIPBeforeCreateTab(t *testing.T) {
 	if len(m.createTabURLs) != 0 {
 		t.Fatalf("CreateTab should not be called for blocked targets, got %v", m.createTabURLs)
 	}
-	if !strings.Contains(w.Body.String(), "blocked private/internal IP") {
-		t.Fatalf("expected blocked private/internal IP error, got %s", w.Body.String())
+	if !strings.Contains(w.Body.String(), "blocked private/internal IP") || !strings.Contains(w.Body.String(), `"code":"target_internal_blocked"`) {
+		t.Fatalf("expected blocked private/internal IP error with its code, got %s", w.Body.String())
+	}
+}
+
+func TestHandleNavigate_UnresolvableHostIs502NamingTheHost(t *testing.T) {
+	stubNavigateHostResolution(t, func(context.Context, string, string) ([]net.IP, error) {
+		return nil, errors.New("no such host")
+	})
+
+	m := &mockBridge{}
+	h := New(m, &config.RuntimeConfig{}, nil, nil, nil)
+
+	req := httptest.NewRequest("POST", "/navigate", bytes.NewReader([]byte(`{"url":"http://no-such-host.invalid/"}`)))
+	w := httptest.NewRecorder()
+	h.HandleNavigate(w, req)
+
+	body := w.Body.String()
+	if w.Code != http.StatusBadGateway || !strings.Contains(body, `"code":"host_unresolved"`) || !strings.Contains(body, "no-such-host.invalid") {
+		t.Fatalf("expected 502 host_unresolved naming the host, got %d: %s", w.Code, body)
+	}
+	if len(m.createTabURLs) != 0 {
+		t.Fatalf("CreateTab should not be called for an unresolved host, got %v", m.createTabURLs)
 	}
 }
 

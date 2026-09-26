@@ -367,11 +367,9 @@ start_test "provider-routing: security blocks before provider fallback"
 ghostchrome_post /navigate "{\"url\":\"https://not-allowed.example.com\"}"
 assert_http_status 403 "navigate to non-allowed domain blocked"
 
-# Verify the error is a security/navigation block, not a provider routing error.
-# The actual error may be IDPI domain block ("blocked by IDPI") or DNS
-# resolution failure ("could not resolve navigation host") depending on
-# whether IDPI domain checks or DNS resolution runs first.
-assert_contains "$RESULT" "blocked\|IDPI\|security\|forbidden\|not allowed\|could not resolve" \
+# The IDPI domain check runs before DNS resolution, so this is the allowlist
+# refusal; an unresolvable host would answer 502 host_unresolved instead.
+assert_contains "$RESULT" "blocked\|IDPI\|security\|forbidden\|not allowed" \
   "error message indicates security block"
 assert_not_contains "$RESULT" "no provider\|routing error\|provider not found" \
   "error is not a provider/routing error"

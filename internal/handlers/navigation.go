@@ -244,7 +244,8 @@ func (h *Handlers) validateNavigateTargets(w http.ResponseWriter, r *http.Reques
 	trustedResolveCIDRs := parseCIDRs(effectiveCfg.TrustedResolveCIDRs)
 	target, err := validateNavigateTarget(url, h.IDPIGuard.DomainAllowed(url), trustedResolveCIDRs)
 	if err != nil {
-		httpx.Error(w, http.StatusForbidden, err)
+		status, code := navigateTargetFailure(err)
+		httpx.ErrorCode(w, status, code, err.Error(), false, nil)
 		return navTargets{}, false
 	}
 	trustedCIDRs := buildNavigateTrustedProxyCIDRs(effectiveCfg)
@@ -728,4 +729,15 @@ func navigateErrorWithHint(w http.ResponseWriter, code int, err error, url strin
 		return
 	}
 	httpx.Error(w, code, fmt.Errorf("navigate: %w", err))
+}
+
+func navigateTargetFailure(err error) (status int, code string) {
+	switch {
+	case errors.Is(err, navguard.ErrHostUnresolved):
+		return http.StatusBadGateway, "host_unresolved"
+	case errors.Is(err, navguard.ErrTargetInternalBlocked):
+		return http.StatusForbidden, "target_internal_blocked"
+	default:
+		return http.StatusForbidden, "error"
+	}
 }
