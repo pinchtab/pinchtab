@@ -52,21 +52,42 @@ func TestStatesListsEveryDeclaredConstant(t *testing.T) {
 }
 
 func TestStatesAreDocumentedWithTheirRemedy(t *testing.T) {
-	references := map[string]string{
-		"../../docs/endpoints.md":                 "| `%s` |",
-		"../../skills/pinchtab/references/api.md": "  - `%s`",
+	const wholeFile = ""
+	const exitThreeRow = "| 3 |"
+	references := []struct{ path, scope, entry string }{
+		{"../../docs/endpoints.md", wholeFile, "| `%s` |"},
+		{"../../skills/pinchtab/references/api.md", wholeFile, "  - `%s`"},
+		{"../../docs/commands.md", exitThreeRow, "`%s`"},
+		{"../../skills/pinchtab/references/commands.md", exitThreeRow, "`%s`"},
+		{"../../plugins/grok/skills/pinchtab/references/commands.md", exitThreeRow, "`%s`"},
 	}
-	for path, entry := range references {
-		content, err := os.ReadFile(path)
+	for _, ref := range references {
+		content, err := os.ReadFile(ref.path)
 		if err != nil {
 			t.Fatal(err)
 		}
+		text := string(content)
+		if ref.scope != wholeFile {
+			text = lineStartingWith(text, ref.scope)
+			if text == "" {
+				t.Fatalf("%s has no line starting %q", ref.path, ref.scope)
+			}
+		}
 		for _, state := range States() {
-			if !strings.Contains(string(content), fmt.Sprintf(entry, state)) {
-				t.Errorf("%s has no entry %q for element state %s", path, fmt.Sprintf(entry, state), state)
+			if !strings.Contains(text, fmt.Sprintf(ref.entry, state)) {
+				t.Errorf("%s has no entry %q for element state %s", ref.path, fmt.Sprintf(ref.entry, state), state)
 			}
 		}
 	}
+}
+
+func lineStartingWith(text, prefix string) string {
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(line, prefix) {
+			return line
+		}
+	}
+	return ""
 }
 
 func TestReflectedInputTypeReadsLikeABrowser(t *testing.T) {
