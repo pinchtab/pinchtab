@@ -140,8 +140,8 @@ func (h *Handlers) classifyActionError(err error, req bridge.ActionRequest, tabI
 	switch {
 	case errors.Is(err, ErrTargetNotFound):
 		return refNotFoundFailure(err, rr)
-	case isSelectorMiss(err):
-		return actionErrorReply{status: http.StatusNotFound, code: CodeElementNotFound, message: err.Error()}
+	case selectorFailureCode(err) != "":
+		return actionErrorReply{status: selectorFailureStatus(err), code: selectorFailureCode(err), message: err.Error()}
 	case errors.As(err, &noOption):
 		return actionErrorReply{status: http.StatusUnprocessableEntity, code: "option_not_found", message: prefixed, details: map[string]any{
 			"available": noOption.Available,

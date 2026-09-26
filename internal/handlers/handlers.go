@@ -216,8 +216,8 @@ func (h *Handlers) errorWithCrashContext(w http.ResponseWriter, status int, err 
 	switch {
 	case len(details) > 0:
 		httpx.ErrorCode(w, status, "browser_crashed", annotated, false, details)
-	case status == http.StatusNotFound && isSelectorMiss(err):
-		httpx.ErrorCode(w, status, CodeElementNotFound, message, false, nil)
+	case selectorFailureCode(err) != "":
+		httpx.ErrorCode(w, status, selectorFailureCode(err), message, false, nil)
 	default:
 		httpx.Error(w, status, err)
 	}

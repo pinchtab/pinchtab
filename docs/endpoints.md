@@ -245,7 +245,11 @@ on its activity record — see [reference/metrics.md](reference/metrics.md).
 and the action path all answer the same way. The request was well formed and the page
 simply lacks the element, so it is neither a `400` nor a `5xx` — a caller probing for an
 element it is not sure is there does not file a server fault or invite a proxy retry.
-`GET /count` is the one exception and answers `200` with `count: 0`: it is asked a
+A selector the browser cannot parse (`li[`, a malformed XPath) is a `400` with code
+`invalid_selector` on every one of those verbs, `/count` included: nothing on the page
+can ever match it, so it is neither a miss to wait for nor a fault to retry, and the
+message names the selector.
+`GET /count` is the one exception to the miss rule and answers `200` with `count: 0`: it is asked a
 cardinality, and zero is the honest answer to "how many".
 
 `/evaluate` is intentionally separate from selector frame scope. `GET/POST /frame` only affects selector-based `/snapshot` and `/action` calls, not arbitrary JavaScript evaluation.

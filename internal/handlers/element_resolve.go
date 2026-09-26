@@ -62,7 +62,7 @@ func selectorFailureStatus(err error) int {
 		return http.StatusNotImplemented
 	case isSelectorMiss(err):
 		return http.StatusNotFound
-	case errors.Is(err, bridge.ErrSelectorOutsideScope):
+	case errors.Is(err, bridge.ErrInvalidSelector), errors.Is(err, bridge.ErrSelectorOutsideScope):
 		return http.StatusBadRequest
 	case errors.Is(err, context.DeadlineExceeded):
 		return http.StatusGatewayTimeout
@@ -81,14 +81,30 @@ func isSelectorMiss(err error) bool {
 // each of them used to produce with a different status beside it.
 const CodeElementNotFound = "element_not_found"
 
+// CodeInvalidSelector names a selector the browser could not parse, which no
+// re-snapshot or wait can turn into a match.
+const CodeInvalidSelector = "invalid_selector"
+
+// selectorFailureCode is the ONE owner of the machine-readable name a selector
+// failure carries; an empty code means the failure has no name beyond its status.
+func selectorFailureCode(err error) string {
+	switch {
+	case isSelectorMiss(err):
+		return CodeElementNotFound
+	case errors.Is(err, bridge.ErrInvalidSelector):
+		return CodeInvalidSelector
+	}
+	return ""
+}
+
 // respondSelectorFailure is the ONE way a selector failure leaves a handler: the
 // status from the owner above, and a named code for the miss so the class is
 // readable without parsing the message. Handlers that must return rather than write
 // (the screenshot clip path) call selectorFailureStatus directly.
 func respondSelectorFailure(w http.ResponseWriter, err error) {
 	status := selectorFailureStatus(err)
-	if status == http.StatusNotFound {
-		httpx.ErrorCode(w, status, CodeElementNotFound, err.Error(), false, nil)
+	if code := selectorFailureCode(err); code != "" {
+		httpx.ErrorCode(w, status, code, err.Error(), false, nil)
 		return
 	}
 	httpx.Error(w, status, err)

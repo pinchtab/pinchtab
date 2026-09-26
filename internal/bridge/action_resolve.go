@@ -20,6 +20,10 @@ import (
 // error — which must surface as 5xx, not 404. Callers classify with errors.Is.
 var ErrSelectorNoMatch = errors.New("selector matched no element")
 
+// ErrInvalidSelector marks a selector the browser refused to parse: it can never
+// match, so a caller must not wait or retry for it the way it would for a miss.
+var ErrInvalidSelector = errors.New("invalid selector")
+
 // ErrSelectorOutsideScope marks a cached ref that still exists but belongs to
 // the background document rather than the active modal subtree. Callers must
 // not treat this as a stale ref or invoke global semantic recovery.
@@ -178,21 +182,63 @@ func resolveNodeInFrame(ctx context.Context, frameID, functionDeclaration string
 		return 0, err
 	}
 
-	var call struct {
-		Result struct {
-			Type     string `json:"type"`
-			Subtype  string `json:"subtype"`
-			ObjectID string `json:"objectId"`
-		} `json:"result"`
-	}
-	if err := json.Unmarshal(callResult, &call); err != nil {
+	objectID, err := resolvedObjectID(callResult)
+	if err != nil {
 		return 0, err
 	}
-	if call.Result.ObjectID == "" || call.Result.Subtype == "null" || call.Result.Type == "undefined" {
-		return 0, fmt.Errorf("%w", ErrSelectorNoMatch)
-	}
+	return backendNodeIDFromObjectID(ctx, objectID)
+}
 
-	return backendNodeIDFromObjectID(ctx, call.Result.ObjectID)
+type callFunctionOnReply struct {
+	Result struct {
+		Type     string `json:"type"`
+		Subtype  string `json:"subtype"`
+		ObjectID string `json:"objectId"`
+	} `json:"result"`
+	ExceptionDetails *struct {
+		Text      string            `json:"text"`
+		Exception *runtimeException `json:"exception"`
+	} `json:"exceptionDetails,omitempty"`
+}
+
+type runtimeException struct {
+	ClassName   string `json:"className"`
+	Description string `json:"description"`
+}
+
+func resolvedObjectID(callResult json.RawMessage) (string, error) {
+	var call callFunctionOnReply
+	if err := json.Unmarshal(callResult, &call); err != nil {
+		return "", err
+	}
+	if call.ExceptionDetails != nil {
+		return "", selectorEvaluationError(call.ExceptionDetails.Text, call.ExceptionDetails.Exception)
+	}
+	if call.Result.ObjectID == "" || call.Result.Subtype == "null" || call.Result.Type == "undefined" {
+		return "", fmt.Errorf("%w", ErrSelectorNoMatch)
+	}
+	return call.Result.ObjectID, nil
+}
+
+// The DOM reports an unparsable css or xpath selector as a SyntaxError whose
+// message names the selector; every other thrown value stays a server fault.
+func selectorEvaluationError(text string, exception *runtimeException) error {
+	if exception == nil {
+		return fmt.Errorf("selector evaluation: %s", text)
+	}
+	if IsSelectorSyntaxError(exception.ClassName, exception.Description) {
+		return fmt.Errorf("%w: %s", ErrInvalidSelector, selectorSyntaxMessage(exception.Description))
+	}
+	return fmt.Errorf("selector evaluation: %s", exception.Description)
+}
+
+func IsSelectorSyntaxError(className, description string) bool {
+	return className == "SyntaxError" || strings.HasPrefix(description, "SyntaxError:")
+}
+
+func selectorSyntaxMessage(description string) string {
+	message, _, _ := strings.Cut(strings.TrimPrefix(description, "SyntaxError: "), "\n")
+	return message
 }
 
 // TopmostModalNodeIDInFrame returns the backend node ID of the visually
@@ -326,26 +372,11 @@ func resolveNodeWithinBackendNode(ctx context.Context, scopeBackendNodeID int64,
 		return 0, err
 	}
 
-	var call struct {
-		Result struct {
-			Type     string `json:"type"`
-			Subtype  string `json:"subtype"`
-			ObjectID string `json:"objectId"`
-		} `json:"result"`
-		ExceptionDetails *struct {
-			Text string `json:"text"`
-		} `json:"exceptionDetails,omitempty"`
+	objectID, err := resolvedObjectID(callResult)
+	if err != nil {
+		return 0, fmt.Errorf("scoped %w", err)
 	}
-	if err := json.Unmarshal(callResult, &call); err != nil {
-		return 0, err
-	}
-	if call.ExceptionDetails != nil {
-		return 0, fmt.Errorf("scoped selector evaluation: %s", call.ExceptionDetails.Text)
-	}
-	if call.Result.ObjectID == "" || call.Result.Subtype == "null" || call.Result.Type == "undefined" {
-		return 0, fmt.Errorf("%w", ErrSelectorNoMatch)
-	}
-	return backendNodeIDFromObjectID(ctx, call.Result.ObjectID)
+	return backendNodeIDFromObjectID(ctx, objectID)
 }
 
 // BackendNodeWithinScope reports whether target is the scope node or one of
@@ -603,6 +634,7 @@ const resolveSelectorAtFn = `function(kind, value, index, fromEnd, positional) {
 			return null;
 		}
 	} catch (e) {
+		if (e && e.name === "SyntaxError") throw e;
 		return null;
 	}
 }`
