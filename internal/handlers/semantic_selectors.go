@@ -10,15 +10,15 @@ import (
 )
 
 func (h *Handlers) applySemanticActionSelector(ctx context.Context, tabID string, sel selector.Selector, req *bridge.ActionRequest) (bool, error) {
-	return h.applySemanticActionSelectorInScope(ctx, tabID, h.selectorFrameID(tabID), 0, sel, req)
+	_, handled, err := h.resolveSemanticActionTarget(ctx, tabID, h.selectorFrameID(tabID), 0, sel, req)
+	return handled, err
 }
 
 func (h *Handlers) applySemanticActionSelectorInFrame(ctx context.Context, tabID, frameID string, sel selector.Selector, req *bridge.ActionRequest) (bool, error) {
-	return h.applySemanticActionSelectorInScope(ctx, tabID, frameID, 0, sel, req)
+	_, handled, err := h.resolveSemanticTarget(ctx, tabID, frameID, 0, sel, req)
+	return handled, err
 }
 
-// SemanticResolution is what an action reply publishes about a target that a
-// semantic or find selector chose, so the agent can see which element acted.
 type SemanticResolution struct {
 	Ref        string  `json:"ref"`
 	Role       string  `json:"role,omitempty"`
@@ -39,9 +39,6 @@ func semanticResolutionOf(result semantic.FindResult) SemanticResolution {
 	return resolved
 }
 
-// LowConfidenceMatchError refuses to act on a match the matcher itself labels
-// low; it is a selector miss (404 element_not_found) that names the candidate
-// so the caller can confirm it and act by ref.
 type LowConfidenceMatchError struct {
 	Query string
 	Best  SemanticResolution
@@ -57,12 +54,18 @@ func (e *LowConfidenceMatchError) Details() map[string]any {
 	return map[string]any{"bestCandidate": e.Best, "dispatched": false}
 }
 
-func (h *Handlers) applySemanticActionSelectorInScope(ctx context.Context, tabID, frameID string, scopeBackendNodeID int64, sel selector.Selector, req *bridge.ActionRequest) (bool, error) {
-	_, handled, err := h.resolveSemanticActionTarget(ctx, tabID, frameID, scopeBackendNodeID, sel, req)
-	return handled, err
+func (h *Handlers) resolveSemanticActionTarget(ctx context.Context, tabID, frameID string, scopeBackendNodeID int64, sel selector.Selector, req *bridge.ActionRequest) (*SemanticResolution, bool, error) {
+	candidate := *req
+	resolved, handled, err := h.resolveSemanticTarget(ctx, tabID, frameID, scopeBackendNodeID, sel, &candidate)
+	if err == nil && resolved != nil && resolved.Confidence == "low" {
+		query, _ := sel.SemanticQuery()
+		return nil, true, &LowConfidenceMatchError{Query: query, Best: *resolved}
+	}
+	*req = candidate
+	return resolved, handled, err
 }
 
-func (h *Handlers) resolveSemanticActionTarget(ctx context.Context, tabID, frameID string, scopeBackendNodeID int64, sel selector.Selector, req *bridge.ActionRequest) (*SemanticResolution, bool, error) {
+func (h *Handlers) resolveSemanticTarget(ctx context.Context, tabID, frameID string, scopeBackendNodeID int64, sel selector.Selector, req *bridge.ActionRequest) (*SemanticResolution, bool, error) {
 	query, ok := sel.SemanticQuery()
 	if !ok {
 		return nil, false, nil
@@ -116,9 +119,6 @@ func (h *Handlers) resolveSemanticActionTarget(ctx context.Context, tabID, frame
 		return nil, true, h.emptySemanticMatchError(ctx, sel, query, descs)
 	}
 	resolved := semanticResolutionOf(result)
-	if resolved.Confidence == "low" {
-		return nil, true, &LowConfidenceMatchError{Query: query, Best: resolved}
-	}
 
 	if scopeBackendNodeID != 0 {
 		for _, node := range nodes {

@@ -82,12 +82,12 @@ func TestSemanticActionSelectorPublishesTheResolvedTarget(t *testing.T) {
 	}
 }
 
-func TestSemanticActionSelectorInFrameRefusesALowConfidenceMatch(t *testing.T) {
+func TestReadVerbSelectorKeepsALowConfidenceMatch(t *testing.T) {
 	h := newSemanticActionHandler(0.497)
 
 	nodeID, err := h.resolveSelectorNodeIDInFrame(context.Background(), "tab1", "semantic:save changes button", "")
-	if nodeID != 0 || !errors.Is(err, ErrElementNotFound) {
-		t.Fatalf("frame path = (%d, %v), want no node and ErrElementNotFound", nodeID, err)
+	if nodeID != 10 || err != nil {
+		t.Fatalf("read resolver = (%d, %v), want the best match's node 10", nodeID, err)
 	}
 }
 
