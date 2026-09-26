@@ -213,6 +213,28 @@ assert_output_contains "a" "printable key still types after the modifier fix"
 end_test
 
 # ─────────────────────────────────────────────────────────────────
+start_test "pinchtab press refuses a mistyped key name instead of typing it"
+
+pt_ok nav "${FIXTURES_URL}/key-modifiers.html"
+pt_ok eval "document.querySelector('#typed').value='x'; window.keyState=[]; 'reset'"
+
+pt_fail press "#typed" Entr
+if grep -q "unknown_key" <<<"$PT_OUT$PT_ERR" && grep -q "Entr" <<<"$PT_OUT$PT_ERR"; then
+  pass_assert "refusal names unknown_key and the key"
+else
+  fail_assert "refusal names unknown_key and the key: $PT_OUT $PT_ERR"
+fi
+pt_ok eval "document.querySelector('#typed').value + '|' + JSON.stringify(window.keyState)"
+assert_output_contains 'x|\[\]' "field untouched and no key dispatched after a refused key"
+
+pt_ok press "#typed" enter
+pt_ok eval "document.querySelector('#typed').value + '|' + JSON.stringify(window.keyState)"
+assert_output_contains 'x|' "lowercase enter is not typed as text"
+assert_output_contains "down:Enter" "lowercase enter dispatched as Enter"
+
+end_test
+
+# ─────────────────────────────────────────────────────────────────
 start_test "pinchtab keyboard type <text>"
 
 pt_ok nav "${FIXTURES_URL}/form.html"
