@@ -2,6 +2,9 @@ package handlers
 
 import (
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/pinchtab/pinchtab/internal/config"
+	"github.com/pinchtab/pinchtab/internal/httpx"
+	"github.com/pinchtab/pinchtab/internal/srccensus"
 )
 
 // captureRoot returns an http.HandlerFunc that decodes the JSON body it
@@ -127,5 +132,46 @@ func TestWithPathTabIDBody_MismatchedBodyTabID(t *testing.T) {
 	}
 	if called {
 		t.Fatal("root handler should not be called when body tabId mismatches path id")
+	}
+}
+
+func TestDecodeJSONBodyAnswersAnOversizedBodyWith413(t *testing.T) {
+	oversized := `{"pad":"` + strings.Repeat("x", httpx.DefaultMaxJSONBodyBytes) + `"}`
+	for body, want := range map[string]int{oversized: http.StatusRequestEntityTooLarge, `{"pad":`: http.StatusBadRequest} {
+		w := httptest.NewRecorder()
+		if _, ok := decodeJSONBody[map[string]any](w, httptest.NewRequest("POST", "/action", strings.NewReader(body))); ok {
+			t.Fatalf("body of %d bytes decoded", len(body))
+		}
+		if w.Code != want {
+			t.Errorf("body of %d bytes answered %d, want %d", len(body), w.Code, want)
+		}
+	}
+}
+
+func TestNoHandlerAnswersADecodeFailureWithALiteral400(t *testing.T) {
+	var offenders []string
+	for _, source := range srccensus.Tree(t, ".", handlersSourceFileFloor) {
+		file, err := parser.ParseFile(token.NewFileSet(), source.Name, source.Text, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok || len(call.Args) < 3 || !isBadRequestStatus(call.Args[1]) {
+				return true
+			}
+			for _, arg := range call.Args[2:] {
+				ast.Inspect(arg, func(n ast.Node) bool {
+					if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING && strings.Contains(lit.Value, "decode: %") {
+						offenders = append(offenders, source.Name)
+					}
+					return true
+				})
+			}
+			return true
+		})
+	}
+	if len(offenders) > 0 {
+		t.Fatalf("decode failure answered with a literal 400; take the status from httpx.StatusForJSONDecodeError: %v", offenders)
 	}
 }

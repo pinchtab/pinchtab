@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"time"
@@ -165,21 +164,11 @@ func (h *Handlers) handleStorageDelete(w http.ResponseWriter, r *http.Request) {
 		Key   string `json:"key"`
 		Type  string `json:"type"`
 	}
-
-	// Read body to check if it's empty (optional for DELETE)
-	bodyBytes, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodySize))
-	if err != nil {
-		httpx.Error(w, 400, fmt.Errorf("read body: %w", err))
+	if !decodeOptionalJSON(w, r, &req) {
 		return
 	}
 
-	if len(bodyBytes) > 0 {
-		if err := json.Unmarshal(bodyBytes, &req); err != nil {
-			httpx.Error(w, 400, fmt.Errorf("decode: %w", err))
-			return
-		}
-	}
-
+	var err error
 	req.Type, err = storageScope(req.Type)
 	if err != nil {
 		httpx.Error(w, 400, err)

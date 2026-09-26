@@ -48,34 +48,39 @@ func TestTabScopedPrologueRejections(t *testing.T) {
 	oversized := `{"tabId":"` + strings.Repeat("x", maxBodySize+1) + `"}`
 
 	cases := []struct {
-		name      string
-		pathID    string
-		body      func(valid string) string
-		wantError string
+		name       string
+		pathID     string
+		body       func(valid string) string
+		wantStatus int
+		wantError  string
 	}{
 		{
-			name:      "missing tab id",
-			pathID:    "",
-			body:      func(valid string) string { return valid },
-			wantError: "id is required: the tab id is the path segment",
+			name:       "missing tab id",
+			pathID:     "",
+			body:       func(valid string) string { return valid },
+			wantStatus: http.StatusBadRequest,
+			wantError:  "id is required: the tab id is the path segment",
 		},
 		{
-			name:      "malformed body",
-			pathID:    "tab_abc",
-			body:      func(string) string { return `{"tabId":` },
-			wantError: "decode: unexpected EOF",
+			name:       "malformed body",
+			pathID:     "tab_abc",
+			body:       func(string) string { return `{"tabId":` },
+			wantStatus: http.StatusBadRequest,
+			wantError:  "decode: unexpected EOF",
 		},
 		{
-			name:      "oversized body",
-			pathID:    "tab_abc",
-			body:      func(string) string { return oversized },
-			wantError: "decode: http: request body too large",
+			name:       "oversized body",
+			pathID:     "tab_abc",
+			body:       func(string) string { return oversized },
+			wantStatus: http.StatusRequestEntityTooLarge,
+			wantError:  "decode: http: request body too large",
 		},
 		{
-			name:      "body tabId disagrees with the path",
-			pathID:    "tab_abc",
-			body:      func(string) string { return `{"tabId":"tab_other"}` },
-			wantError: "tabId in body does not match path id",
+			name:       "body tabId disagrees with the path",
+			pathID:     "tab_abc",
+			body:       func(string) string { return `{"tabId":"tab_other"}` },
+			wantStatus: http.StatusBadRequest,
+			wantError:  "tabId in body does not match path id",
 		},
 	}
 
@@ -85,8 +90,8 @@ func TestTabScopedPrologueRejections(t *testing.T) {
 				h := New(&mockBridge{}, &config.RuntimeConfig{}, nil, nil, nil)
 				status, gotError := driveTabScoped(t, ep.handler(h), tc.pathID, tc.body(ep.validBody))
 
-				if status != http.StatusBadRequest {
-					t.Fatalf("status = %d, want 400 (error=%q)", status, gotError)
+				if status != tc.wantStatus {
+					t.Fatalf("status = %d, want %d (error=%q)", status, tc.wantStatus, gotError)
 				}
 				if gotError != tc.wantError {
 					t.Fatalf("error = %q, want %q", gotError, tc.wantError)

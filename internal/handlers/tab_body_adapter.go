@@ -28,7 +28,7 @@ func decodeStrictJSONBody[T any](w http.ResponseWriter, r *http.Request) (T, boo
 func decodeBody[T any](w http.ResponseWriter, dec *json.Decoder) (T, bool) {
 	var req T
 	if err := dec.Decode(&req); err != nil {
-		httpx.Error(w, 400, fmt.Errorf("decode: %w", err))
+		httpx.Error(w, httpx.StatusForJSONDecodeError(err), fmt.Errorf("decode: %w", err))
 		return req, false
 	}
 	return req, true

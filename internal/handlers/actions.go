@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -1146,15 +1145,14 @@ func (h *Handlers) HandleMacro(w http.ResponseWriter, r *http.Request) {
 		h.writeCapabilityDisabled(w, routes.CapMacro)
 		return
 	}
-	var req struct {
+	req, ok := decodeJSONBody[struct {
 		TabID       string                 `json:"tabId"`
 		Owner       string                 `json:"owner"`
 		Steps       []bridge.ActionRequest `json:"steps"`
 		StopOnError bool                   `json:"stopOnError"`
 		StepTimeout float64                `json:"stepTimeout"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodySize)).Decode(&req); err != nil {
-		httpx.ErrorCode(w, 400, "bad_request", fmt.Sprintf("decode: %v", err), false, nil)
+	}](w, r)
+	if !ok {
 		return
 	}
 	if len(req.Steps) == 0 {
