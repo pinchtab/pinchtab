@@ -307,3 +307,24 @@ func TestElementStatesListsEveryDeclaredConstant(t *testing.T) {
 		t.Fatal("IsElementState must answer for element states only")
 	}
 }
+
+func TestCallFunctionOnNodeMarksARerenderedFrameNodeDetached(t *testing.T) {
+	ctx := browserTab(t)
+	dataURL := "data:text/html;base64," + base64.StdEncoding.EncodeToString([]byte(rerenderedFrameHTML))
+	if err := chromedp.Run(ctx, chromedp.Navigate(dataURL)); err != nil {
+		t.Fatal(err)
+	}
+	legacy := frameInputNodeID(t, ctx, "legacy")
+	if err := chromedp.Run(ctx, chromedp.Evaluate("window.replaceTestFrame()", nil)); err != nil {
+		t.Fatal(err)
+	}
+	fresh := frameInputNodeID(t, ctx, "fresh")
+
+	err := CallFunctionOnNode(ctx, legacy, "function(){return 1}", nil, nil)
+	if !errors.Is(err, ErrNodeDetached) || !strings.Contains(err.Error(), "does not belong to the document") {
+		t.Fatalf("CallFunctionOnNode(rerendered iframe node) = %v, want ErrNodeDetached keeping the CDP message", err)
+	}
+	if err := CallFunctionOnNode(ctx, fresh, "function(){return 1}", nil, nil); err != nil {
+		t.Fatalf("a live node must still resolve: %v", err)
+	}
+}

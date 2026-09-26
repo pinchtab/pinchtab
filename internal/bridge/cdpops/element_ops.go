@@ -3,8 +3,8 @@ package cdpops
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/chromedp/chromedp"
 )
@@ -138,7 +138,7 @@ func FillByNodeID(ctx context.Context, nodeID int64, value string) error {
 }
 
 func refuseReplacedDocument(err error) error {
-	if err != nil && strings.Contains(err.Error(), "does not belong to the document") {
+	if errors.Is(err, ErrNodeDetached) {
 		return &ElementStateError{State: ElementReplaced,
 			Reason: "the element is gone: the page replaced its document (e.g. a rerendered iframe); take a fresh snapshot and use the new ref"}
 	}

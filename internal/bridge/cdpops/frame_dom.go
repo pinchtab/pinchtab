@@ -3,7 +3,9 @@ package cdpops
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/chromedp/chromedp"
 
@@ -41,6 +43,24 @@ func FrameExecutionContextID(ctx context.Context, frameID string) (int64, error)
 	return cdptk.IsolatedContextID(ctx, frameID)
 }
 
+// ErrNodeDetached marks a node whose document the page has replaced, such as an
+// input inside a rerendered iframe.
+var ErrNodeDetached = errors.New("node detached from its document")
+
+type detachedNodeError struct{ err error }
+
+func (e detachedNodeError) Error() string        { return e.err.Error() }
+func (e detachedNodeError) Unwrap() error        { return e.err }
+func (e detachedNodeError) Is(target error) bool { return target == ErrNodeDetached }
+
+// CDP names a detached node only in prose; this is the one place that reads it.
+func markDetachedNode(err error) error {
+	if strings.Contains(err.Error(), "does not belong to the document") {
+		return detachedNodeError{err}
+	}
+	return err
+}
+
 // CallFunctionOnNode resolves a backend node to a JS object and invokes the
 // given function declaration on it, decoding the (by-value) result into result
 // when non-nil.
@@ -50,7 +70,7 @@ func CallFunctionOnNode(ctx context.Context, backendNodeID int64, functionDecl s
 		if err := chromedp.FromContext(ctx).Target.Execute(ctx, "DOM.resolveNode", map[string]any{
 			"backendNodeId": backendNodeID,
 		}, &resolveResult); err != nil {
-			return fmt.Errorf("resolve node: %w", err)
+			return fmt.Errorf("resolve node: %w", markDetachedNode(err))
 		}
 
 		var resolved struct {
@@ -76,7 +96,7 @@ func CallFunctionOnNode(ctx context.Context, backendNodeID int64, functionDecl s
 
 		var callResult json.RawMessage
 		if err := chromedp.FromContext(ctx).Target.Execute(ctx, "Runtime.callFunctionOn", params, &callResult); err != nil {
-			return fmt.Errorf("call function on node: %w", err)
+			return fmt.Errorf("call function on node: %w", markDetachedNode(err))
 		}
 
 		var callParsed struct {
