@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/pinchtab/pinchtab/internal/config"
@@ -88,6 +89,17 @@ func UpdateContentGuard(mode string) (*config.RuntimeConfig, bool, error) {
 // so a ninth capability is enabled by default while this one stays a deliberate opt-out.
 const guardsDownExcludedCapability = routes.CapStateExport
 
+func GuardsDownCapabilities() []routes.Capability {
+	caps := make([]routes.Capability, 0, len(routes.CapabilityEndpoints()))
+	for cap := range routes.CapabilityEndpoints() {
+		if cap != guardsDownExcludedCapability {
+			caps = append(caps, cap)
+		}
+	}
+	slices.Sort(caps)
+	return caps
+}
+
 // BuildGuardsDownConfig mutates fc in memory to apply the guards-down preset.
 // It does not persist anything. Returns whether fc was modified.
 func BuildGuardsDownConfig(fc *config.FileConfig) (bool, error) {
@@ -113,10 +125,7 @@ func BuildGuardsDownConfig(fc *config.FileConfig) (bool, error) {
 		}
 	}
 
-	for cap := range routes.CapabilityEndpoints() {
-		if cap == guardsDownExcludedCapability {
-			continue
-		}
+	for _, cap := range GuardsDownCapabilities() {
 		meta, ok := routes.Meta(cap)
 		if !ok {
 			return false, fmt.Errorf("capability %q gates routes but routes.Meta does not describe it", cap)

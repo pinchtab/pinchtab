@@ -10,6 +10,7 @@ import (
 	"github.com/pinchtab/pinchtab/internal/bridge"
 	"github.com/pinchtab/pinchtab/internal/cli/report"
 	"github.com/pinchtab/pinchtab/internal/config"
+	"github.com/pinchtab/pinchtab/internal/config/workflow"
 )
 
 type healthInstanceInfo struct {
@@ -185,19 +186,15 @@ func runtimeSecurityInfo(cfg *config.RuntimeConfig) healthSecurityInfo {
 }
 
 // isGuardsDownPosture reports whether the runtime config matches the
-// guards-down preset signature (all sensitive endpoints + attach + IDPI off).
+// guards-down preset signature (its capabilities + attach + IDPI off).
 func isGuardsDownPosture(cfg *config.RuntimeConfig) bool {
-	if cfg == nil {
+	if cfg == nil || !cfg.AttachEnabled || cfg.IDPI.Enabled {
 		return false
 	}
-	return cfg.AllowEvaluate &&
-		cfg.AllowMacro &&
-		cfg.AllowScreencast &&
-		cfg.AllowDownload &&
-		cfg.AllowCookies &&
-		cfg.AllowUpload &&
-		cfg.AllowNetworkIntercept &&
-		cfg.AllowMemory &&
-		cfg.AttachEnabled &&
-		!cfg.IDPI.Enabled
+	for _, cap := range workflow.GuardsDownCapabilities() {
+		if !cfg.CapabilityEnabled(cap) {
+			return false
+		}
+	}
+	return true
 }

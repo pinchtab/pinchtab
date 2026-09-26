@@ -11,6 +11,7 @@ import (
 
 	"github.com/pinchtab/pinchtab/internal/bridge"
 	"github.com/pinchtab/pinchtab/internal/config"
+	"github.com/pinchtab/pinchtab/internal/config/workflow"
 	"github.com/pinchtab/pinchtab/internal/profiles"
 )
 
@@ -126,5 +127,22 @@ func TestHealthDefaultInstanceFallsBackToTheFirstListedWithoutARoutedInstance(t 
 	}
 	if _, present := healthBody(t, routedInstances{})["defaultInstance"]; present {
 		t.Error("defaultInstance present with no instances")
+	}
+}
+
+func TestGuardsDownPostureFollowsThePresetsCapabilities(t *testing.T) {
+	fc := config.DefaultFileConfig()
+	if _, err := workflow.BuildGuardsDownConfig(&fc); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.RuntimeConfig{}
+	config.ApplyFileConfigToRuntime(cfg, &fc)
+	if !isGuardsDownPosture(cfg) {
+		t.Fatal("guardsDown is false right after the guards-down preset")
+	}
+
+	cfg.AllowClipboard = false
+	if isGuardsDownPosture(cfg) {
+		t.Fatal("guardsDown is true while allowClipboard is off")
 	}
 }
