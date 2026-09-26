@@ -203,7 +203,7 @@ DOM inspection helpers (skip a snap when you only need one value):
 ```bash
 pinchtab title | url | html                         # page metadata / serialized HTML
 pinchtab value <selector>                           # form-field value
-pinchtab attr <selector> <name>                     # arbitrary attribute
+pinchtab attr <selector> <name>                     # attribute; exit 3 if absent
 pinchtab count <selector>                           # querySelectorAll length
 pinchtab box <selector>                             # getBoundingClientRect
 pinchtab visible <selector> | enabled <selector> | checked <selector>
