@@ -2,6 +2,13 @@ package autorestart
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
 	"testing"
 	"time"
 
@@ -63,5 +70,53 @@ func TestLaunchInitialStopsWaitingForProfileOwnerOnShutdown(t *testing.T) {
 	}
 	if s.instanceID != "" {
 		t.Fatalf("instanceID = %q, want none", s.instanceID)
+	}
+}
+
+func holdProfileWithAPinchtabProcess(t *testing.T, profileDir string) int {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a unix process table")
+	}
+	owner := filepath.Join(t.TempDir(), "pinchtab-owner")
+	if err := os.Symlink("/bin/sleep", owner); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(owner, "60")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _, _ = cmd.Process.Wait() })
+	if err := os.MkdirAll(profileDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(profileDir, "pinchtab.pid"), []byte(strconv.Itoa(cmd.Process.Pid)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return cmd.Process.Pid
+}
+
+func TestProxiedRequestAnswersPromptlyWithTheProfileOwnerRemedy(t *testing.T) {
+	baseDir := t.TempDir()
+	profileDir := filepath.Join(baseDir, "default")
+	ownerPID := holdProfileWithAPinchtabProcess(t, profileDir)
+	held := &bridge.ProfileInUseError{ProfileDir: profileDir, OwnerPID: ownerPID}
+
+	o := orchestrator.NewOrchestratorWithRunner(baseDir, &mockRunner{portAvail: true})
+	if _, err := o.Launch("default", "9001", true, nil); err == nil || err.Error() != held.Error() {
+		t.Fatalf("launch with a held profile: %v", err)
+	}
+
+	s := New(AutorestartConfig{ProfileName: "default"})
+	s.orch = o
+	started := time.Now()
+	target, status, err := s.ensureRunning(httptest.NewRequest(http.MethodGet, "/snapshot", nil))
+	elapsed := time.Since(started)
+
+	if target != "" || status != http.StatusServiceUnavailable || err == nil || err.Error() != held.Error() {
+		t.Fatalf("ensureRunning = %q, %d, %v; want 503 with %q", target, status, err, held.Error())
+	}
+	if elapsed > instanceReadyWait/4 {
+		t.Fatalf("answered after %s; a held profile must not wait out the %s readiness window", elapsed, instanceReadyWait)
 	}
 }
