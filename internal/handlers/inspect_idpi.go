@@ -211,8 +211,11 @@ func jsonStringValues(body []byte) string {
 }
 
 func isAbsoluteURL(v string) bool {
-	scheme, _, ok := strings.Cut(v, "://")
-	return ok && scheme != "" && !strings.ContainsAny(scheme, " \t\n")
+	scheme, rest, ok := strings.Cut(v, "://")
+	if !ok || rest == "" || strings.ContainsAny(v, " \t\r\n") {
+		return false
+	}
+	return scheme == "http" || scheme == "https"
 }
 
 func isBrowserConsumedScriptType(scriptType string) bool {
