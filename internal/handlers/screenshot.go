@@ -5,8 +5,10 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 
+	"github.com/chromedp/cdproto/page"
 	"github.com/pinchtab/pinchtab/internal/bridge"
 	"github.com/pinchtab/pinchtab/internal/httpx"
 )
@@ -24,17 +26,21 @@ type screenshotRequest struct {
 	raw            bool
 }
 
-func parseScreenshotRequest(r *http.Request) screenshotRequest {
+func parseScreenshotRequest(r *http.Request) (screenshotRequest, error) {
 	q := r.URL.Query()
+	image, err := parseImageParams(q)
+	if err != nil {
+		return screenshotRequest{}, err
+	}
 	req := screenshotRequest{
 		tabID:        q.Get("tabId"),
 		output:       q.Get("output"),
 		selector:     q.Get("selector"),
 		noAnimations: q.Get("noAnimations") == "true",
 		annotate:     q.Get("annotate") == "true" || q.Get("annotate") == "1",
-		quality:      80,
-		format:       "jpeg",
-		scale:        1.0,
+		quality:      image.quality,
+		format:       image.format,
+		scale:        image.scale,
 		raw:          q.Get("raw") == "true",
 	}
 
@@ -45,31 +51,64 @@ func parseScreenshotRequest(r *http.Request) screenshotRequest {
 	if req.selector != "" {
 		req.beyondViewport = false
 	}
+	return req, nil
+}
 
-	// Invalid quality/scale silently fall back to defaults (no error).
-	if v := q.Get("quality"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
-			req.quality = n
-		}
+type imageParams struct {
+	format  string
+	quality int
+	scale   float64
+}
+
+func (p imageParams) cdpFormat() page.CaptureScreenshotFormat {
+	if p.format == "png" {
+		return bridge.ScreenshotFormatPng
 	}
-	if q.Get("format") == "png" {
-		req.format = "png"
+	return bridge.ScreenshotFormatJpeg
+}
+
+// parseImageParams reads the format, quality and scale every image endpoint
+// takes. Quality is accepted with png too: the CLI sends both.
+func parseImageParams(q url.Values) (imageParams, error) {
+	p := imageParams{format: "jpeg", quality: 80, scale: 1.0}
+	switch f := q.Get("format"); f {
+	case "", "jpeg", "jpg":
+	case "png":
+		p.format = "png"
+	default:
+		return p, fmt.Errorf("format must be jpeg, jpg or png (got %q)", f)
+	}
+	if v := q.Get("quality"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 || n > 100 {
+			return p, fmt.Errorf("quality must be an integer from 0 to 100 (got %q)", v)
+		}
+		p.quality = n
 	}
 	if v := q.Get("scale"); v != "" {
-		if f, err := strconv.ParseFloat(v, 64); err == nil {
-			req.scale = bridge.ClampScale(f)
+		f, err := strconv.ParseFloat(v, 64)
+		if err != nil || !(f > 0) {
+			return p, fmt.Errorf("scale must be a positive number (got %q)", v)
 		}
+		p.scale = bridge.ClampScale(f)
 	}
-	return req
+	return p, nil
+}
+
+func respondBadImageParams(w http.ResponseWriter, err error) {
+	httpx.ErrorCode(w, http.StatusBadRequest, "bad_request", err.Error(), false, nil)
 }
 
 // @Endpoint GET /screenshot
 func (h *Handlers) HandleScreenshot(w http.ResponseWriter, r *http.Request) {
+	req, err := parseScreenshotRequest(r)
+	if err != nil {
+		respondBadImageParams(w, err)
+		return
+	}
 	if !h.ensureBrowserOrRespond(w, h.Config) {
 		return
 	}
-
-	req := parseScreenshotRequest(r)
 
 	resolvedTabID, tCtx, cancel, ok := h.resolveBinaryReadContext(w, r, req.tabID, h.Config.ActionTimeout)
 	if !ok {
@@ -108,10 +147,7 @@ func (h *Handlers) HandleScreenshot(w http.ResponseWriter, r *http.Request) {
 	// scale/beyondViewport clip synthesis and, when CaptureAllowActivation is
 	// enabled (the default), wakes a backgrounded tab's compositor before
 	// capturing; tCtx already targets the active provider's CDP session.
-	cdpFormat := bridge.ScreenshotFormatJpeg
-	if req.format == "png" {
-		cdpFormat = bridge.ScreenshotFormatPng
-	}
+	cdpFormat := imageParams{format: req.format}.cdpFormat()
 	buf, captureErr := bridge.CaptureScreenshot(tCtx, bridge.ScreenshotOpts{
 		Format:            cdpFormat,
 		Quality:           req.quality,

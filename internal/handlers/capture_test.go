@@ -97,7 +97,6 @@ func TestHandleCapture_BoundsAndBeyondViewportParse(t *testing.T) {
 		"/capture?withBounds=0&beyondViewport=0",
 		"/capture?scale=0.5",
 		"/capture?scale=2.0",
-		"/capture?scale=not-a-number",
 	}
 	for _, url := range cases {
 		h := New(&mockBridge{failTab: true}, &config.RuntimeConfig{}, nil, nil, nil)

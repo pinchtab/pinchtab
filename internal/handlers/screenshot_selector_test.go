@@ -162,7 +162,7 @@ func TestScreenshotSelectorThatCannotBeClippedErrors(t *testing.T) {
 func TestScreenshotSelectorWinsOverBeyondViewport(t *testing.T) {
 	f := newScreenshotFixture(t)
 
-	if req := parseScreenshotRequest(httptest.NewRequest(http.MethodGet, "/screenshot?beyondViewport=true&selector=%23small", nil)); req.beyondViewport {
+	if req, _ := parseScreenshotRequest(httptest.NewRequest(http.MethodGet, "/screenshot?beyondViewport=true&selector=%23small", nil)); req.beyondViewport {
 		t.Error("beyondViewport must be dropped when a selector is set")
 	}
 
