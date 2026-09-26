@@ -17,7 +17,7 @@ pinchtab dashboard                      # Open the dashboard in your browser (--
 pinchtab session create --agent-id <id> # Create an agent session (--grant limits it to capability groups)
 pinchtab session list                   # List agent sessions
 pinchtab session info                   # Show the current agent session
-pinchtab session revoke <session-id>    # Revoke an agent session
+pinchtab session revoke [session-id]    # Revoke an agent session (no id: your own, from PINCHTAB_SESSION)
 pinchtab daemon                         # Show daemon status
 pinchtab daemon install                 # Install as a background service
 pinchtab daemon start                   # Start the background service
