@@ -5,6 +5,8 @@ package orchestrator
 import (
 	"os/exec"
 	"syscall"
+
+	"github.com/pinchtab/pinchtab/internal/procprobe"
 )
 
 func setProcGroup(cmd *exec.Cmd) {
@@ -16,7 +18,7 @@ func killProcessGroup(pid int, sig syscall.Signal) error {
 }
 
 func processAlive(pid int) bool {
-	return syscall.Kill(pid, syscall.Signal(0)) == nil
+	return procprobe.SignalZeroAlive(syscall.Kill(pid, syscall.Signal(0)))
 }
 
 const sigTERM = syscall.SIGTERM
