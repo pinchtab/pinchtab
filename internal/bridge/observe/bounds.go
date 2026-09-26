@@ -161,15 +161,13 @@ func ElementBorderBox(ctx context.Context, backendNodeID int64) (BoundingBox, er
 	return BoundingBox{X: minX, Y: minY, W: maxX - minX, H: maxY - minY}, nil
 }
 
-// CDP answers "Could not compute box model" for both display:none and a node
-// whose document was replaced; only the node itself can tell the two apart.
 func noBoxOrDetached(ctx context.Context, backendNodeID int64) error {
 	var connected bool
 	err := bridgecdpops.CallFunctionOnNode(ctx, backendNodeID, "function(){return this.isConnected}", nil, &connected)
-	if errors.Is(err, bridgecdpops.ErrNodeDetached) {
+	switch {
+	case errors.Is(err, bridgecdpops.ErrNodeDetached), errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return err
-	}
-	if err == nil && !connected {
+	case err == nil && !connected:
 		return bridgecdpops.ErrNodeDetached
 	}
 	return ErrNoBoxModel
