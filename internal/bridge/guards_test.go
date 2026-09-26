@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"testing"
 
+	bridgecdpops "github.com/pinchtab/pinchtab/internal/bridge/cdpops"
 	"github.com/pinchtab/pinchtab/internal/config"
 )
 
@@ -13,6 +14,13 @@ func TestClassifyActionError_StaleNode(t *testing.T) {
 	err := classifyActionError(errors.New("Node with given identifier does not exist"))
 	if !errors.Is(err, ErrElementStale) {
 		t.Fatalf("expected ErrElementStale, got %v", err)
+	}
+}
+
+func TestClassifyActionError_StaleKeepsTheDetachedMark(t *testing.T) {
+	err := classifyActionError(fmt.Errorf("scroll into view: %w", bridgecdpops.MarkDetachedNode(errors.New("No node found for given backend id (-32000)"))))
+	if !errors.Is(err, ErrElementStale) || !errors.Is(err, bridgecdpops.ErrNodeDetached) {
+		t.Fatalf("classified %v, want both stale and detached so recovery runs and the refusal reads element_replaced", err)
 	}
 }
 

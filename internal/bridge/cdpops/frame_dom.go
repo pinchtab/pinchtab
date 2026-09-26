@@ -51,9 +51,17 @@ func (e detachedNodeError) Error() string        { return e.err.Error() }
 func (e detachedNodeError) Unwrap() error        { return e.err }
 func (e detachedNodeError) Is(target error) bool { return target == ErrNodeDetached }
 
+var detachedNodeWordings = []string{
+	"does not belong to the document",
+	"Node is detached from document",
+	"No node found for given backend id",
+}
+
 func MarkDetachedNode(err error) error {
-	if strings.Contains(err.Error(), "does not belong to the document") {
-		return detachedNodeError{err}
+	for _, wording := range detachedNodeWordings {
+		if strings.Contains(err.Error(), wording) {
+			return detachedNodeError{err}
+		}
 	}
 	return err
 }
