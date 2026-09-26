@@ -77,11 +77,28 @@ func TestRunsCurrentExecutableSeesThroughASymlinkedName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	renamed := filepath.Join(t.TempDir(), "pt")
-	if err := os.Symlink(self, renamed); err != nil {
+	dir := t.TempDir()
+	if err := os.Symlink(self, filepath.Join(dir, "pt")); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(renamed, "-test.run=^TestRenamedOwnerHelper$")
+	for name, invoked := range map[string]string{"absolute": filepath.Join(dir, "pt"), "relative": "./pt"} {
+		t.Run(name, func(t *testing.T) {
+			pid := startRenamedOwnerHelper(t, dir, invoked)
+			if !runsCurrentExecutable(pid) {
+				exe, err := executableOfPID(pid)
+				t.Fatalf("runsCurrentExecutable(%d) = false; executable %q (%v), self %q", pid, exe, err, self)
+			}
+		})
+	}
+	if runsCurrentExecutable(os.Getppid()) {
+		t.Fatal("the test runner must not count as our executable")
+	}
+}
+
+func startRenamedOwnerHelper(t *testing.T, dir, invoked string) int {
+	t.Helper()
+	cmd := exec.Command(invoked, "-test.run=^TestRenamedOwnerHelper$")
+	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "PINCHTAB_RENAMED_OWNER_HELPER=1")
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -94,14 +111,7 @@ func TestRunsCurrentExecutableSeesThroughASymlinkedName(t *testing.T) {
 		_ = stdin.Close()
 		_ = cmd.Wait()
 	})
-
-	if !runsCurrentExecutable(cmd.Process.Pid) {
-		exe, err := executableOfPID(cmd.Process.Pid)
-		t.Fatalf("runsCurrentExecutable(%d) = false; executable %q (%v), self %q", cmd.Process.Pid, exe, err, self)
-	}
-	if runsCurrentExecutable(os.Getppid()) {
-		t.Fatal("the test runner must not count as our executable")
-	}
+	return cmd.Process.Pid
 }
 
 func TestRenamedOwnerHelper(t *testing.T) {
