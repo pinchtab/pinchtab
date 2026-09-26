@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -328,15 +329,6 @@ func (tm *TabManager) CloseTab(tabID string) error {
 	if tm == nil {
 		return fmt.Errorf("tab manager not initialized")
 	}
-	// Guard against closing the last tab to prevent Chrome from exiting
-	targets, err := tm.listTargetsFn()
-	if err != nil {
-		return fmt.Errorf("list targets: %w", err)
-	}
-	if len(targets) <= 1 {
-		return ErrCannotCloseLastTab
-	}
-
 	tm.mu.RLock()
 	entry, tracked := tm.tabs[tabID]
 	tm.mu.RUnlock()
@@ -344,6 +336,18 @@ func (tm *TabManager) CloseTab(tabID string) error {
 	cdpTargetID := tabID
 	if tracked && entry.CDPID != "" {
 		cdpTargetID = entry.CDPID
+	}
+
+	targets, err := tm.listTargetsFn()
+	if err != nil {
+		return fmt.Errorf("list targets: %w", err)
+	}
+	listed := slices.ContainsFunc(targets, func(t *target.Info) bool { return string(t.TargetID) == cdpTargetID })
+	if !listed && !tracked {
+		return tabNotFound(tabID)
+	}
+	if listed && len(targets) <= 1 {
+		return ErrCannotCloseLastTab
 	}
 
 	if err := tm.closeTargetFn(target.ID(cdpTargetID)); err != nil {

@@ -114,3 +114,48 @@ func assertPurged(t *testing.T, f *closeFixture) {
 		t.Fatalf("tab-removed hooks = %v, want [tab1]", f.removed)
 	}
 }
+
+func newSingleTargetTabManager(t *testing.T) (*TabManager, *[]target.ID) {
+	t.Helper()
+	tm := NewTabManager(context.Background(), &config.RuntimeConfig{}, nil, nil, nil)
+	tabCtx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	tm.tabs["tab1"] = &TabEntry{Ctx: tabCtx, Cancel: cancel, CDPID: "CDP1"}
+	tm.listTargetsFn = func() ([]*target.Info, error) {
+		return []*target.Info{{TargetID: "CDP1", Type: TargetTypePage}}, nil
+	}
+	var closed []target.ID
+	tm.closeTargetFn = func(id target.ID) error {
+		closed = append(closed, id)
+		return nil
+	}
+	return tm, &closed
+}
+
+func TestCloseTabUnknownIDOnSingleTabIsNotFound(t *testing.T) {
+	tm, closed := newSingleTargetTabManager(t)
+
+	err := tm.CloseTab("NOPE")
+
+	var notFound *TabNotFoundError
+	if !errors.As(err, &notFound) {
+		t.Fatalf("CloseTab(unknown) = %v, want TabNotFoundError", err)
+	}
+	if len(*closed) != 0 {
+		t.Fatalf("closed %v, want no CDP close for an unknown id", *closed)
+	}
+}
+
+func TestCloseTabRefusesTheOnlyTab(t *testing.T) {
+	tm, closed := newSingleTargetTabManager(t)
+
+	if err := tm.CloseTab("tab1"); !errors.Is(err, ErrCannotCloseLastTab) {
+		t.Fatalf("CloseTab(only tab) = %v, want ErrCannotCloseLastTab", err)
+	}
+	if err := tm.CloseTab("CDP1"); !errors.Is(err, ErrCannotCloseLastTab) {
+		t.Fatalf("CloseTab(only tab by CDP id) = %v, want ErrCannotCloseLastTab", err)
+	}
+	if len(*closed) != 0 {
+		t.Fatalf("closed %v, want the last tab left open", *closed)
+	}
+}
