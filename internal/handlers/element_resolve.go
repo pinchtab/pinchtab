@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/pinchtab/pinchtab/internal/bridge"
+	bridgecdpops "github.com/pinchtab/pinchtab/internal/bridge/cdpops"
 	"github.com/pinchtab/pinchtab/internal/httpx"
 )
 
@@ -66,6 +67,8 @@ func selectorFailureStatus(err error) int {
 		return http.StatusBadRequest
 	case errors.Is(err, context.DeadlineExceeded):
 		return http.StatusGatewayTimeout
+	case errors.As(err, new(*bridgecdpops.ElementStateError)):
+		return http.StatusUnprocessableEntity
 	default:
 		return http.StatusInternalServerError
 	}
@@ -103,6 +106,10 @@ func selectorFailureCode(err error) string {
 // (the screenshot clip path) call selectorFailureStatus directly.
 func respondSelectorFailure(w http.ResponseWriter, err error) {
 	status := selectorFailureStatus(err)
+	if state, ok := errors.AsType[*bridgecdpops.ElementStateError](err); ok {
+		httpx.ErrorCode(w, status, string(state.State), err.Error(), false, nil)
+		return
+	}
 	if code := selectorFailureCode(err); code != "" {
 		httpx.ErrorCode(w, status, code, err.Error(), false, nil)
 		return

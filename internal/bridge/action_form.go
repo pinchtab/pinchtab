@@ -10,40 +10,51 @@ import (
 	bridgecdpops "github.com/pinchtab/pinchtab/internal/bridge/cdpops"
 )
 
-const checkableStateJS = `function() {
+// CheckableStateJS is the one definition of a checkable control, shared by the
+// check actions and GET /checked.
+const CheckableStateJS = `function() {
 	var tag = this.tagName ? this.tagName.toLowerCase() : "";
 	var type = (this.type || "").toLowerCase();
 	if (tag === "input" && (type === "checkbox" || type === "radio")) {
 		return {kind: type, state: this.checked ? "true" : "false"};
 	}
 	var role = (this.getAttribute && this.getAttribute("role") || "").toLowerCase();
-	if (role === "checkbox") {
+	if (["checkbox", "radio", "switch", "menuitemcheckbox", "menuitemradio"].indexOf(role) >= 0) {
 		var aria = (this.getAttribute("aria-checked") || "").toLowerCase();
 		if (aria === "true" || aria === "false" || aria === "mixed") {
-			return {kind: "aria-checkbox", state: aria};
+			return {kind: "aria-" + role, state: aria};
 		}
-		return {error: "role=checkbox requires aria-checked=true, false, or mixed"};
+		return {error: "role=" + role + " requires aria-checked=true, false, or mixed"};
 	}
-	return {error: "element is not a checkbox, radio, or role=checkbox control (got " + tag + "[type=" + type + "][role=" + role + "])"};
+	return {error: "element is not a checkbox, radio, or ARIA checkable control (got " + tag + "[type=" + type + "][role=" + role + "])"};
 }`
 
-type checkableState struct {
+// CheckableState is what CheckableStateJS reports: State is "true", "false" or
+// "mixed", or Error names why the element is not checkable.
+type CheckableState struct {
 	Error string `json:"error"`
 	Kind  string `json:"kind"`
 	State string `json:"state"`
 }
 
-func readCheckableState(ctx context.Context, objectID string) (checkableState, error) {
+func (s CheckableState) Refusal() error {
+	if s.Error == "" {
+		return nil
+	}
+	return &bridgecdpops.ElementStateError{State: bridgecdpops.ElementNotCheckable, Reason: s.Error}
+}
+
+func readCheckableState(ctx context.Context, objectID string) (CheckableState, error) {
 	var callResult json.RawMessage
 	err := chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
 		return chromedp.FromContext(ctx).Target.Execute(ctx, "Runtime.callFunctionOn", map[string]any{
-			"functionDeclaration": checkableStateJS,
+			"functionDeclaration": CheckableStateJS,
 			"objectId":            objectID,
 			"returnByValue":       true,
 		}, &callResult)
 	}))
 	if err != nil {
-		return checkableState{}, err
+		return CheckableState{}, err
 	}
 	var response struct {
 		Result struct {
@@ -51,14 +62,14 @@ func readCheckableState(ctx context.Context, objectID string) (checkableState, e
 		} `json:"result"`
 	}
 	if err := json.Unmarshal(callResult, &response); err != nil {
-		return checkableState{}, err
+		return CheckableState{}, err
 	}
-	var state checkableState
+	var state CheckableState
 	if err := json.Unmarshal(response.Result.Value, &state); err != nil {
-		return checkableState{}, err
+		return CheckableState{}, err
 	}
-	if state.Error != "" {
-		return checkableState{}, &bridgecdpops.ElementStateError{State: bridgecdpops.ElementNotCheckable, Reason: state.Error}
+	if err := state.Refusal(); err != nil {
+		return CheckableState{}, err
 	}
 	return state, nil
 }

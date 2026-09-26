@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/chromedp/chromedp"
+	bridgecdpops "github.com/pinchtab/pinchtab/internal/bridge/cdpops"
 	"github.com/pinchtab/pinchtab/internal/config"
 	"github.com/pinchtab/pinchtab/internal/testbrowser"
 )
@@ -113,5 +115,26 @@ func TestSelectAppliesASuppliedEmptyValueToThePage(t *testing.T) {
 	}
 	if got := selected(); got != "fr" {
 		t.Errorf("the refused select changed the page to %q; a refusal must not act", got)
+	}
+}
+
+func TestCheckActionTogglesAnARIASwitchAndRefusesATextInput(t *testing.T) {
+	ctx, cancel := context.WithTimeout(testbrowser.Context(t), 30*time.Second)
+	defer cancel()
+	page := `<!doctype html><input id="text" value="x">
+<div id="sw" role="switch" aria-checked="false" onclick="this.setAttribute('aria-checked', this.getAttribute('aria-checked') === 'true' ? 'false' : 'true')">Wi-Fi</div>`
+	if err := chromedp.Run(ctx, chromedp.Navigate("data:text/html;base64,"+base64.StdEncoding.EncodeToString([]byte(page)))); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := checkUncheck(ctx, ActionRequest{Kind: "check", Selector: "#sw"}, true)
+	if err != nil || result["verified"] != true || result["controlType"] != "aria-switch" {
+		t.Fatalf("check on a role=switch = %v, %v; want it verified on as aria-switch", result, err)
+	}
+
+	_, err = checkUncheck(ctx, ActionRequest{Kind: "check", Selector: "#text"}, true)
+	var stateErr *bridgecdpops.ElementStateError
+	if !errors.As(err, &stateErr) || stateErr.State != bridgecdpops.ElementNotCheckable {
+		t.Fatalf("check on a text input = %v, want not_checkable", err)
 	}
 }

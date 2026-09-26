@@ -3,11 +3,14 @@ package handlers
 import (
 	"context"
 	"net/http"
+
+	"github.com/pinchtab/pinchtab/internal/bridge"
 )
 
 type checkedResponse struct {
 	Ref     string `json:"ref"`
 	Checked bool   `json:"checked"`
+	Mixed   bool   `json:"mixed,omitempty"`
 }
 
 // HandleGetChecked returns whether an element identified by a unified selector
@@ -16,11 +19,14 @@ type checkedResponse struct {
 // @Endpoint GET /checked
 func (h *Handlers) HandleGetChecked(w http.ResponseWriter, r *http.Request) {
 	h.serveElementInspection(w, r, "inspect.checked", func(ctx context.Context, tabID, sel string) (any, error) {
-		checked, err := h.getElementChecked(ctx, tabID, sel)
+		state, err := callOnResolvedElement[bridge.CheckableState](h, ctx, tabID, sel, bridge.CheckableStateJS, nil)
 		if err != nil {
 			return nil, err
 		}
-		return checkedResponse{Ref: sel, Checked: checked}, nil
+		if err := state.Refusal(); err != nil {
+			return nil, err
+		}
+		return checkedResponse{Ref: sel, Checked: state.State == "true", Mixed: state.State == "mixed"}, nil
 	})
 }
 
@@ -29,12 +35,4 @@ func (h *Handlers) HandleGetChecked(w http.ResponseWriter, r *http.Request) {
 // @Endpoint GET /tabs/{id}/checked
 func (h *Handlers) HandleTabGetChecked(w http.ResponseWriter, r *http.Request) {
 	h.withPathTabID(w, r, h.HandleGetChecked)
-}
-
-// getElementChecked resolves a unified selector to a DOM node and checks whether it is checked.
-func (h *Handlers) getElementChecked(ctx context.Context, tabID, sel string) (bool, error) {
-	return callOnResolvedElement[bool](h, ctx, tabID, sel, `function() {
-		if (typeof this.checked === "boolean") return this.checked;
-		return (this.getAttribute && this.getAttribute("role") === "checkbox" && this.getAttribute("aria-checked") === "true");
-	}`, nil)
 }

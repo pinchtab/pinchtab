@@ -1,13 +1,19 @@
 package handlers
 
 import (
+	"context"
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/chromedp/chromedp"
 	"github.com/pinchtab/pinchtab/internal/bridge"
 	"github.com/pinchtab/pinchtab/internal/config"
+	"github.com/pinchtab/pinchtab/internal/testbrowser"
 )
 
 func TestHandleGetChecked_MissingRef(t *testing.T) {
@@ -113,4 +119,53 @@ type checkedMockBridge struct {
 
 func (m *checkedMockBridge) GetRefCache(tabID string) *bridge.RefCache {
 	return m.refCache
+}
+
+const checkedFixtureHTML = `<input id="text" value="hello">
+<input id="box" type="checkbox" checked>
+<input id="radio" type="radio" name="r">
+<div id="switch" role="switch" aria-checked="true">Wi-Fi</div>
+<div id="mixed" role="checkbox" aria-checked="mixed">Select all</div>
+<div id="menu" role="menuitemcheckbox" aria-checked="false">Bold</div>
+<div id="bare" role="switch">No state</div>`
+
+func checkedFixtureHandlers(t *testing.T) *Handlers {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(testbrowser.Context(t), 30*time.Second)
+	t.Cleanup(cancel)
+	dataURL := "data:text/html;base64," + base64.StdEncoding.EncodeToString([]byte(checkedFixtureHTML))
+	if err := chromedp.Run(ctx, chromedp.Navigate(dataURL), chromedp.WaitReady("#bare", chromedp.ByID)); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.RuntimeConfig{ActionTimeout: 5 * time.Second, DefaultBrowser: config.BrowserChrome, StateDir: t.TempDir()}
+	b := bridge.New(context.Background(), ctx, cfg)
+	b.RegisterTab("tab-checked", ctx)
+	return New(b, cfg, nil, nil, nil)
+}
+
+func TestHandleGetCheckedClassifiesThroughTheSharedCheckableDefinition(t *testing.T) {
+	h := checkedFixtureHandlers(t)
+	for _, tc := range []struct {
+		selector string
+		status   int
+		want     string
+	}{
+		{"#text", http.StatusUnprocessableEntity, `"code":"not_checkable"`},
+		{"#bare", http.StatusUnprocessableEntity, `"code":"not_checkable"`},
+		{"#box", http.StatusOK, `"checked":true}`},
+		{"#radio", http.StatusOK, `"checked":false}`},
+		{"#switch", http.StatusOK, `"checked":true}`},
+		{"#mixed", http.StatusOK, `"checked":false,"mixed":true}`},
+		{"#menu", http.StatusOK, `"checked":false}`},
+	} {
+		t.Run(tc.selector, func(t *testing.T) {
+			req := httptest.NewRequest("GET", "/tabs/tab-checked/checked?selector="+url.QueryEscape(tc.selector), nil)
+			req.SetPathValue("id", "tab-checked")
+			w := httptest.NewRecorder()
+			h.HandleTabGetChecked(w, req)
+			if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.want) {
+				t.Fatalf("status %d body %s, want %d with %s", w.Code, w.Body.String(), tc.status, tc.want)
+			}
+		})
+	}
 }
