@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"reflect"
 	"slices"
 	"strings"
@@ -526,5 +527,83 @@ func TestEveryFlagTheServerDeclaresTravelsToTheDetachedChild(t *testing.T) {
 		if serverCmd.LocalFlags().Lookup(inherited) != nil {
 			t.Errorf("--%s is a root persistent flag yet reads as one the server declares; the census would then demand a client-side flag be forwarded to the server itself", inherited)
 		}
+	}
+}
+
+func TestDetachedServerFilesAreKeyedByPort(t *testing.T) {
+	dir := "/state"
+	for _, tc := range []struct {
+		port, pid, log string
+	}{
+		{"", "/state/server.pid", "/state/server.log"},
+		{config.DefaultPort, "/state/server.pid", "/state/server.log"},
+		{"18778", "/state/server-18778.pid", "/state/server-18778.log"},
+	} {
+		if got := serverPIDFilePath(dir, tc.port); got != tc.pid {
+			t.Errorf("serverPIDFilePath(%q) = %q, want %q", tc.port, got, tc.pid)
+		}
+		if got := serverLogFilePath(dir, tc.port); got != tc.log {
+			t.Errorf("serverLogFilePath(%q) = %q, want %q", tc.port, got, tc.log)
+		}
+	}
+}
+
+func liveDetachedServerOnDefaultPort(t *testing.T, stateDir string) int {
+	t.Helper()
+	sleeper := exec.Command("sleep", "30")
+	if err := sleeper.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sleeper.Process.Kill(); _ = sleeper.Wait() })
+	pid := sleeper.Process.Pid
+
+	originalRead, originalDaemon := readProcessCommand, daemonInstallationStatus
+	t.Cleanup(func() { readProcessCommand, daemonInstallationStatus = originalRead, originalDaemon })
+	readProcessCommand = func(int) (string, error) { return "/bin/pinchtab server --background-child m1", nil }
+	daemonInstallationStatus = func() (bool, error) { return false, nil }
+
+	if err := recordServerPID(stateDir, config.DefaultPort, pid, "/bin/pinchtab", []string{"server", backgroundChildFlag, "m1"}, "http://127.0.0.1:"+config.DefaultPort, "m1"); err != nil {
+		t.Fatal(err)
+	}
+	return pid
+}
+
+func TestASecondDetachedServerOnAnotherPortIsNotRefusedByTheFirst(t *testing.T) {
+	stateDir := t.TempDir()
+	pid := liveDetachedServerOnDefaultPort(t, stateDir)
+
+	foreign := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusTeapot) }))
+	defer foreign.Close()
+	otherPort := strings.TrimPrefix(foreign.URL, "http://127.0.0.1:")
+
+	err := runServerBackground(&config.RuntimeConfig{StateDir: stateDir, Port: otherPort}, serverBackgroundOptions{}, true)
+	if err == nil || strings.Contains(err.Error(), "server already running") {
+		t.Fatalf("start on port %s = %v; the server on the default port must not block it", otherPort, err)
+	}
+
+	err = runServerBackground(&config.RuntimeConfig{StateDir: stateDir, Port: config.DefaultPort}, serverBackgroundOptions{}, false)
+	want := fmt.Sprintf("server already running at http://127.0.0.1:%s (pid %d)", config.DefaultPort, pid)
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("start on the live server's own port = %v, want a refusal naming it (%s)", err, want)
+	}
+}
+
+func TestStoppingAnotherPortLeavesTheDefaultServerRunning(t *testing.T) {
+	stateDir := t.TempDir()
+	pid := liveDetachedServerOnDefaultPort(t, stateDir)
+
+	unused := httptest.NewServer(http.NotFoundHandler())
+	otherPort := strings.TrimPrefix(unused.URL, "http://127.0.0.1:")
+	unused.Close()
+
+	err := runServerStop(&config.RuntimeConfig{StateDir: stateDir, Port: otherPort})
+	if err == nil || !strings.Contains(err.Error(), "no server running on port "+otherPort) {
+		t.Fatalf("stop --port %s = %v, want it to find no server there", otherPort, err)
+	}
+	if !processAlive(pid) {
+		t.Fatal("stopping another port killed the server on the default port")
+	}
+	if _, ok := readServerPID(stateDir, config.DefaultPort); !ok {
+		t.Fatal("stopping another port removed the default server's pid file")
 	}
 }

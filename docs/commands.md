@@ -7,7 +7,7 @@ pinchtab server                         # Start the full server (dashboard + API
 pinchtab server -b                      # Start it detached; logs go to <stateDir>/server.log
 pinchtab server -v                      # Full startup banner, and log at debug level
 pinchtab server --log-level warn        # Record warnings and errors only
-pinchtab server stop                    # Stop the running server (foreground or background)
+pinchtab server stop [--port <port>]    # Stop the running server (foreground or background)
 pinchtab server restart                 # Stop + restart in background (applies config changes)
 pinchtab bridge                         # Start the bridge-only runtime
 pinchtab bridge --log-level debug       # Bridge threshold (same precedence as server)

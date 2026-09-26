@@ -110,7 +110,7 @@ value there is data the server rejects, not a typo the CLI can catch.
 | Command | Purpose |
 | --- | --- |
 | `pinchtab server` | Start the full server and dashboard |
-| `pinchtab server stop` | Stop the running server (foreground or background) |
+| `pinchtab server stop [--port <port>]` | Stop the running server (foreground or background); `--port` picks the server on another port |
 | `pinchtab server restart` | Stop + restart in background (applies config changes) |
 | `pinchtab bridge` | Start the single-instance bridge runtime |
 | `pinchtab mcp` | Start the stdio MCP server |

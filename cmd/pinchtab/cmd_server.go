@@ -183,6 +183,7 @@ func init() {
 	serverCmd.Flags().String(backgroundChildFlagName, "", "Internal marker for background server ownership")
 	_ = serverCmd.Flags().MarkHidden(backgroundChildFlagName)
 	serverCmd.AddCommand(serverStopCmd)
+	serverStopCmd.Flags().String("port", "", "Port of the detached server to stop (default: config server.port)")
 	serverCmd.AddCommand(serverRestartCmd)
 	rootCmd.AddCommand(serverCmd)
 }

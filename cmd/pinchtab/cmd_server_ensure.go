@@ -144,21 +144,22 @@ func autoStartServer() error {
 		return err
 	}
 
-	stateDir := stateDirForConfig(loadConfig())
+	cfg := loadConfig()
+	stateDir := stateDirForConfig(cfg)
 	binary, marker, err := prepareServerSpawn()
 	if err != nil {
 		return err
 	}
 
 	args := autoStartServerArgs(marker)
-	pid, err := spawnDetachedServer(stateDir, binary, args)
+	pid, err := spawnDetachedServer(stateDir, cfg.Port, binary, args)
 	if err != nil {
 		return err
 	}
 
 	// Track the auto-started server's PID so `pinchtab server stop` can reap
 	// it. Best-effort: failing to write the PID file is logged but not fatal.
-	if err := recordServerPID(stateDir, pid, binary, args, "", marker); err != nil {
+	if err := recordServerPID(stateDir, cfg.Port, pid, binary, args, "", marker); err != nil {
 		slog.Warn("failed to write server pid file", "err", err)
 	}
 

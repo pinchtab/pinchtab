@@ -12,7 +12,8 @@ PinchTab stores configuration, profiles, session state, and usage logs on local 
 | `activity/events-YYYY-MM-DD.jsonl` | Primary daily request/activity log for `/api/activity`, CLI activity, and dashboard activity views | `server.stateDir`, `observability.activity.retentionDays` |
 | `activity/events-<source>-YYYY-MM-DD.jsonl` | Source-specific daily activity log for named sources such as `dashboard` or `orchestrator` | `server.stateDir`, `observability.activity.retentionDays` |
 | `<profile>/.pinchtab-state/config.json` | Child instance config written by the orchestrator | generated automatically for managed instances |
-| `server.log` | Output of a server started with `pinchtab server --background` | `server.stateDir` |
+| `server.pid`, `server.log` | PID record and output of a server started with `pinchtab server --background` on the default port (9867) | `server.stateDir` |
+| `server-<port>.pid`, `server-<port>.log` | The same for a detached server on any other port, so servers on different ports run side by side; stop one with `pinchtab server stop --port <port>` | `server.stateDir` |
 | `heapsnapshots/<id>.heapsnapshot` | V8 heap snapshots from `POST /memory/snapshot` | `server.stateDir` |
 | `logs/daemon.out.log`, `logs/daemon.err.log` | Output of the background service (`pinchtab daemon`), always under `~/.pinchtab/logs/` | not configurable |
 
