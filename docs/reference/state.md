@@ -70,6 +70,7 @@ Notes:
 - omitting `--name` lets PinchTab auto-generate one
 - `--tab <id>` captures state from a specific tab instead of the active/current one
 - `--encrypt` requires `security.stateEncryptionKey` (or the `PINCHTAB_STATE_KEY` environment variable, which wins); without one the save is `400`
+- saving a name that already exists replaces it (plain or encrypted); the CLI prints `Replaced existing state "<name>"` on stderr, with the previous save time when the old file was plaintext
 
 ## Load A Saved State
 
@@ -129,7 +130,7 @@ POST   /state/clean
 | --- | --- |
 | `GET /state` | `?tabId=` (optional) |
 | `GET /state/show`, `DELETE /state` | `?name=` (required, else `400`) |
-| `POST /state/save` | `{"name", "encrypt", "tabId", "metadata"}`, fields optional but a JSON body (at least `{}`) is required; returns `name`, `path`, `cookies` (count), `origins`, `encrypted` |
+| `POST /state/save` | `{"name", "encrypt", "tabId", "metadata"}`, fields optional but a JSON body (at least `{}`) is required; returns `name`, `path`, `cookies` (count), `origins`, `encrypted`, `replaced` (a state of that name already existed), and `previousSavedAt` when the replaced state was plaintext |
 | `POST /state/load` | `{"name", "tabId"}`, `name` required |
 | `POST /state/clean` | `{"olderThanHours"}` (JSON body required); returns `removed`, `olderThanHours`, `sessionsDir` |
 

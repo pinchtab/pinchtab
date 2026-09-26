@@ -755,6 +755,8 @@ Notes:
 - `tabId` — optional tab identifier
 - `metadata` — optional additional metadata
 
+`POST /state/save` returns `name`, `path`, `cookies` (count), `origins`, `encrypted` and `replaced` — `true` when a state of that name already existed, as `.json` or `.json.enc`, and was overwritten. `previousSavedAt` carries the replaced state's save time when it was plaintext; an encrypted previous state omits it.
+
 `POST /state/load` body fields:
 
 - `name` — state file name (required)

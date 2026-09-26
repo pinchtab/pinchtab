@@ -229,6 +229,15 @@ Returns:
 
 This is the richer low-level browser-state view and is gated by `security.allowStateExport`.
 
+## Save and reuse browser state
+
+```bash
+curl -X POST /state/save -H "Content-Type: application/json" -d '{"name":"login"}'
+curl -X POST /state/load -H "Content-Type: application/json" -d '{"name":"login"}'
+```
+
+Saving an existing name overwrites it: the reply's `replaced` is `true`, and `previousSavedAt` names when the overwritten state was saved (plaintext states only). Pick a new name to keep the old state.
+
 ## Batch actions
 
 ```bash

@@ -142,7 +142,7 @@ func (h *Handlers) HandleStateSave(w http.ResponseWriter, r *http.Request) {
 	sf := captured.file
 	sf.Name = req.Name
 
-	path, err := state.Save(h.Config.StateDir, sf, encryptionKey)
+	saved, err := state.Save(h.Config.StateDir, sf, encryptionKey)
 	if err != nil {
 		writeStateError(w, sf.Name, "save state", err)
 		return
@@ -150,7 +150,8 @@ func (h *Handlers) HandleStateSave(w http.ResponseWriter, r *http.Request) {
 
 	slog.Info("state saved",
 		"name", sf.Name,
-		"path", path,
+		"path", saved.Path,
+		"replaced", saved.Replaced,
 		"cookies", len(sf.Cookies),
 		"origin", firstOrigin(sf.Origins),
 		"encrypted", req.Encrypt,
@@ -158,13 +159,18 @@ func (h *Handlers) HandleStateSave(w http.ResponseWriter, r *http.Request) {
 		"remoteAddr", r.RemoteAddr,
 	)
 
-	httpx.JSON(w, 200, map[string]any{
+	reply := map[string]any{
 		"name":      sf.Name,
-		"path":      path,
+		"path":      saved.Path,
 		"cookies":   len(sf.Cookies),
 		"origins":   sf.Origins,
 		"encrypted": req.Encrypt,
-	})
+		"replaced":  saved.Replaced,
+	}
+	if !saved.PreviousSavedAt.IsZero() {
+		reply["previousSavedAt"] = saved.PreviousSavedAt
+	}
+	httpx.JSON(w, 200, reply)
 }
 
 // HandleStateDelete removes a saved state file.

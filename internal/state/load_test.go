@@ -12,7 +12,8 @@ import (
 // becomes unreadable the moment an encryption key happens to be configured.
 func TestLoadPlaintextStateWithKeyConfigured(t *testing.T) {
 	dir := t.TempDir()
-	saved, err := Save(dir, &StateFile{Name: "plain", Origins: []string{"https://example.com"}}, "")
+	savedResult, err := Save(dir, &StateFile{Name: "plain", Origins: []string{"https://example.com"}}, "")
+	saved := savedResult.Path
 	if err != nil {
 		t.Fatalf("Save: %v", err)
 	}
@@ -32,7 +33,8 @@ func TestLoadPlaintextStateWithKeyConfigured(t *testing.T) {
 func TestLoadEncryptedStateRoundTrips(t *testing.T) {
 	dir := t.TempDir()
 	const key = "correct-horse-battery-staple"
-	saved, err := Save(dir, &StateFile{Name: "secret", Origins: []string{"https://example.com"}}, key)
+	savedResult, err := Save(dir, &StateFile{Name: "secret", Origins: []string{"https://example.com"}}, key)
+	saved := savedResult.Path
 	if err != nil {
 		t.Fatalf("Save: %v", err)
 	}
@@ -57,7 +59,8 @@ func TestLoadEncryptedStateRoundTrips(t *testing.T) {
 // JSON syntax error about binary bytes.
 func TestLoadEncryptedStateWithoutKeyExplainsItself(t *testing.T) {
 	dir := t.TempDir()
-	saved, err := Save(dir, &StateFile{Name: "secret"}, "a-key")
+	savedResult, err := Save(dir, &StateFile{Name: "secret"}, "a-key")
+	saved := savedResult.Path
 	if err != nil {
 		t.Fatalf("Save: %v", err)
 	}
@@ -123,7 +126,8 @@ func TestLoadCorruptPlaintextStateIsNotReportedAsEncrypted(t *testing.T) {
 func TestLoadLegacyEncryptedStateWithoutEncExtension(t *testing.T) {
 	dir := t.TempDir()
 	const key = "legacy-key"
-	saved, err := Save(dir, &StateFile{Name: "legacy"}, key)
+	savedResult, err := Save(dir, &StateFile{Name: "legacy"}, key)
+	saved := savedResult.Path
 	if err != nil {
 		t.Fatalf("Save: %v", err)
 	}

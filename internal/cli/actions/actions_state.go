@@ -1,8 +1,10 @@
 package actions
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 
 	"github.com/pinchtab/pinchtab/internal/cli/apiclient"
 	"github.com/spf13/cobra"
@@ -40,7 +42,21 @@ func StateSave(client *http.Client, base, token string, cmd *cobra.Command, name
 		body["tabId"] = tabID
 	}
 
-	requireMap(apiclient.DoPost(client, base, token, "/state/save", body), 1, "Failed to save state")
+	result := requireMap(apiclient.DoPost(client, base, token, "/state/save", body), 1, "Failed to save state")
+	if notice := replacedStateNotice(result); notice != "" {
+		fmt.Fprintln(os.Stderr, notice)
+	}
+}
+
+func replacedStateNotice(result map[string]any) string {
+	if result["replaced"] != true {
+		return ""
+	}
+	notice := fmt.Sprintf("Replaced existing state %q", result["name"])
+	if previous, ok := result["previousSavedAt"].(string); ok {
+		notice += " (previously saved at " + previous + ")"
+	}
+	return notice
 }
 
 // StateLoad supports exact name or prefix-based loading (most recent match).

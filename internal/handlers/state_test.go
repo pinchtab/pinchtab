@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pinchtab/pinchtab/internal/config"
 	"github.com/pinchtab/pinchtab/internal/state"
@@ -263,5 +264,61 @@ func TestInvalidStateNamesAreRefusedAndTouchNoOtherState(t *testing.T) {
 		if w.Code != http.StatusOK {
 			t.Errorf("save %s = %d %s", body, w.Code, w.Body.String())
 		}
+	}
+}
+
+func TestStateSaveReportsTheStateItReplaced(t *testing.T) {
+	t.Setenv("PINCHTAB_STATE_KEY", "")
+	dir := t.TempDir()
+	mb := &mockBridge{evaluateFn: func(_ string, result any) error {
+		if out, ok := result.(*string); ok {
+			*out = `{"local":{},"session":{},"origin":"https://kept.example"}`
+		}
+		return nil
+	}}
+	h := New(mb, &config.RuntimeConfig{AllowStateExport: true, StateDir: dir, StateEncryptionKey: "0123456789abcdef0123456789abcdef"}, nil, nil, nil)
+
+	save := func(body string) map[string]any {
+		t.Helper()
+		w := httptest.NewRecorder()
+		h.HandleStateSave(w, httptest.NewRequest("POST", "/state/save", strings.NewReader(body)))
+		if w.Code != http.StatusOK {
+			t.Fatalf("save %s = %d %s", body, w.Code, w.Body.String())
+		}
+		var reply map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil {
+			t.Fatal(err)
+		}
+		return reply
+	}
+
+	first := save(`{"name":"login","tabId":"tab1"}`)
+	if first["replaced"] != false {
+		t.Fatalf("first save replaced = %v, want false", first["replaced"])
+	}
+	if _, ok := first["previousSavedAt"]; ok {
+		t.Fatalf("first save carries previousSavedAt: %v", first)
+	}
+	entries, err := state.List(dir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("states after first save = %+v (%v)", entries, err)
+	}
+	firstSavedAt := entries[0].SavedAt
+
+	encrypted := save(`{"name":"login","tabId":"tab1","encrypt":true}`)
+	if encrypted["replaced"] != true {
+		t.Fatalf("plain-to-encrypted re-save replaced = %v, want true", encrypted["replaced"])
+	}
+	previous, _ := encrypted["previousSavedAt"].(string)
+	if parsed, err := time.Parse(time.RFC3339Nano, previous); err != nil || !parsed.Equal(firstSavedAt) {
+		t.Fatalf("previousSavedAt = %q, want %s", previous, firstSavedAt)
+	}
+
+	again := save(`{"name":"login","tabId":"tab1"}`)
+	if again["replaced"] != true {
+		t.Fatalf("re-save over encrypted replaced = %v, want true", again["replaced"])
+	}
+	if _, ok := again["previousSavedAt"]; ok {
+		t.Fatalf("re-save over an encrypted state carries previousSavedAt: %v", again)
 	}
 }

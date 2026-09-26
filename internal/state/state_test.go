@@ -33,7 +33,8 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 		},
 	}
 
-	path, err := Save(dir, sf, "")
+	pathResult, err := Save(dir, sf, "")
+	path := pathResult.Path
 	if err != nil {
 		t.Fatalf("Save: %v", err)
 	}
@@ -81,7 +82,8 @@ func TestSaveLoadEncrypted(t *testing.T) {
 		},
 	}
 
-	path, err := Save(dir, sf, key)
+	pathResult, err := Save(dir, sf, key)
+	path := pathResult.Path
 	if err != nil {
 		t.Fatalf("Save encrypted: %v", err)
 	}
@@ -118,7 +120,8 @@ func TestSaveLoadEncryptedFlagPersisted(t *testing.T) {
 	key := "round-trip-key"
 
 	sf := &StateFile{Name: "enc-flag", SavedAt: time.Now().Truncate(time.Second), Storage: map[string]OriginStorage{}}
-	path, err := Save(dir, sf, key)
+	pathResult, err := Save(dir, sf, key)
+	path := pathResult.Path
 	if err != nil {
 		t.Fatalf("Save encrypted: %v", err)
 	}
@@ -136,7 +139,8 @@ func TestSaveLoadEncryptedFlagPersisted(t *testing.T) {
 
 	// Plaintext: Encrypted must round-trip as false.
 	plain := &StateFile{Name: "plain-flag", SavedAt: time.Now().Truncate(time.Second), Storage: map[string]OriginStorage{}}
-	ppath, err := Save(dir, plain, "")
+	ppathResult, err := Save(dir, plain, "")
+	ppath := ppathResult.Path
 	if err != nil {
 		t.Fatalf("Save plaintext: %v", err)
 	}
@@ -384,7 +388,8 @@ func TestEmptyStorage(t *testing.T) {
 		Metadata: map[string]interface{}{},
 	}
 
-	path, err := Save(dir, sf, "")
+	pathResult, err := Save(dir, sf, "")
+	path := pathResult.Path
 	if err != nil {
 		t.Fatalf("Save: %v", err)
 	}
