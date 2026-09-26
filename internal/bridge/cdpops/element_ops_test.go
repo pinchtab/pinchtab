@@ -71,9 +71,9 @@ func TestFillByNodeIDRefusesAnElementWithNothingToFill(t *testing.T) {
 
 	err := FillByNodeID(ctx, fixtureNodeID(t, ctx, "#plain"), "new")
 
-	var notFillable *NotFillableError
-	if !errors.As(err, &notFillable) || notFillable.Element != "div#plain" {
-		t.Fatalf("FillByNodeID(plain div) = %v, want NotFillableError naming div#plain", err)
+	var stateErr *ElementStateError
+	if !errors.As(err, &stateErr) || stateErr.State != ElementNotFillable || stateErr.Element != "div#plain" {
+		t.Fatalf("FillByNodeID(plain div) = %v, want not_fillable naming div#plain", err)
 	}
 	var text string
 	if err := chromedp.Run(ctx, chromedp.Text("#plain", &text, chromedp.ByQuery)); err != nil {

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/chromedp/chromedp"
+	bridgecdpops "github.com/pinchtab/pinchtab/internal/bridge/cdpops"
 )
 
 const checkableStateJS = `function() {
@@ -57,7 +58,7 @@ func readCheckableState(ctx context.Context, objectID string) (checkableState, e
 		return checkableState{}, err
 	}
 	if state.Error != "" {
-		return checkableState{}, fmt.Errorf("%s", state.Error)
+		return checkableState{}, &bridgecdpops.ElementStateError{State: bridgecdpops.ElementNotCheckable, Reason: state.Error}
 	}
 	return state, nil
 }

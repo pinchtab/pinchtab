@@ -123,7 +123,7 @@ func (f actionErrorReply) write(w http.ResponseWriter) {
 func (h *Handlers) classifyActionError(err error, req bridge.ActionRequest, tabID string, rr *recovery.RecoveryResult, dispatchMayHaveLanded bool) actionErrorReply {
 	prefixed := fmt.Sprintf("action %s: %v", req.Kind, err)
 	var noOption *bridgecdpops.NoOptionMatchError
-	var notFillable *bridgecdpops.NotFillableError
+	var elementState *bridgecdpops.ElementStateError
 	switch {
 	case errors.Is(err, bridge.ErrUnknownAction):
 		return h.unknownActionKind(req.Kind)
@@ -145,8 +145,8 @@ func (h *Handlers) classifyActionError(err error, req bridge.ActionRequest, tabI
 			"available": noOption.Available,
 			"hint":      availableOptionsHint(noOption.Available),
 		}}
-	case errors.As(err, &notFillable):
-		return actionErrorReply{status: http.StatusUnprocessableEntity, code: "not_fillable", message: prefixed, details: map[string]any{"element": notFillable.Element}}
+	case errors.As(err, &elementState):
+		return elementStateFailure(elementState, prefixed, req)
 	}
 	var details map[string]any
 	if dispatchMayHaveLanded {
@@ -189,6 +189,35 @@ func availableOptionsHint(options []bridgecdpops.SelectOption) string {
 // every unsatisfiable body was advertised as worth retrying. A permanently unsatisfiable
 // failure never is, and a dispatch that may already have landed must not be repeated
 // whatever the error was.
+// Retryable keeps its meaning of "could repeating the same request succeed?": an
+// element's kind never changes, but a disabled or hidden element can become usable.
+func elementStateFailure(err *bridgecdpops.ElementStateError, message string, req bridge.ActionRequest) actionErrorReply {
+	details := map[string]any{}
+	if err.Element != "" {
+		details["element"] = err.Element
+	}
+	retryable := false
+	switch err.State {
+	case bridgecdpops.ElementNotEditable:
+		retryable = true
+		details["hint"] = "The element is disabled or read-only. Wait until the page enables it, then retry."
+	case bridgecdpops.ElementNotVisible:
+		retryable = true
+		details["hint"] = fmt.Sprintf("The element is not rendered. Wait for it to appear (pinchtab wait %s), then retry.", waitTarget(req))
+	}
+	if len(details) == 0 {
+		details = nil
+	}
+	return actionErrorReply{status: http.StatusUnprocessableEntity, code: string(err.State), message: message, retryable: retryable, details: details}
+}
+
+func waitTarget(req bridge.ActionRequest) string {
+	if req.Selector != "" {
+		return strconv.Quote(req.Selector)
+	}
+	return "'<selector>'"
+}
+
 func actionFailureIsRetryable(err error, dispatchMayHaveLanded bool) bool {
 	if err == nil || dispatchMayHaveLanded {
 		return false

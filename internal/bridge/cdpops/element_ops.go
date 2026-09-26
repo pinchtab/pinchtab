@@ -27,14 +27,30 @@ func (e *NoOptionMatchError) Error() string {
 	return fmt.Sprintf("no option matched %q by value or visible text", e.Value)
 }
 
-// NotFillableError reports an element that has neither a value to set nor
-// editable content, so a fill would change nothing on the page.
-type NotFillableError struct {
+// ElementState names why an element cannot take the requested action. Its value
+// is the error code the HTTP layer reports.
+type ElementState string
+
+const (
+	ElementNotCheckable ElementState = "not_checkable"
+	ElementNotFillable  ElementState = "not_fillable"
+	ElementNotEditable  ElementState = "not_editable"
+	ElementNotVisible   ElementState = "not_visible"
+)
+
+// ElementStateError reports an element that cannot take an action because of
+// what it is or the state it is in, as opposed to a browser or server fault.
+type ElementStateError struct {
+	State   ElementState
 	Element string
+	Reason  string
 }
 
-func (e *NotFillableError) Error() string {
-	return fmt.Sprintf("<%s> is not fillable: use an input, textarea, select or contenteditable element", e.Element)
+func (e *ElementStateError) Error() string {
+	if e.Element == "" {
+		return e.Reason
+	}
+	return fmt.Sprintf("<%s> %s", e.Element, e.Reason)
 }
 
 // The native value setter bypasses framework-patched setters (e.g. React's value
@@ -48,6 +64,9 @@ const prepareFillJS = `function(v) {
 		proto = window.HTMLTextAreaElement.prototype;
 	} else if (this instanceof window.HTMLInputElement) {
 		proto = window.HTMLInputElement.prototype;
+	}
+	if (this.disabled || (proto && this.readOnly)) {
+		return {kind: 'disabled', element: describe};
 	}
 	if (!proto && this.isContentEditable) {
 		this.focus();
@@ -99,7 +118,11 @@ func FillByNodeID(ctx context.Context, nodeID int64, value string) error {
 		}
 		switch prepared.Result.Value.Kind {
 		case "none":
-			return &NotFillableError{Element: prepared.Result.Value.Element}
+			return &ElementStateError{State: ElementNotFillable, Element: prepared.Result.Value.Element,
+				Reason: "is not fillable: use an input, textarea, select or contenteditable element"}
+		case "disabled":
+			return &ElementStateError{State: ElementNotEditable, Element: prepared.Result.Value.Element,
+				Reason: "is disabled or read-only"}
 		case "editable":
 			if value == "" {
 				return nil
@@ -305,10 +328,4 @@ func ReadInputValue(ctx context.Context, nodeID int64) (string, error) {
 		return nil
 	}))
 	return value, err
-}
-
-func ScrollByNodeID(ctx context.Context, nodeID int64) error {
-	return chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
-		return chromedp.FromContext(ctx).Target.Execute(ctx, "DOM.scrollIntoViewIfNeeded", map[string]any{"backendNodeId": nodeID}, nil)
-	}))
 }

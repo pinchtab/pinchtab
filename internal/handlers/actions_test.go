@@ -1441,8 +1441,14 @@ func TestClassifyActionErrorGivesEveryBranchItsWireShape(t *testing.T) {
 			wantStatus: 404, wantCode: "ref_not_found", wantDetails: map[string]any{"dispatched": false, "recovery": recovered}},
 		{name: "no option match", err: &bridgecdpops.NoOptionMatchError{Value: "Purple", Available: options}, req: bridge.ActionRequest{Kind: "select"},
 			wantStatus: 422, wantCode: "option_not_found", wantDetails: map[string]any{"available": options, "hint": availableOptionsHint(options)}},
-		{name: "not fillable", err: &bridgecdpops.NotFillableError{Element: "div#plain"}, req: bridge.ActionRequest{Kind: "fill"},
+		{name: "not fillable", err: &bridgecdpops.ElementStateError{State: bridgecdpops.ElementNotFillable, Element: "div#plain"}, req: bridge.ActionRequest{Kind: "fill"},
 			wantStatus: 422, wantCode: "not_fillable", wantDetails: map[string]any{"element": "div#plain"}},
+		{name: "not checkable", err: &bridgecdpops.ElementStateError{State: bridgecdpops.ElementNotCheckable}, req: bridge.ActionRequest{Kind: "check"},
+			wantStatus: 422, wantCode: "not_checkable"},
+		{name: "not editable", err: &bridgecdpops.ElementStateError{State: bridgecdpops.ElementNotEditable, Element: "input#dis"}, req: bridge.ActionRequest{Kind: "fill"},
+			wantStatus: 422, wantCode: "not_editable", wantRetry: true, wantDetails: map[string]any{"element": "input#dis", "hint": "The element is disabled or read-only. Wait until the page enables it, then retry."}},
+		{name: "not visible", err: &bridgecdpops.ElementStateError{State: bridgecdpops.ElementNotVisible}, req: bridge.ActionRequest{Kind: "click", Selector: "#hb"},
+			wantStatus: 422, wantCode: "not_visible", wantRetry: true, wantDetails: map[string]any{"hint": `The element is not rendered. Wait for it to appear (pinchtab wait "#hb"), then retry.`}},
 		{name: "generic", err: fmt.Errorf("element detached"), req: bridge.ActionRequest{Kind: "click"},
 			wantStatus: 500, wantCode: "action_failed", wantRetry: true},
 		{name: "generic after a submit dispatch", err: fmt.Errorf("element detached"), req: bridge.ActionRequest{Kind: "click"}, dispatch: true,
@@ -1476,6 +1482,7 @@ func TestABatchStepFailsWithTheSameCodeAndDetailsAsTheSingleRoute(t *testing.T) 
 		{"stale submit target", ErrStaleSubmitTarget, `{"kind":"click","nodeId":42}`},
 		{"idpi block", &browserops.IDPIBlockedError{Reason: "outbound"}, `{"kind":"click","nodeId":42}`},
 		{"no option match", &bridgecdpops.NoOptionMatchError{Value: "Purple", Available: []bridgecdpops.SelectOption{{Value: "red", Text: "Red"}}}, `{"kind":"select","nodeId":42,"value":"Purple"}`},
+		{"element not visible", &bridgecdpops.ElementStateError{State: bridgecdpops.ElementNotVisible, Reason: "element is not rendered"}, `{"kind":"click","nodeId":42}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := New(classifierBridge(tc.err), &config.RuntimeConfig{ActionTimeout: time.Second}, nil, nil, nil)

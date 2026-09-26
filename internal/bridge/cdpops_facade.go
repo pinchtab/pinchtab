@@ -148,5 +148,5 @@ func ReadInputValue(ctx context.Context, nodeID int64) (string, error) {
 }
 
 func ScrollByNodeID(ctx context.Context, nodeID int64) error {
-	return bridgecdpops.ScrollByNodeID(ctx, nodeID)
+	return bridgecdpops.ScrollIntoViewIfNeeded(ctx, nodeID)
 }
