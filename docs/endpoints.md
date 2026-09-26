@@ -680,6 +680,7 @@ Notes:
 
 - download and upload endpoints are gated by `security.allowDownload` and `security.allowUpload`
 - cookie endpoints (`GET/POST/DELETE /cookies`, plus tab-scoped variants) are gated by `security.allowCookies`
+- `DELETE /cookies` with no query clears every cookie in the browser and answers `{"status":"cleared"}`; with `?name=<cookie>` it deletes that one cookie and answers `{"status":"deleted","name":"<cookie>"}`. Optional `url`, `domain` and `path` narrow the match; without either `url` or `domain` the cookie is matched against the tab's current page (`tabId` or the path tab). `url`, `domain` or `path` without `name` is a 400
 - download automatically decompresses `.gz` files and returns the decompressed content
 - `security.downloadAllowedDomains` can whitelist specific domains (bypasses SSRF checks for matching domains). Setting `["*"]` matches every host and disables private-IP protection for this endpoint, including loopback. Naming a loopback host (`127.0.0.1`, `localhost`) or using `"*"` lets the download endpoint reach services on the server's own machine, including PinchTab's own local endpoints. A host that is neither matched nor public is refused with code `download_host_blocked`, and the response carries the `config set` line that names it.
 - clipboard endpoints are gated by `security.allowClipboard`
@@ -827,6 +828,7 @@ Wait body fields:
     - `content-loaded` → `document.readyState` in {`interactive`, `complete`}
     - `network-idle` → zero in-flight CDP requests held for `idleFor` ms (default 500, max 10000). Legacy alias `networkidle` accepted.
   - `fn` — JS expression polled until truthy (requires `security.allowEvaluate`)
+    - a fn that does not parse answers `400` with code `invalid_fn` and the SyntaxError on the first poll; a fn still throwing when the timeout expires carries that error as `lastError` on the timeout reply
   - `ms` — fixed sleep in milliseconds, max 30000 (escape hatch; prefer condition-based waits)
 - optional `tabId`
 - optional `timeout` — ms, default 10000, clamped 100–30000

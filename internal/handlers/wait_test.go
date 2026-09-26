@@ -603,6 +603,17 @@ func TestWaitOnAThrowingFnTimesOutWithTheLastError(t *testing.T) {
 	}
 }
 
+func TestWaitOnAFnThatStopsThrowingTimesOutWithoutAStaleLastError(t *testing.T) {
+	h := newElementStateHandlers(t)
+	h.Config.AllowEvaluate = true
+	rec := postWait(t, h, `{"tabId":"tab-state","fn":"(window.__polls=(window.__polls||0)+1) < 2 ? null.x : false","timeout":800}`)
+	var resp waitResponse
+	_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+	if rec.Code != http.StatusOK || resp.Waited || resp.LastError != "" {
+		t.Fatalf("throw-then-falsy fn = %d %s, want a timeout without lastError", rec.Code, rec.Body.String())
+	}
+}
+
 func TestWaitOnAFalsyFnTimesOutWithoutALastError(t *testing.T) {
 	h := newElementStateHandlers(t)
 	h.Config.AllowEvaluate = true

@@ -409,9 +409,7 @@ func (h *Handlers) probeWaitFn(ctx context.Context, js string, lastError *string
 	if err != nil {
 		return false, nil
 	}
-	if probe.Thrown != "" {
-		*lastError = probe.Thrown
-	}
+	*lastError = probe.Thrown
 	return probe.Matched, nil
 }
 
