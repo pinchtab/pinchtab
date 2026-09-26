@@ -305,18 +305,30 @@ var getOnlyActionQueryKeys = map[string]string{
 var actionQueryKeys = actionRequestJSONKeys()
 
 func actionRequestJSONKeys() map[string]struct{} {
-	keys := make(map[string]struct{})
-	for _, field := range reflect.VisibleFields(reflect.TypeOf(bridge.ActionRequest{})) {
-		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
-		if name != "" && name != "-" {
-			keys[name] = struct{}{}
-		}
-	}
+	keys := jsonKeys(bridge.ActionRequest{})
 	for key := range getOnlyActionQueryKeys {
 		keys[key] = struct{}{}
 	}
 	return keys
 }
+
+func jsonKeys(values ...any) map[string]struct{} {
+	keys := make(map[string]struct{})
+	for _, v := range values {
+		for _, field := range reflect.VisibleFields(reflect.TypeOf(v)) {
+			name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+			if name != "" && name != "-" {
+				keys[name] = struct{}{}
+			}
+		}
+	}
+	return keys
+}
+
+var (
+	postActionBodyKeys  = jsonKeys(bridge.ActionRequest{})
+	batchActionBodyKeys = jsonKeys(actionsRequest{}, bridge.ActionRequest{})
+)
 
 // batchActionQueryKeys is the accepted query-parameter set for the batch POST
 // /actions endpoint: only the keys this route actually reads from the query. The
@@ -325,8 +337,8 @@ func actionRequestJSONKeys() map[string]struct{} {
 // key is owner, read by resolveOwner (the r.URL.Query().Get("owner") near the top
 // of this file). Everything else would be silently dropped: a per-step action
 // field, a mistargeted ?tab= or ?tabId= (the batch ignores a query tabId and would
-// run on the current tab), any typo. Each is refused with the same message
-// /action uses. Pinned as a subset of actionQueryKeys by
+// run on the current tab), any typo. Each is refused by postQueryFieldsError, as on
+// POST /action. Pinned as a subset of actionQueryKeys by
 // TestBatchActionQueryKeysAreActionParameters.
 var batchActionQueryKeys = map[string]struct{}{
 	"owner": {},
@@ -338,7 +350,7 @@ var batchActionQueryKeys = map[string]struct{}{
 // POST /action and the multi-instance router reads it to pick the instance, so
 // refusing it would 400 a browser-targeted MCP action. Every other query key would be
 // silently dropped — a mistargeted ?tab=/?tabId= running on the current tab, a typo —
-// so it is refused with the same message the batch route uses. Pinned as a subset of
+// so it is refused by postQueryFieldsError, as on the batch route. Pinned as a subset of
 // actionQueryKeys by TestPostActionQueryKeysAreActionParameters.
 var postActionQueryKeys = map[string]struct{}{
 	"owner":   {},
@@ -366,7 +378,7 @@ func unknownQueryFields(q url.Values, known map[string]struct{}) []string {
 func unknownQueryFieldsError(unknown []string) error {
 	named := make([]string, 0, len(unknown))
 	for _, key := range unknown {
-		if near := nearestActionQueryKey(key); near != "" {
+		if near := nearestQueryKey(key, actionQueryKeys); near != "" {
 			named = append(named, fmt.Sprintf("%s (did you mean %s?)", key, near))
 			continue
 		}
@@ -375,14 +387,53 @@ func unknownQueryFieldsError(unknown []string) error {
 	return fmt.Errorf("%s: not a parameter of /action and would be silently dropped; check the spelling or send the request as POST /action with a JSON body", strings.Join(named, ", "))
 }
 
-func nearestActionQueryKey(key string) string {
-	if len(key) < 4 {
+func postQueryFieldsError(route string, unknown []string, bodyKeys, queryKeys map[string]struct{}) error {
+	candidates := make(map[string]struct{}, len(bodyKeys)+len(queryKeys))
+	for key := range bodyKeys {
+		candidates[key] = struct{}{}
+	}
+	for key := range queryKeys {
+		candidates[key] = struct{}{}
+	}
+	named := make([]string, 0, len(unknown))
+	for _, key := range unknown {
+		if _, inBody := bodyKeys[key]; inBody {
+			named = append(named, key+" belongs in the JSON body, not the query")
+			continue
+		}
+		near := nearestQueryKey(key, candidates)
+		_, nearInQuery := queryKeys[near]
+		switch {
+		case near == "":
+			named = append(named, key+" is not a parameter of "+route)
+		case nearInQuery:
+			named = append(named, fmt.Sprintf("%s is not a parameter of %s (did you mean %s?)", key, route, near))
+		default:
+			named = append(named, fmt.Sprintf("%s is not a parameter of %s (did you mean %s? it belongs in the JSON body)", key, route, near))
+		}
+	}
+	allowed := make([]string, 0, len(queryKeys))
+	for key := range queryKeys {
+		allowed = append(allowed, key)
+	}
+	sort.Strings(allowed)
+	return fmt.Errorf("%s; %s reads only %s from the query and anything else would be silently dropped",
+		strings.Join(named, "; "), route, strings.Join(allowed, ", "))
+}
+
+func nearestQueryKey(key string, candidates map[string]struct{}) string {
+	lowerKey := strings.ToLower(key)
+	if len(key) < 3 {
 		return ""
 	}
 	best := ""
 	bestDistance := 0
-	for candidate := range actionQueryKeys {
-		distance := textmatch.EditDistance(strings.ToLower(key), strings.ToLower(candidate))
+	for candidate := range candidates {
+		lowerCandidate := strings.ToLower(candidate)
+		if candidate == key || (len(key) < 4 && !strings.HasPrefix(lowerCandidate, lowerKey)) {
+			continue
+		}
+		distance := textmatch.EditDistance(lowerKey, lowerCandidate)
 		if best == "" || distance < bestDistance || (distance == bestDistance && candidate < best) {
 			best, bestDistance = candidate, distance
 		}
@@ -481,10 +532,10 @@ func decodeActionRequest(w http.ResponseWriter, r *http.Request) (bridge.ActionR
 	// POST takes its parameters from the JSON body, so a query parameter here is
 	// silently dropped — a mistargeted ?tab=/?tabId= would run on the current tab, the
 	// same wrong-tab-write hazard the batch route refuses. Refuse any stray key before
-	// the action runs, matching the batch route's message and its owner/browser
-	// exceptions (browser is what MCP appends and the multi-instance router reads).
+	// the action runs, with the owner/browser exceptions (browser is what MCP appends
+	// and the multi-instance router reads).
 	if unknown := unknownQueryFields(r.URL.Query(), postActionQueryKeys); len(unknown) > 0 {
-		httpx.Error(w, 400, unknownQueryFieldsError(unknown))
+		httpx.Error(w, 400, postQueryFieldsError("POST /action", unknown, postActionBodyKeys, postActionQueryKeys))
 		return bridge.ActionRequest{}, false
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodySize)).Decode(&req); err != nil {
@@ -781,7 +832,7 @@ func (h *Handlers) HandleActions(w http.ResponseWriter, r *http.Request) {
 	// a ?tab= (or any unknown key) would be silently dropped and the batch would run
 	// on the current tab — a silent wrong-tab write.
 	if unknown := unknownQueryFields(r.URL.Query(), batchActionQueryKeys); len(unknown) > 0 {
-		httpx.Error(w, 400, unknownQueryFieldsError(unknown))
+		httpx.Error(w, 400, postQueryFieldsError("POST /actions", unknown, batchActionBodyKeys, batchActionQueryKeys))
 		return
 	}
 
