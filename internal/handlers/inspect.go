@@ -207,11 +207,11 @@ func inspectDocumentExpression(kind inspectKind) string {
 func (h *Handlers) inspectByRef(ctx context.Context, tabID, ref string, kind inspectKind) (inspectPayload, error) {
 	cache := h.Bridge.GetRefCache(tabID)
 	if cache == nil {
-		return inspectPayload{}, fmt.Errorf("ref not found: %s (no snapshot cache)", ref)
+		return inspectPayload{}, fmt.Errorf("ref not found: %s (no snapshot cache): %w", ref, bridge.ErrSelectorNoMatch)
 	}
 	target, ok := cache.Lookup(ref)
 	if !ok {
-		return inspectPayload{}, fmt.Errorf("ref not found: %s", ref)
+		return inspectPayload{}, fmt.Errorf("ref not found: %s: %w", ref, bridge.ErrSelectorNoMatch)
 	}
 	return h.inspectByBackendNodeID(ctx, target.BackendNodeID, kind)
 }
