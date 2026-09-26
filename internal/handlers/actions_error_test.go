@@ -188,3 +188,21 @@ func TestActionRefMissKeepsRefNotFound(t *testing.T) {
 		t.Fatalf("ref miss = %d %+v, want 404 ref_not_found", status, failure)
 	}
 }
+
+func TestBatchStepSelectorMissAnswersElementNotFoundAndRefMissKeepsRefNotFound(t *testing.T) {
+	h := newElementStateHandlers(t)
+	req := httptest.NewRequest(http.MethodPost, "/actions", strings.NewReader(
+		`{"tabId":"tab-state","stopOnError":false,"actions":[{"kind":"click","selector":"#missing"},{"kind":"click","selector":"e999"}]}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.HandleActions(rec, req)
+	var batch struct {
+		Results []elementStateFailureBody `json:"results"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &batch); err != nil || len(batch.Results) != 2 {
+		t.Fatalf("batch results: %d %s", rec.Code, rec.Body.String())
+	}
+	if batch.Results[0].Code != "element_not_found" || batch.Results[1].Code != "ref_not_found" {
+		t.Fatalf("step codes = %q %q, want element_not_found ref_not_found: %s", batch.Results[0].Code, batch.Results[1].Code, rec.Body.String())
+	}
+}
