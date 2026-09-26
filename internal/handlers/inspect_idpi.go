@@ -63,8 +63,9 @@ func inspectScanCorpus(kind inspectKind, payload inspectPayload) string {
 }
 
 // htmlScanCorpus keeps what a reader of /html can be steered by: visible text,
-// attribute values and comments. Tag names, style bodies and script code trip
-// the engine's gibberish and entropy heuristics without carrying instructions.
+// attribute values and comments. Tag names, style bodies, script code and
+// base64 data: URLs trip the engine's gibberish and entropy heuristics without
+// carrying instructions.
 func htmlScanCorpus(markup string) string {
 	z := html.NewTokenizer(strings.NewReader(markup))
 	var sb strings.Builder
@@ -94,31 +95,40 @@ func htmlScanCorpus(markup string) string {
 				if string(key) == "type" {
 					scriptType = string(val)
 				}
-				appendLine(string(val))
+				if !isBase64DataURL(val) {
+					appendLine(string(val))
+				}
 			}
-			skipText = hasExecutableBody(string(name), scriptType)
+			skipText = hasBrowserConsumedBody(string(name), scriptType)
 		case html.EndTagToken:
 			skipText = false
 		}
 	}
 }
 
-// A script whose type is not JavaScript is a data block the browser never runs,
+// A base64 data: URL is opaque bytes; a plain one is readable text and stays in.
+func isBase64DataURL(val []byte) bool {
+	header, _, ok := strings.Cut(strings.ToLower(string(val)), ",")
+	return ok && strings.HasPrefix(header, "data:") && strings.HasSuffix(header, ";base64")
+}
+
+// A script whose type the browser neither runs nor consumes is a data block,
 // so its body is prose or JSON a reader of /html sees like any other text.
-func hasExecutableBody(element, scriptType string) bool {
+func hasBrowserConsumedBody(element, scriptType string) bool {
 	switch element {
 	case "style":
 		return true
 	case "script":
-		return isJavaScriptType(scriptType)
+		return isBrowserConsumedScriptType(scriptType)
 	}
 	return false
 }
 
-func isJavaScriptType(mime string) bool {
+func isBrowserConsumedScriptType(mime string) bool {
 	mime, _, _ = strings.Cut(strings.ToLower(strings.TrimSpace(mime)), ";")
 	mime = strings.TrimSpace(mime)
-	if mime == "" || mime == "module" {
+	switch mime {
+	case "", "module", "importmap", "speculationrules":
 		return true
 	}
 	_, subtype, ok := strings.Cut(mime, "/")
