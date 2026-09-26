@@ -58,7 +58,7 @@ pt_ok snap --interactive --compact=false
 TARGET_REF=$(find_ref_by_role_and_name "button" "Proceed" "$PT_OUT")
 if assert_ref_found "$TARGET_REF" "occluded target ref"; then
   pt click "$TARGET_REF"
-  assert_exit_code 1 "plain cli click fails on occlusion"
+  assert_exit_code 2 "plain cli click fails on occlusion with the runtime code"
   if printf '%s\n%s\n' "$PT_OUT" "$PT_ERR" | grep -q "element is occluded"; then
     pass_assert "plain cli click surfaces occlusion"
   else

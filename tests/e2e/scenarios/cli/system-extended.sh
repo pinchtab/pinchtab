@@ -8,7 +8,7 @@ source "${GROUP_DIR}/../../helpers/cli.sh"
 start_test "pinchtab transport failure exits non-zero"
 
 with_server "http://127.0.0.1:1" pt health
-assert_exit_code 1 "connection failure is reported to automation"
+assert_exit_code 2 "connection failure exits 2, the runtime code"
 
 end_test
 
@@ -16,12 +16,26 @@ end_test
 start_test "pinchtab 403 policy denial exits non-zero"
 
 pt network route "*.png" --abort
-assert_exit_code 1 "403 policy denial is reported to automation"
+assert_exit_code 2 "403 policy denial exits 2, the runtime code"
 if echo "$PT_ERR" | grep -q "Error 403"; then
   pass_assert "policy denial reports HTTP 403"
 else
   fail_assert "policy denial reports HTTP 403"
 fi
+
+end_test
+
+# ─────────────────────────────────────────────────────────────────
+start_test "pinchtab element misses and element-state refusals exit 3"
+
+pt nav "${FIXTURES_URL}/form.html"
+assert_cli_ok "open form"
+pt click "#does-not-exist"
+assert_exit_code 3 "click on a selector that matches nothing exits 3"
+pt fill "#terms" "x"
+assert_exit_code 3 "fill on a checkbox (not_fillable) exits 3"
+pt fill "#username" "ok"
+assert_exit_code 0 "fill on a text input still exits 0"
 
 end_test
 
