@@ -39,6 +39,7 @@ type Handlers struct {
 	Version         string
 	clipboard       clipboardStore
 	credentialStore *credentialStore
+	intentNamesakes intentNamesakes
 
 	// emptyPointerPolicy controls behavior when an identified caller omits
 	// tabId and has no stored scoped current tab. See EmptyPointerPolicy.

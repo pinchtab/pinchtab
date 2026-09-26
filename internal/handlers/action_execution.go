@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pinchtab/pinchtab/internal/activity"
@@ -155,19 +156,22 @@ func (h *Handlers) cacheActionIntent(tabID string, req bridge.ActionRequest) {
 	if h.Recovery == nil || req.Ref == "" {
 		return
 	}
-	// Don't overwrite an existing entry that has a real Query (from /find)
-	// with a descriptor-only entry.
-	if existing, ok := h.Recovery.IntentCache.Lookup(tabID, req.Ref); ok && existing.Query != "" {
-		return
-	}
 	desc := semantic.ElementDescriptor{Ref: req.Ref}
+	namesakes := 0
 	if cache := h.Bridge.GetRefCache(tabID); cache != nil {
 		for i := range cache.Nodes {
 			if cache.Nodes[i].Ref == req.Ref {
 				desc = descriptorFromNode(cache.Nodes[i])
+				namesakes = countNamesakes(cache.Nodes, cache.Nodes[i])
 				break
 			}
 		}
+	}
+	h.intentNamesakes.record(tabID, req.Ref, namesakes)
+	// Don't overwrite an existing entry that has a real Query (from /find)
+	// with a descriptor-only entry.
+	if existing, ok := h.Recovery.IntentCache.Lookup(tabID, req.Ref); ok && existing.Query != "" {
+		return
 	}
 	h.Recovery.RecordIntent(tabID, req.Ref, recovery.IntentEntry{
 		Descriptor: desc,
@@ -217,17 +221,61 @@ func (h *Handlers) recoveredNodeSubmits(ctx context.Context, req bridge.ActionRe
 	return submits
 }
 
-// RecoveredNameMismatchError refuses a state-changing action at a node recovery matched
-// under a different accessible name: a similarity score cannot tell "Btn" rerendered from
-// "Delete account" beside it, and a click at the wrong one cannot be taken back.
-type RecoveredNameMismatchError struct {
-	OriginalRef   string
-	OriginalName  string
-	CandidateRef  string
-	CandidateName string
+func countNamesakes(nodes []bridge.A11yNode, of bridge.A11yNode) int {
+	name := normalizedAccessibleName(of.Name)
+	count := 0
+	for _, node := range nodes {
+		if node.Role == of.Role && normalizedAccessibleName(node.Name) == name {
+			count++
+		}
+	}
+	return count
 }
 
-func (e *RecoveredNameMismatchError) Error() string {
+type intentNamesakes struct {
+	mu     sync.Mutex
+	counts map[[2]string]int
+}
+
+func (n *intentNamesakes) record(tabID, ref string, count int) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	key := [2]string{tabID, ref}
+	if count <= 1 {
+		delete(n.counts, key)
+		return
+	}
+	if n.counts == nil {
+		n.counts = map[[2]string]int{}
+	}
+	n.counts[key] = count
+}
+
+func (n *intentNamesakes) of(tabID, ref string) int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.counts[[2]string{tabID, ref}]
+}
+
+// UnsafeRecoveryError refuses a state-changing action at a node recovery matched but
+// cannot vouch for: a similarity score cannot tell "Btn" rerendered from "Delete account"
+// beside it, nor which of two "Delete" rows the gone ref meant, and a click at the wrong
+// one cannot be taken back.
+type UnsafeRecoveryError struct {
+	OriginalRef       string
+	OriginalName      string
+	OriginalNamesakes int
+	CandidateRef      string
+	CandidateName     string
+}
+
+func (e *UnsafeRecoveryError) Ambiguous() bool { return e.OriginalNamesakes > 1 }
+
+func (e *UnsafeRecoveryError) Error() string {
+	if e.Ambiguous() {
+		return fmt.Sprintf("ref %s (%q) is gone and the target was ambiguous: %d elements carried that name, so recovery cannot tell which one was meant; nothing was dispatched: %s and use the fresh ref",
+			e.OriginalRef, e.OriginalName, e.OriginalNamesakes, takeASnapshotFirst)
+	}
 	return fmt.Sprintf("ref %s (%q) is gone and recovery matched %s (%q), a different element; nothing was dispatched: %s and use the fresh ref",
 		e.OriginalRef, e.OriginalName, e.CandidateRef, e.CandidateName, takeASnapshotFirst)
 }
@@ -244,20 +292,22 @@ var nameGuardedActionKinds = map[string]bool{
 	bridge.ActionDrag:        true,
 }
 
-func (h *Handlers) refuseRecoveredNameMismatch(tabID string, req bridge.ActionRequest, nodeID int64) error {
+func (h *Handlers) refuseUnsafeRecovery(tabID string, req bridge.ActionRequest, nodeID int64) error {
 	if !nameGuardedActionKinds[bridge.CanonicalActionKind(req.Kind)] {
 		return nil
 	}
 	intent, _ := h.Recovery.IntentCache.Lookup(tabID, req.Ref)
 	candidate := h.cachedNodeByBackendID(tabID, nodeID)
-	if normalizedAccessibleName(candidate.Name) == normalizedAccessibleName(intent.Descriptor.Name) {
+	namesakes := h.intentNamesakes.of(tabID, req.Ref)
+	if namesakes <= 1 && normalizedAccessibleName(candidate.Name) == normalizedAccessibleName(intent.Descriptor.Name) {
 		return nil
 	}
-	return &RecoveredNameMismatchError{
-		OriginalRef:   req.Ref,
-		OriginalName:  intent.Descriptor.Name,
-		CandidateRef:  candidate.Ref,
-		CandidateName: candidate.Name,
+	return &UnsafeRecoveryError{
+		OriginalRef:       req.Ref,
+		OriginalName:      intent.Descriptor.Name,
+		OriginalNamesakes: namesakes,
+		CandidateRef:      candidate.Ref,
+		CandidateName:     candidate.Name,
 	}
 }
 
@@ -302,7 +352,7 @@ func (h *Handlers) executeActionResilient(ctx context.Context, req *bridge.Actio
 			ctx, resolvedTabID, req.Ref, req.Kind,
 			func(c context.Context, _ string, nodeID int64) (map[string]any, error) {
 				req.NodeID = nodeID
-				if err := h.refuseRecoveredNameMismatch(resolvedTabID, *req, nodeID); err != nil {
+				if err := h.refuseUnsafeRecovery(resolvedTabID, *req, nodeID); err != nil {
 					return nil, err
 				}
 				// The caller did not declare a submit, but whether a click submits a form
@@ -324,7 +374,7 @@ func (h *Handlers) executeActionResilient(ctx context.Context, req *bridge.Actio
 			// Nothing was dispatched, so there is no recovery record to publish: the
 			// refusal happened before the match was used for anything. Absence cannot be
 			// misread, where a block reading recovered:true would suggest a click landed.
-			if errors.Is(recErr, ErrStaleSubmitTarget) || errors.As(recErr, new(*RecoveredNameMismatchError)) {
+			if errors.Is(recErr, ErrStaleSubmitTarget) || errors.As(recErr, new(*UnsafeRecoveryError)) {
 				return nil, "", nil, recErr
 			}
 			return nil, "", &rr, refNotFound(req.Ref)
@@ -359,7 +409,7 @@ func (h *Handlers) executeActionResilient(ctx context.Context, req *bridge.Actio
 			recovery.ClassifyFailure(err),
 			func(c context.Context, _ string, nodeID int64) (map[string]any, error) {
 				req.NodeID = nodeID
-				if err := h.refuseRecoveredNameMismatch(resolvedTabID, *req, nodeID); err != nil {
+				if err := h.refuseUnsafeRecovery(resolvedTabID, *req, nodeID); err != nil {
 					return nil, err
 				}
 				if secErr := h.refreshActionSecondaryTargets(c, resolvedTabID, req); secErr != nil {
@@ -373,7 +423,7 @@ func (h *Handlers) executeActionResilient(ctx context.Context, req *bridge.Actio
 		switch {
 		case recErr == nil:
 			result, err = recRes, nil
-		case errors.As(recErr, new(*RecoveredNameMismatchError)):
+		case errors.As(recErr, new(*UnsafeRecoveryError)):
 			return nil, backend, nil, recErr
 		}
 	}

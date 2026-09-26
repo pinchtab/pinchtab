@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,12 +13,16 @@ import (
 	"github.com/pinchtab/pinchtab/internal/bridge"
 	"github.com/pinchtab/pinchtab/internal/config"
 	"github.com/pinchtab/pinchtab/internal/testbrowser"
-	"github.com/pinchtab/semantic"
-	"github.com/pinchtab/semantic/recovery"
 )
 
 const accountPage = `<button id="btn" onclick="window.fired.push('Btn')">Btn</button>
 <button id="delete" onclick="window.fired.push('Delete account')">Delete account</button>
+<script>window.fired = [];</script>`
+
+const invoicePage = `<ul>
+<li id="invoice-1">Invoice 1 <button onclick="window.fired.push('Invoice 1')">Delete</button></li>
+<li id="invoice-2">Invoice 2 <button onclick="window.fired.push('Invoice 2')">Delete</button></li>
+</ul>
 <script>window.fired = [];</script>`
 
 type staleRefFixture struct {
@@ -29,17 +34,21 @@ type staleRefFixture struct {
 }
 
 func newStaleRefFixture(t *testing.T) staleRefFixture {
+	return newStaleRefFixtureOn(t, accountPage, "Btn")
+}
+
+func newStaleRefFixtureOn(t *testing.T, page, name string) staleRefFixture {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
-		_, _ = w.Write([]byte(accountPage))
+		_, _ = w.Write([]byte(page))
 	}))
 	t.Cleanup(srv.Close)
 
 	ctx := testbrowser.Context(t)
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	t.Cleanup(cancel)
-	if err := chromedp.Run(ctx, chromedp.Navigate(srv.URL), chromedp.WaitVisible("#btn", chromedp.ByID)); err != nil {
+	if err := chromedp.Run(ctx, chromedp.Navigate(srv.URL), chromedp.WaitVisible("button", chromedp.ByQuery)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -53,18 +62,16 @@ func newStaleRefFixture(t *testing.T) staleRefFixture {
 	f := staleRefFixture{h: h, ctx: ctx, tabID: tabID}
 	cache := h.Bridge.GetRefCache(tabID)
 	for _, node := range cache.Nodes {
-		if node.Role == "button" && node.Name == "Btn" {
+		if node.Role == "button" && node.Name == name {
 			target, _ := cache.Lookup(node.Ref)
 			f.ref, f.node = node.Ref, target.BackendNodeID
+			break
 		}
 	}
 	if f.ref == "" {
-		t.Fatal("the snapshot has no Btn button to go stale")
+		t.Fatalf("the snapshot has no %s button to go stale", name)
 	}
-	h.Recovery.RecordIntent(tabID, f.ref, recovery.IntentEntry{
-		Descriptor: semantic.ElementDescriptor{Ref: f.ref, Role: "button", Name: "Btn"},
-		CachedAt:   time.Now(),
-	})
+	h.cacheActionIntent(tabID, bridge.ActionRequest{Kind: bridge.ActionClick, Ref: f.ref})
 	return f
 }
 
@@ -86,7 +93,7 @@ func (f staleRefFixture) fired(t *testing.T) []string {
 
 func (f staleRefFixture) assertRefusedWithoutDispatch(t *testing.T, err error) {
 	t.Helper()
-	var mismatch *RecoveredNameMismatchError
+	var mismatch *UnsafeRecoveryError
 	if !errors.As(err, &mismatch) {
 		t.Fatalf("error = %v, want the recovered-name refusal", err)
 	}
@@ -145,4 +152,43 @@ func TestAMissingRefIsRecoveredOntoTheSameNameUnderANewID(t *testing.T) {
 	if fired := f.fired(t); len(fired) != 1 || fired[0] != "Btn" {
 		t.Errorf("fired = %v, want the rerendered Btn only", fired)
 	}
+}
+
+func (f staleRefFixture) assertRefusedAsAmbiguous(t *testing.T, err error) {
+	t.Helper()
+	var unsafe *UnsafeRecoveryError
+	if !errors.As(err, &unsafe) || !unsafe.Ambiguous() {
+		t.Fatalf("error = %v, want the ambiguous-target refusal", err)
+	}
+	if unsafe.OriginalRef != f.ref || !strings.Contains(err.Error(), "ambiguous") {
+		t.Errorf("refusal %q does not name %s as ambiguous", err, f.ref)
+	}
+	if fired := f.fired(t); len(fired) != 0 {
+		t.Errorf("handlers fired %v on a refused recovery", fired)
+	}
+	reply := f.h.classifyActionError(err, bridge.ActionRequest{Kind: bridge.ActionClick, Ref: f.ref}, f.tabID, nil, false)
+	if reply.status != http.StatusConflict || reply.code != "element_replaced" || reply.details["originalRef"] != f.ref {
+		t.Errorf("reply = %d %s %v, want 409 element_replaced naming %s", reply.status, reply.code, reply.details, f.ref)
+	}
+}
+
+func TestAMissingRefWhoseNameRepeatedIsNotRecoveredOntoANamesake(t *testing.T) {
+	f := newStaleRefFixtureOn(t, invoicePage, "Delete")
+	f.run(t, `document.getElementById('invoice-1').remove()`)
+
+	_, _, rr, err := f.h.executeActionResilient(f.ctx, &bridge.ActionRequest{Kind: bridge.ActionClick, Ref: f.ref}, f.h.Config, f.tabID, true)
+
+	f.assertRefusedAsAmbiguous(t, err)
+	if rr != nil {
+		t.Errorf("a recovery block was published for a refused recovery: %+v", rr)
+	}
+}
+
+func TestAFailedActionWhoseNameRepeatedIsNotHealedOntoANamesake(t *testing.T) {
+	f := newStaleRefFixtureOn(t, invoicePage, "Delete")
+	f.run(t, `document.getElementById('invoice-1').remove()`)
+
+	_, _, _, err := f.h.executeActionResilient(f.ctx, &bridge.ActionRequest{Kind: bridge.ActionClick, Ref: f.ref, NodeID: f.node}, f.h.Config, f.tabID, false)
+
+	f.assertRefusedAsAmbiguous(t, err)
 }
