@@ -910,6 +910,14 @@ fulfill `body`, `contentType` and `status`, plus optional `resourceType` and `me
 takes `pattern` in the query or body and removes every rule when it is omitted; `GET` lists the
 tab's rules.
 
+A fulfill never forges a response for a host in `security.allowedDomains` (or for a `data:`,
+`javascript:`, `file:`, `blob:`, `ftp:`, `chrome:`, `chrome-extension:` or `about:` URL): those are
+the origins the operator marked as trusted, and a forged body would run in their security context
+with their cookies and storage. A matching request goes to the real server instead, and the rule's
+`forgeryBlocked` in `GET` counts those refusals and names the policy. A fulfill whose pattern
+spells out such a host literally (e.g. `http://127.0.0.1:8765/api/*`) is refused at install with
+403 `fulfill_forgery_refused`. To mock a local dev server, leave its host out of `allowedDomains`.
+
 Dialog body fields:
 
 - `action`: `accept` or `dismiss`

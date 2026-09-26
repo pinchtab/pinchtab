@@ -123,6 +123,11 @@ func describeRouteRule(rule map[string]any) string {
 	if body, ok := rule["body"].(string); ok && body != "" {
 		line += fmt.Sprintf(" body=%d bytes", len(body))
 	}
+	if blocked, ok := rule["forgeryBlocked"].(map[string]any); ok {
+		if count, _ := blocked["count"].(float64); count > 0 {
+			line += fmt.Sprintf(" forgeryBlocked=%d (%v)", int(count), blocked["reason"])
+		}
+	}
 	return line
 }
 

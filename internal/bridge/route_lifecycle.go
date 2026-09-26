@@ -134,7 +134,12 @@ func (rm *RouteManager) AddRule(ctx context.Context, tabID string, rule RouteRul
 	if rule.ContentType != "" && !IsFulfillContentTypeAllowed(rule.ContentType) {
 		return fmt.Errorf("contentType %q is not on the fulfill safe-list (or contains control chars)", rule.ContentType)
 	}
+	rule.ForgeryBlocked = nil
 	if rule.Action == RouteActionFulfill {
+		if reason := rm.patternFulfillRefusal(rule.Pattern); reason != "" {
+			return fmt.Errorf("%w: %s", ErrFulfillForgeryRefused, reason)
+		}
+		rule.ForgeryBlocked = &ForgeryBlocked{}
 		if rule.Status == 0 {
 			rule.Status = 200
 		}
@@ -380,5 +385,27 @@ func (rm *RouteManager) List(tabID string) []RouteRule {
 	}
 	out := make([]RouteRule, len(state.rules))
 	copy(out, state.rules)
+	for i, r := range out {
+		if r.ForgeryBlocked != nil {
+			blocked := *r.ForgeryBlocked
+			out[i].ForgeryBlocked = &blocked
+		}
+	}
 	return out
+}
+
+func (rm *RouteManager) recordForgeryBlocked(tabID, pattern, reason string) {
+	rm.mu.Lock()
+	defer rm.mu.Unlock()
+	state := rm.perTab[tabID]
+	if state == nil {
+		return
+	}
+	for _, r := range state.rules {
+		if r.Pattern == pattern && r.ForgeryBlocked != nil {
+			r.ForgeryBlocked.Count++
+			r.ForgeryBlocked.Reason = reason
+			return
+		}
+	}
 }

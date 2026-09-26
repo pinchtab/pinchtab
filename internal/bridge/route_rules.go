@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"errors"
 	"net/url"
 	"regexp"
 	"strings"
@@ -170,7 +171,23 @@ type RouteRule struct {
 	// and read-only thereafter so the listener doesn't recompile per event.
 	// Unexported so encoding/json skips it on the way out of /network/route.
 	compiled *regexp.Regexp
+
+	ForgeryBlocked *ForgeryBlocked `json:"forgeryBlocked,omitempty"`
 }
+
+// ForgeryBlocked counts the requests a fulfill rule matched but was refused to
+// forge, with the policy that refused the latest one.
+type ForgeryBlocked struct {
+	Count  int    `json:"count"`
+	Reason string `json:"reason,omitempty"`
+}
+
+const (
+	forgeryRefusedScheme      = "response forgery is never permitted for this URL scheme"
+	forgeryRefusedAllowlisted = "response forgery is not permitted on hosts listed in security.allowedDomains"
+)
+
+var ErrFulfillForgeryRefused = errors.New("fulfill refused")
 
 // forbiddenFulfillSchemes lists URL schemes where fulfill must always be
 // rejected regardless of the host allowlist. data:/javascript: are inline
@@ -190,19 +207,18 @@ var forbiddenFulfillSchemes = map[string]struct{}{
 	"about":            {},
 }
 
-// fulfillForgeryPermittedFor reports whether forging a response (action
-// fulfill) is permitted for rawURL. The name is deliberate: this is a
-// permission check on RESPONSE FORGERY, not a generic "is this URL allowed"
-// query, and it inverts the host-allowlist on purpose.
+// fulfillForgeryRefusal names the policy that forbids forging a response
+// (action fulfill) for rawURL, or returns "" when forgery is permitted. It
+// inverts the host allowlist on purpose.
 //
 // Policy:
 //
 //  1. Special-scheme URLs (data:, javascript:, file:, blob:, ftp:, chrome:,
-//     chrome-extension:, about:) are ALWAYS denied — fulfilling those either
+//     chrome-extension:, about:) are ALWAYS refused — fulfilling those either
 //     makes no sense or escapes the web origin model in surprising ways.
 //  2. With no allowlist configured (nil accessor or empty list) the policy
 //     is inactive and forgery is permitted on all normal-scheme URLs.
-//  3. Otherwise: forgery is BLOCKED on hosts listed in security.allowedDomains
+//  3. Otherwise: forgery is REFUSED on hosts listed in security.allowedDomains
 //     and PERMITTED on all other hosts. Rationale: allowedDomains marks the
 //     sensitive surfaces the operator has authorized the agent to interact
 //     with (banking, email, internal SaaS) — exactly the origins where
@@ -211,22 +227,32 @@ var forbiddenFulfillSchemes = map[string]struct{}{
 //     cookies, localStorage, and DOM. Unlisted hosts are the typical mocking
 //     targets (third-party APIs, CDNs, analytics endpoints) where response
 //     forgery is a normal test/dev tool.
-//
-// Yes, this is intentionally the opposite of "is the host allowlisted." If
-// you find yourself reading `!security.HostAllowed(...)` and reaching for the
-// `!`, that is the policy.
-func (rm *RouteManager) fulfillForgeryPermittedFor(rawURL string) bool {
+func (rm *RouteManager) fulfillForgeryRefusal(rawURL string) string {
 	if isForbiddenFulfillScheme(rawURL) {
-		return false
+		return forgeryRefusedScheme
 	}
 	if rm.allowedDomainsFn == nil {
-		return true
+		return ""
 	}
 	allow := rm.allowedDomainsFn()
-	if len(allow) == 0 {
-		return true
+	if len(allow) == 0 || !security.HostAllowed(rawURL, allow) {
+		return ""
 	}
-	return !security.HostAllowed(rawURL, allow)
+	return forgeryRefusedAllowlisted
+}
+
+// patternFulfillRefusal refuses a fulfill rule up front when its pattern
+// spells out a scheme and host literally and the policy forbids forging for
+// that URL, since such a rule could never fire.
+func (rm *RouteManager) patternFulfillRefusal(pattern string) string {
+	parsed, err := url.Parse(pattern)
+	if err != nil || parsed.Scheme == "" || strings.ContainsAny(parsed.Scheme+parsed.Host, "*?") {
+		return ""
+	}
+	if parsed.Host == "" && !isForbiddenFulfillScheme(pattern) {
+		return ""
+	}
+	return rm.fulfillForgeryRefusal(pattern)
 }
 
 // isForbiddenFulfillScheme reports whether rawURL uses a scheme where

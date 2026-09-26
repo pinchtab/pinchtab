@@ -216,7 +216,7 @@ func TestRouteManager_Match_ResourceTypeFilter(t *testing.T) {
 
 func TestRouteManager_FulfillAllowedFor_NoAccessor(t *testing.T) {
 	rm := NewRouteManager(nil)
-	if !rm.fulfillForgeryPermittedFor("https://anything.test/") {
+	if rm.fulfillForgeryRefusal("https://anything.test/") != "" {
 		t.Error("nil accessor should allow fulfill on any URL")
 	}
 }
@@ -228,7 +228,7 @@ func TestRouteManager_FulfillAllowedFor_BlockedOnAllowlistedHost(t *testing.T) {
 	allow := []string{"api.example.com"}
 	rm := NewRouteManager(func() []string { return allow })
 
-	if rm.fulfillForgeryPermittedFor("https://api.example.com/users") {
+	if rm.fulfillForgeryRefusal("https://api.example.com/users") == "" {
 		t.Error("allowlisted host should BLOCK fulfill (response forgery on sensitive surface)")
 	}
 }
@@ -237,7 +237,7 @@ func TestRouteManager_FulfillAllowedFor_AllowedOnUnlistedHost(t *testing.T) {
 	allow := []string{"api.example.com"}
 	rm := NewRouteManager(func() []string { return allow })
 
-	if !rm.fulfillForgeryPermittedFor("https://cdn.unrelated.test/asset") {
+	if rm.fulfillForgeryRefusal("https://cdn.unrelated.test/asset") != "" {
 		t.Error("unlisted host should ALLOW fulfill (typical mock target)")
 	}
 }
@@ -246,21 +246,21 @@ func TestRouteManager_FulfillAllowedFor_WildcardSubdomain(t *testing.T) {
 	allow := []string{"*.example.com"}
 	rm := NewRouteManager(func() []string { return allow })
 
-	if rm.fulfillForgeryPermittedFor("https://api.example.com/x") {
+	if rm.fulfillForgeryRefusal("https://api.example.com/x") == "" {
 		t.Error("wildcard match means in-allowlist → fulfill blocked")
 	}
-	if !rm.fulfillForgeryPermittedFor("https://example.com/x") {
+	if rm.fulfillForgeryRefusal("https://example.com/x") != "" {
 		t.Error("apex example.com is NOT covered by *.example.com → fulfill allowed")
 	}
 }
 
 func TestRouteManager_FulfillAllowedFor_EmptyAllowlistMeansNoEnforcement(t *testing.T) {
 	rm := NewRouteManager(func() []string { return nil })
-	if !rm.fulfillForgeryPermittedFor("https://anything.test/") {
+	if rm.fulfillForgeryRefusal("https://anything.test/") != "" {
 		t.Error("empty allowlist should mean no enforcement → fulfill allowed")
 	}
 	rm2 := NewRouteManager(func() []string { return []string{} })
-	if !rm2.fulfillForgeryPermittedFor("https://anything.test/") {
+	if rm2.fulfillForgeryRefusal("https://anything.test/") != "" {
 		t.Error("zero-length allowlist should mean no enforcement → fulfill allowed")
 	}
 }
@@ -392,7 +392,7 @@ func TestRouteManager_FulfillAllowedFor_GlobalWildcardBlocksAll(t *testing.T) {
 		"http://random-blog.test/post",
 		"https://internal.corp/admin",
 	} {
-		if rm.fulfillForgeryPermittedFor(u) {
+		if rm.fulfillForgeryRefusal(u) == "" {
 			t.Errorf("with allowedDomains=['*'] every host should block fulfill (got allowed for %s)", u)
 		}
 	}
@@ -422,7 +422,7 @@ func TestRouteManager_FulfillForgeryPermittedFor_ForbiddenSchemesDenied(t *testi
 			"about:blank",
 			"about:srcdoc",
 		} {
-			if rm.fulfillForgeryPermittedFor(u) {
+			if rm.fulfillForgeryRefusal(u) == "" {
 				t.Errorf("forbidden-scheme URL %q must reject fulfill regardless of allowlist", u)
 			}
 		}
@@ -433,7 +433,7 @@ func TestRouteManager_FulfillForgeryPermittedFor_ForbiddenSchemesDenied(t *testi
 // path never operates on inputs we can't reason about.
 func TestRouteManager_FulfillForgeryPermittedFor_UnparseableURLDenied(t *testing.T) {
 	rm := NewRouteManager(nil)
-	if rm.fulfillForgeryPermittedFor("ht!tp://[invalid") {
+	if rm.fulfillForgeryRefusal("ht!tp://[invalid") == "" {
 		t.Error("unparseable URL must reject fulfill")
 	}
 }
@@ -788,5 +788,50 @@ func TestRouteManager_FailedEnableRollsBackSuppression(t *testing.T) {
 	}
 	if len(calls) != 2 || calls[0] != "tab1=true" || calls[1] != "tab1=false" {
 		t.Fatalf("expected suppress-then-rollback, got %v", calls)
+	}
+}
+
+func TestRouteManager_RefusedFulfillSurfacesInList(t *testing.T) {
+	rm := NewRouteManager(func() []string { return []string{"127.0.0.1"} })
+	rm.perTab["tab1"] = &tabRouteState{rules: []RouteRule{
+		{Pattern: "*/api/*", Action: RouteActionFulfill, ForgeryBlocked: &ForgeryBlocked{}},
+		{Pattern: "*.png", Action: RouteActionAbort},
+	}}
+
+	reason := rm.fulfillForgeryRefusal("http://127.0.0.1:8765/api/x")
+	if reason != forgeryRefusedAllowlisted {
+		t.Fatalf("refusal = %q, want the allowlist policy", reason)
+	}
+	rm.recordForgeryBlocked("tab1", "*/api/*", reason)
+	rm.recordForgeryBlocked("tab1", "*/api/*", reason)
+
+	rules := rm.List("tab1")
+	if got := rules[0].ForgeryBlocked; got == nil || got.Count != 2 || got.Reason != forgeryRefusedAllowlisted {
+		t.Fatalf("forgeryBlocked = %+v, want count 2 with the allowlist reason", got)
+	}
+	if rules[1].ForgeryBlocked != nil {
+		t.Fatalf("an abort rule carries forgeryBlocked %+v", rules[1].ForgeryBlocked)
+	}
+	rules[0].ForgeryBlocked.Count = 99
+	if rm.List("tab1")[0].ForgeryBlocked.Count != 2 {
+		t.Fatal("List handed out the live counter")
+	}
+}
+
+func TestRouteManager_AddRule_RefusesFulfillOnALiteralProtectedURL(t *testing.T) {
+	rm := NewRouteManager(func() []string { return []string{"127.0.0.1"} })
+	for _, pattern := range []string{"http://127.0.0.1:8765/api/*", "http://127.0.0.1/x", "javascript:alert(1)"} {
+		err := rm.AddRule(context.Background(), "tab1", RouteRule{Pattern: pattern, Action: RouteActionFulfill, Body: "{}"})
+		if !errors.Is(err, ErrFulfillForgeryRefused) {
+			t.Errorf("AddRule(%q) = %v, want ErrFulfillForgeryRefused", pattern, err)
+		}
+	}
+	for _, pattern := range []string{"*/api/*", "http://*.test/x", "https://cdn.unrelated.test/x", "127.0.0.1:8765/api"} {
+		if reason := rm.patternFulfillRefusal(pattern); reason != "" {
+			t.Errorf("pattern %q refused up front (%s); it does not name a protected URL literally", pattern, reason)
+		}
+	}
+	if len(rm.List("tab1")) != 0 {
+		t.Fatal("a refused rule was stored")
 	}
 }

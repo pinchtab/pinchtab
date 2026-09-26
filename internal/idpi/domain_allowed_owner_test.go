@@ -124,7 +124,7 @@ func TestTheShieldScanIsCalledOnlyWhereItAnswersItsOwnQuestion(t *testing.T) {
 // alone: security.attach.allowHosts (internal/bridge/runtime/cdp_url.go), whose only
 // purpose is to permit remote CDP attach — it has no restricting role, so "*" there
 // is unambiguous and documented as a full override — and RouteManager's
-// fulfillForgeryPermittedFor, which reads the allowlist to RESTRICT forgery and
+// fulfillForgeryRefusal, which reads the allowlist to RESTRICT forgery and
 // grants no internal-address access at all.
 func TestABareWildcardGrantsNoExplicitAllowance(t *testing.T) {
 	const privateTarget = "https://10.0.0.5/x"

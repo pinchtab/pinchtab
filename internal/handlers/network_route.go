@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -32,6 +33,7 @@ type routeRuleRequest struct {
 //
 // @Response 200 application/json {ok, rules}
 // @Response 400 application/json Validation error
+// @Response 403 application/json fulfill_forgery_refused: the pattern names a host or scheme the forgery policy protects
 // @Response 404 application/json Tab not found
 func (h *Handlers) HandleNetworkRoute(w http.ResponseWriter, r *http.Request) {
 	h.handleNetworkRouteFor(w, r, r.URL.Query().Get("tabId"))
@@ -166,6 +168,10 @@ func (h *Handlers) handleNetworkRouteFor(w http.ResponseWriter, r *http.Request,
 		Method:       req.Method,
 	}
 	if err := h.Bridge.AddRouteRule(resolvedID, rule); err != nil {
+		if errors.Is(err, bridge.ErrFulfillForgeryRefused) {
+			httpx.ErrorCode(w, 403, "fulfill_forgery_refused", err.Error(), false, nil)
+			return
+		}
 		httpx.Error(w, 400, err)
 		return
 	}

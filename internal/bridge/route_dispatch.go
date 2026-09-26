@@ -136,12 +136,9 @@ func (rm *RouteManager) dispatch(listenCtx context.Context, tabID string, e *fet
 			slog.Debug("fetch.failRequest failed", "tabId", tabID, "url", e.Request.URL, "err", err)
 		}
 	case RouteActionFulfill:
-		if !rm.fulfillForgeryPermittedFor(e.Request.URL) {
-			slog.Warn("route fulfill blocked: response forgery not permitted (allowlisted host or forbidden scheme)",
-				"tabId", tabID,
-				"url", e.Request.URL,
-				"pattern", rule.Pattern,
-			)
+		if reason := rm.fulfillForgeryRefusal(e.Request.URL); reason != "" {
+			rm.recordForgeryBlocked(tabID, rule.Pattern, reason)
+			slog.Warn("route fulfill blocked", "reason", reason, "tabId", tabID, "url", e.Request.URL, "pattern", rule.Pattern)
 			if err := fetch.ContinueRequest(e.RequestID).Do(executor); err != nil {
 				slog.Debug("fetch.continueRequest (fulfill fallthrough) failed", "tabId", tabID, "url", e.Request.URL, "err", err)
 			}
