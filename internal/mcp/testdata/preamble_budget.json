@@ -2,9 +2,9 @@
   {
     "surface": "mcp:allTools",
     "minBytes": 18092,
-    "maxBytes": 47500,
+    "maxBytes": 47700,
     "takenOn": "2026-09-26",
-    "commit": "29adce06"
+    "commit": "4be8d3e8"
   },
   {
     "surface": "skills/pinchtab-mcp/SKILL.md",

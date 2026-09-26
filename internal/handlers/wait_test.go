@@ -539,6 +539,10 @@ func TestMatchURLPattern(t *testing.T) {
 		{"**/dashboard", "http://app.example.com/x/dashboard", true},
 		{"http://127.0.0.1:8998/page2.html", "http://127.0.0.1:8998/page1.html", false},
 		{"*page2.html", "http://127.0.0.1:8998/page3.html", false},
+		{"**/dashboard", "http://127.0.0.1:8765/p.html?next=/dashboard", false},
+		{"**/dashboard", "https://h/dashboard", true},
+		{"**/p", "http://127.0.0.1:8765/p.html", false},
+		{"127.0.0.1", "http://127.0.0.1:8765/p.html", false},
 	}
 	for _, c := range cases {
 		if got := matchURLPattern(c.pattern, c.url); got != c.want {

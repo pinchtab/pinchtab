@@ -177,7 +177,7 @@ Notes:
 ## Wait for page state
 
 ```bash
-# CLI: pinchtab wait 'text:Done' / pinchtab wait --url '**/dashboard'
+# CLI: pinchtab wait 'text:Done' / pinchtab wait --url '**/dashboard' (the glob must match the URL's end)
 curl -X POST /wait -H 'Content-Type: application/json' \
   -d '{"selector":"text:Done","timeout":15000}'
 

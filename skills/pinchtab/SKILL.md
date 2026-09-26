@@ -232,7 +232,7 @@ Use for async DOM settling (spinners, toasts, XHR).
 ```bash
 pinchtab wait <selector>                            # default: visible; --state hidden to wait for disappear
 pinchtab wait --text "..." | --not-text "..."       # text appear / disappear (polls document.body.innerText)
-pinchtab wait --url "**/dashboard"                  # glob: **, *, ?
+pinchtab wait --url "**/dashboard"  # glob **,*,?; must match the URL's end
 pinchtab wait --load ready-state|content-loaded|network-idle
 pinchtab wait --fn "window.dataReady === true"      # requires security.allowEvaluate: true (else 403 evaluate_disabled)
 pinchtab wait 500                                   # fixed ms delay (last resort, max 30000ms)

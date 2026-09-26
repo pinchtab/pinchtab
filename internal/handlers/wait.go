@@ -371,18 +371,23 @@ func (h *Handlers) probeWaitSelector(ctx context.Context, js string) (bool, erro
 	return probe.Matched, nil
 }
 
+// The glob must match through the end of the URL, and neither wildcard crosses
+// into the query or fragment: "**/dashboard" is a page, so a login page carrying
+// ?next=/dashboard must keep the caller waiting. A pattern may still start
+// anywhere before the query, which is what keeps "*page2.html" matching a full URL.
 func matchURLPattern(pattern, url string) bool {
 	var b strings.Builder
+	b.WriteString("^[^?#]*")
 	for i := 0; i < len(pattern); i++ {
 		c := pattern[i]
 		switch c {
 		case '*':
 			if i+1 < len(pattern) && pattern[i+1] == '*' {
-				b.WriteString(".*")
+				b.WriteString("[^?#]*")
 				i++
 				continue
 			}
-			b.WriteString("[^/]*")
+			b.WriteString("[^/?#]*")
 		case '?':
 			b.WriteByte('.')
 		case '.', '+', '^', '$', '{', '}', '(', ')', '|', '[', ']', '\\':
@@ -392,7 +397,7 @@ func matchURLPattern(pattern, url string) bool {
 			b.WriteByte(c)
 		}
 	}
-	re, err := regexp.Compile(b.String())
+	re, err := regexp.Compile(b.String() + "$")
 	if err != nil {
 		return false
 	}
