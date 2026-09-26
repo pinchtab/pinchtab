@@ -109,6 +109,10 @@ func (h *Handlers) startExportStream(w http.ResponseWriter, r *http.Request, ec 
 		httpx.Error(w, 500, fmt.Errorf("streaming not supported"))
 		return nil, false
 	}
+	includeBody, ok := h.exportBodyRequested(w, r)
+	if !ok {
+		return nil, false
+	}
 
 	absPath, tmpPath, f, status, err := h.resolveExportFile(userPath)
 	if err != nil {
@@ -145,7 +149,7 @@ func (h *Handlers) startExportStream(w http.ResponseWriter, r *http.Request, ec 
 		tabCtx:          ec.tabCtx,
 		buf:             buf,
 		filter:          parseNetworkFilter(r),
-		includeBody:     r.URL.Query().Get("body") == "true",
+		includeBody:     includeBody,
 		redactHeaders:   r.URL.Query().Get("redact") != "false",
 		absPath:         absPath,
 		tmpPath:         tmpPath,

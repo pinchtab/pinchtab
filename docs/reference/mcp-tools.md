@@ -123,8 +123,8 @@ All element-action tools accept the unified `selector`, its deprecated aliases `
 
 | Tool | Class | Key Parameters | Notes |
 | --- | --- | --- | --- |
-| `pinchtab_network` | read-only | `tabId`, `filter`, `method`, `status`, `type`, `limit`, `bufferSize` | Lists recent network requests |
-| `pinchtab_network_detail` | read-only | `requestId` required, `tabId`, `body` | `body=true` includes response body when available |
+| `pinchtab_network` | read-only | `tabId`, `filter`, `method`, `status`, `type`, `limit`, `bufferSize` | Lists recent network requests. Entries carry `responseBody` only when `security.allowNetworkIntercept` is on; otherwise `bodyRetained` and sizes stay and the body is dropped |
+| `pinchtab_network_detail` | read-only | `requestId` required, `tabId`, `body` | `body=true` includes response body when available; the tool, like every response body, requires `security.allowNetworkIntercept` (403 `network_intercept_disabled`) |
 | `pinchtab_network_clear` | destructive | `tabId` | Clears one tab or all tabs when omitted |
 | `pinchtab_network_route` | destructive | `tabId` required, `pattern` required, `action`, `body`, `contentType`, `status`, `resourceType`, `method` | Install a request-interception rule on a tab. `action` is `continue` (default), `abort`, or `fulfill`. `fulfill` is blocked on hosts in `security.allowedDomains` and falls through to a real fetch on those hosts |
 | `pinchtab_network_unroute` | destructive | `tabId` required, `pattern` | Remove a tab's interception rule by pattern, or all rules when `pattern` is omitted |

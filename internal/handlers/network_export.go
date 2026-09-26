@@ -109,7 +109,10 @@ func (h *Handlers) HandleNetworkExport(w http.ResponseWriter, r *http.Request) {
 		entries = entries[len(entries)-filter.Limit:]
 	}
 
-	includeBody := r.URL.Query().Get("body") == "true"
+	includeBody, ok := h.exportBodyRequested(w, r)
+	if !ok {
+		return
+	}
 	redactHeaders := r.URL.Query().Get("redact") != "false"
 	output := r.URL.Query().Get("output")
 

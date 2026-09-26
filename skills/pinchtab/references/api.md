@@ -547,6 +547,8 @@ curl /tabs/TAB_ID/network/export?format=har
 
 All standard network filters apply: `filter`, `method`, `status`, `type`, `limit`.
 
+Response bodies require `security.allowNetworkIntercept`. With it off, `/network` and `/network/stream` drop `responseBody` and `base64Encoded` (keeping `bodyRetained` and sizes), and `/network/{requestId}`, `/network/export?body=true` and `/network/export/stream?body=true` answer 403 `network_intercept_disabled`.
+
 Formats are pluggable. `GET /network/export?format=unknown` returns 400 `{"code": "unknown_format", "available": ["har", "ndjson"]}`.
 
 ## Memory

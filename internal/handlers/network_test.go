@@ -1015,3 +1015,100 @@ func keysOf(m map[string]any) []string {
 	sort.Strings(out)
 	return out
 }
+
+func seedRetainedBody(nm *bridge.NetworkMonitor) *bridge.NetworkBuffer {
+	buf := nm.GetOrCreateBufferForTest("tab1")
+	buf.Add(bridge.NetworkEntry{
+		RequestID: "data-1", URL: "https://api.example.com/data.json", Method: "GET", ResourceType: "XHR", Status: 200, Finished: true,
+		ResponseBody: `{"v":42}`, BodyRetained: true,
+	})
+	return buf
+}
+
+func TestNetworkBodiesStayBehindTheCapability(t *testing.T) {
+	nm := bridge.NewNetworkMonitor(100)
+	seedRetainedBody(nm)
+	h := New(&networkMockBridge{nm: nm}, &config.RuntimeConfig{RetainNetworkBodies: true}, nil, nil, nil)
+
+	t.Run("list drops the body but keeps bodyRetained", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		h.HandleNetwork(w, httptest.NewRequest("GET", "/network?tabId=tab1", nil))
+		if w.Code != 200 || strings.Contains(w.Body.String(), "responseBody") || !strings.Contains(w.Body.String(), `"bodyRetained":true`) {
+			t.Fatalf("status = %d body = %s, want 200 with bodyRetained and no responseBody", w.Code, w.Body.String())
+		}
+	})
+	t.Run("stream drops the body", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		w := httptest.NewRecorder()
+		done := make(chan struct{})
+		go func() {
+			h.HandleNetworkStream(w, httptest.NewRequest("GET", "/network/stream?tabId=tab1", nil).WithContext(ctx))
+			close(done)
+		}()
+		time.Sleep(50 * time.Millisecond)
+		nm.GetOrCreateBufferForTest("tab1").Add(bridge.NetworkEntry{RequestID: "data-2", URL: "https://api.example.com/more.json", Method: "GET", Finished: true, ResponseBody: `{"v":43}`, BodyRetained: true})
+		time.Sleep(50 * time.Millisecond)
+		cancel()
+		<-done
+		if !strings.Contains(w.Body.String(), "data-2") || strings.Contains(w.Body.String(), "responseBody") {
+			t.Fatalf("stream = %s, want the entry without responseBody", w.Body.String())
+		}
+	})
+	for _, tc := range []struct {
+		name string
+		call func(w http.ResponseWriter)
+	}{
+		{"export?body=true", func(w http.ResponseWriter) {
+			h.HandleNetworkExport(w, httptest.NewRequest("GET", "/network/export?tabId=tab1&body=true", nil))
+		}},
+		{"export/stream?body=true", func(w http.ResponseWriter) {
+			ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+			defer cancel()
+			h.HandleNetworkExportStream(w, httptest.NewRequest("GET", "/network/export/stream?tabId=tab1&body=true&path=probe.ndjson&format=ndjson", nil).WithContext(ctx))
+		}},
+	} {
+		t.Run(tc.name+" is refused", func(t *testing.T) {
+			w := httptest.NewRecorder()
+			tc.call(w)
+			if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "network_intercept_disabled") || strings.Contains(w.Body.String(), `{"v":42}`) {
+				t.Fatalf("status = %d body = %s, want 403 network_intercept_disabled and no body", w.Code, w.Body.String())
+			}
+		})
+	}
+	t.Run("export without body still works", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		h.HandleNetworkExport(w, httptest.NewRequest("GET", "/network/export?tabId=tab1&format=ndjson", nil))
+		if w.Code != 200 || strings.Contains(w.Body.String(), `{"v":42}`) {
+			t.Fatalf("status = %d body = %s, want 200 without the body", w.Code, w.Body.String())
+		}
+	})
+}
+
+func TestNetworkListAndDetailAgreeOnTheBodyWhenAllowed(t *testing.T) {
+	nm := bridge.NewNetworkMonitor(100)
+	seedRetainedBody(nm)
+	h := newNetworkTestHandler(nm)
+
+	list := httptest.NewRecorder()
+	h.HandleNetwork(list, httptest.NewRequest("GET", "/network?tabId=tab1", nil))
+	var listed struct {
+		Entries []bridge.NetworkEntry `json:"entries"`
+	}
+	if err := json.Unmarshal(list.Body.Bytes(), &listed); err != nil || len(listed.Entries) != 1 {
+		t.Fatalf("list = %s (%v), want one entry", list.Body.String(), err)
+	}
+
+	detailReq := httptest.NewRequest("GET", "/network/data-1?tabId=tab1&body=true", nil)
+	detailReq.SetPathValue("requestId", "data-1")
+	detail := httptest.NewRecorder()
+	h.HandleNetworkByID(detail, detailReq)
+	var got map[string]any
+	if err := json.Unmarshal(detail.Body.Bytes(), &got); err != nil {
+		t.Fatalf("detail = %s: %v", detail.Body.String(), err)
+	}
+
+	if listed.Entries[0].ResponseBody != `{"v":42}` || got["responseBody"] != listed.Entries[0].ResponseBody {
+		t.Fatalf("list body %q vs detail body %v, want both {\"v\":42}", listed.Entries[0].ResponseBody, got["responseBody"])
+	}
+}

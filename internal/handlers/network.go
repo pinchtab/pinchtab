@@ -252,10 +252,43 @@ func (h *Handlers) HandleNetwork(w http.ResponseWriter, r *http.Request) {
 	}
 
 	httpx.JSON(w, 200, map[string]any{
-		"entries": entries,
+		"entries": h.withoutBodiesUnlessAllowed(entries),
 		"count":   len(entries),
 		"tabId":   resolvedTabID,
 	})
+}
+
+func (h *Handlers) networkBodiesAllowed() bool {
+	return h.Config.AllowNetworkIntercept
+}
+
+func (h *Handlers) withoutBodiesUnlessAllowed(entries []bridge.NetworkEntry) []bridge.NetworkEntry {
+	if h.networkBodiesAllowed() {
+		return entries
+	}
+	stripped := make([]bridge.NetworkEntry, len(entries))
+	for i, entry := range entries {
+		stripped[i] = h.withoutBodyUnlessAllowed(entry)
+	}
+	return stripped
+}
+
+func (h *Handlers) withoutBodyUnlessAllowed(entry bridge.NetworkEntry) bridge.NetworkEntry {
+	if h.networkBodiesAllowed() {
+		return entry
+	}
+	entry.ResponseBody = ""
+	entry.Base64Encoded = false
+	return entry
+}
+
+func (h *Handlers) exportBodyRequested(w http.ResponseWriter, r *http.Request) (includeBody bool, ok bool) {
+	includeBody = r.URL.Query().Get("body") == "true"
+	if includeBody && !h.networkBodiesAllowed() {
+		h.writeCapabilityDisabled(w, routes.CapNetworkIntercept)
+		return false, false
+	}
+	return includeBody, true
 }
 
 // HandleNetworkByID returns details for a specific network request.
@@ -456,7 +489,7 @@ func (h *Handlers) HandleNetworkStream(w http.ResponseWriter, r *http.Request) {
 			if !filter.Match(entry) {
 				continue
 			}
-			data, err := json.Marshal(entry)
+			data, err := json.Marshal(h.withoutBodyUnlessAllowed(entry))
 			if err != nil {
 				continue
 			}
