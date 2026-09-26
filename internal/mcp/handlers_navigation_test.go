@@ -371,6 +371,54 @@ func TestHandleGetText(t *testing.T) {
 	}
 }
 
+func TestHandleGetTextForwardsSelectorAndRef(t *testing.T) {
+	for _, tc := range []struct {
+		key   string
+		value string
+	}{
+		{"selector", "h1"},
+		{"ref", "e5"},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			srv := mockPinchTab()
+			defer srv.Close()
+
+			r := callTool(t, "pinchtab_get_text", map[string]any{tc.key: tc.value}, srv)
+			if r.IsError {
+				t.Fatalf("unexpected error: %s", resultText(t, r))
+			}
+			var resp struct {
+				Path  string     `json:"path"`
+				Query url.Values `json:"query"`
+			}
+			if err := json.Unmarshal([]byte(resultText(t, r)), &resp); err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			if resp.Path != "/text" || resp.Query.Get(tc.key) != tc.value {
+				t.Fatalf("query = %v on %s, want %s=%s on /text", resp.Query, resp.Path, tc.key, tc.value)
+			}
+		})
+	}
+}
+
+func TestHandleGetTextNamesSelectorMatchingNothing(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":"selector matched no element","code":"element_not_found"}`))
+	}))
+	defer srv.Close()
+
+	r := callTool(t, "pinchtab_get_text", map[string]any{"selector": "#missing"}, srv)
+	if !r.IsError {
+		t.Fatalf("expected a tool error, got %s", resultText(t, r))
+	}
+	text := resultText(t, r)
+	if !strings.Contains(text, `"#missing"`) || !strings.Contains(text, "element_not_found") {
+		t.Fatalf("error should name the selector and carry the body, got %s", text)
+	}
+}
+
 func TestHandleGetTextModeMarkdown(t *testing.T) {
 	srv := mockPinchTab()
 	defer srv.Close()

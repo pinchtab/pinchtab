@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -411,6 +412,17 @@ func handleGetText(c *Client) func(context.Context, mcp.CallToolRequest) (*mcp.C
 		if v, ok := optInt(r, "maxChars"); ok && v > 0 {
 			q.Set("maxChars", strconv.Itoa(v))
 		}
-		return toolResult(c.Get(ctx, "/text", routedQuery(r, q)))
+		target := ""
+		for _, key := range []string{"selector", "ref"} {
+			if v := optString(r, key); v != "" {
+				q.Set(key, v)
+				target = v
+			}
+		}
+		body, code, err := c.Get(ctx, "/text", routedQuery(r, q))
+		if err == nil && code == http.StatusNotFound && target != "" {
+			return mcp.NewToolResultError(fmt.Sprintf("%q matched no element: HTTP %d: %s", target, code, string(body))), nil
+		}
+		return toolResult(body, code, err)
 	}
 }
