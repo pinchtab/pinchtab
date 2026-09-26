@@ -3,10 +3,12 @@ package bridge
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/chromedp/chromedp"
+	bridgecdpops "github.com/pinchtab/pinchtab/internal/bridge/cdpops"
 	"github.com/pinchtab/pinchtab/internal/testbrowser"
 )
 
@@ -122,5 +124,40 @@ func TestTypeAppendsToAnEmailInput(t *testing.T) {
 	}
 	if got := inputValue(t, ctx, "#em"); got != "a@b.cX" {
 		t.Fatalf("value = %q, want a@b.cX", got)
+	}
+}
+
+func TestTypeRefusesATargetThatCannotTakeFocus(t *testing.T) {
+	ctx := newTypeFixture(t)
+	page := `<!doctype html><input id="a" value="first" autofocus><div id="w">wrapper</div>`
+	for _, tc := range []struct {
+		name string
+		req  func(t *testing.T) ActionRequest
+	}{
+		{"selector", func(*testing.T) ActionRequest { return ActionRequest{Kind: "type", Selector: "#w", Text: "ZQ"} }},
+		{"ref", func(t *testing.T) ActionRequest {
+			node, err := firstNodeBySelector(ctx, "#w")
+			if err != nil {
+				t.Fatal(err)
+			}
+			return ActionRequest{Kind: "type", NodeID: int64(node.BackendNodeID), Text: "ZQ"}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := chromedp.Run(ctx,
+				chromedp.Navigate("data:text/html;base64,"+base64.StdEncoding.EncodeToString([]byte(page))),
+				chromedp.Focus("#a", chromedp.ByQuery),
+			); err != nil {
+				t.Fatal(err)
+			}
+			_, err := (&Bridge{}).actionType(ctx, tc.req(t))
+			var stateErr *bridgecdpops.ElementStateError
+			if !errors.As(err, &stateErr) || stateErr.State != bridgecdpops.ElementNotFocusable {
+				t.Fatalf("actionType(div) = %v, want not_focusable", err)
+			}
+			if got := inputValue(t, ctx, "#a"); got != "first" {
+				t.Fatalf("focused field = %q, want it untouched", got)
+			}
+		})
 	}
 }

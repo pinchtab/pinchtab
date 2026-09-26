@@ -36,6 +36,7 @@ const (
 	ElementNotFillable  ElementState = "not_fillable"
 	ElementNotEditable  ElementState = "not_editable"
 	ElementNotVisible   ElementState = "not_visible"
+	ElementNotFocusable ElementState = "not_focusable"
 )
 
 // ElementStateError reports an element that cannot take an action because of

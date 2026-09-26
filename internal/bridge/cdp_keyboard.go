@@ -192,12 +192,16 @@ func dispatchKeyChord(ctx context.Context, key, code string, vk int64, text stri
 
 // placeCaretJS leaves an already-focused element's caret where the agent put it
 // (a click, Home) and otherwise focuses the element with the caret at the end.
-// It answers true when the caret still needs moving: setSelectionRange throws on
-// email/number inputs, which are single-line, so an End key finishes the job.
+// An element that refuses focus is reported, since keys would reach whatever
+// held focus before. setSelectionRange throws on email/number inputs, which are
+// single-line, so an End key finishes the job there.
 const placeCaretJS = `function() {
 	var doc = this.ownerDocument;
-	if (doc.activeElement === this) return false;
+	if (doc.activeElement === this) return {caret: 'kept'};
 	this.focus();
+	if (doc.activeElement !== this) {
+		return {caret: 'unfocusable', element: this.tagName.toLowerCase() + (this.id ? '#' + this.id : '')};
+	}
 	if (this.isContentEditable) {
 		var range = doc.createRange();
 		range.selectNodeContents(this);
@@ -205,26 +209,34 @@ const placeCaretJS = `function() {
 		var sel = doc.defaultView.getSelection();
 		sel.removeAllRanges();
 		sel.addRange(range);
-		return false;
+		return {caret: 'end'};
 	}
+	if (typeof this.setSelectionRange !== 'function') return {caret: 'kept'};
 	try {
 		var end = (this.value || '').length;
 		this.setSelectionRange(end, end);
-		return false;
+		return {caret: 'end'};
 	} catch (e) {
-		return true;
+		return {caret: 'needsEnd'};
 	}
 }`
 
 func placeCaretForTyping(ctx context.Context, nodeID int64) error {
-	var needsEnd bool
-	if err := bridgecdpops.CallFunctionOnNode(ctx, nodeID, placeCaretJS, nil, &needsEnd); err != nil {
+	var placed struct {
+		Caret   string `json:"caret"`
+		Element string `json:"element"`
+	}
+	if err := bridgecdpops.CallFunctionOnNode(ctx, nodeID, placeCaretJS, nil, &placed); err != nil {
 		return err
 	}
-	if !needsEnd {
-		return nil
+	switch placed.Caret {
+	case "unfocusable":
+		return &bridgecdpops.ElementStateError{State: bridgecdpops.ElementNotFocusable, Element: placed.Element,
+			Reason: "cannot take focus, so typed keys would reach another element"}
+	case "needsEnd":
+		return DispatchNamedKey(ctx, "End", 0)
 	}
-	return DispatchNamedKey(ctx, "End", 0)
+	return nil
 }
 
 func TypeByNodeID(ctx context.Context, nodeID int64, text string) error {
