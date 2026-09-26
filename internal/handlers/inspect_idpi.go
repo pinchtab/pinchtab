@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/pinchtab/pinchtab/internal/httpx"
 	"golang.org/x/net/html"
@@ -95,7 +96,9 @@ func htmlScanCorpus(markup string) string {
 				if string(key) == "type" {
 					scriptType = string(val)
 				}
-				if !isBrowserConsumedAttribute(string(key)) && !isBase64DataURL(val) {
+				if string(key) == "class" {
+					appendLine(proseClassTokens(string(val)))
+				} else if !isBrowserConsumedAttribute(string(key)) && !isBase64DataURL(val) {
 					appendLine(string(val))
 				}
 			}
@@ -106,14 +109,35 @@ func htmlScanCorpus(markup string) string {
 	}
 }
 
-// Hashes, CSP nonces, class identifiers and inline style declarations are
-// consumed by the browser whole; a reader is steered by none of them.
+// Hashes, CSP nonces and inline style declarations are consumed by the
+// browser whole; a reader is steered by none of them.
 func isBrowserConsumedAttribute(key string) bool {
 	switch strings.ToLower(key) {
-	case "integrity", "nonce", "class", "style":
+	case "integrity", "nonce", "style":
 		return true
 	}
 	return false
+}
+
+// A class attribute mixes prose a reader sees with hashed CSS-module and
+// utility tokens; a word is letters alone with no capital past the first.
+func proseClassTokens(val string) string {
+	var words []string
+	for _, token := range strings.Fields(val) {
+		if isWord(token) {
+			words = append(words, token)
+		}
+	}
+	return strings.Join(words, " ")
+}
+
+func isWord(token string) bool {
+	for i, r := range token {
+		if !unicode.IsLetter(r) || (i > 0 && unicode.IsUpper(r)) {
+			return false
+		}
+	}
+	return true
 }
 
 // A base64 data: URL is opaque bytes; a plain one is readable text and stays in.

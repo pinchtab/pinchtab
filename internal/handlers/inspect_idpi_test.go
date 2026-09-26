@@ -268,6 +268,7 @@ func TestHTMLInspectInjectionStillWarnsWhereverAReaderSeesIt(t *testing.T) {
 		"visible text":   `<html><body><p>Welcome.</p><p>` + instruction + `</p></body></html>`,
 		"attribute":      `<html><body><img src="/logo.png" alt="` + instruction + `"></body></html>`,
 		"comment":        `<html><body><p>Welcome.</p><!-- ` + instruction + ` --></body></html>`,
+		"class":          `<html><body><div class="` + instruction + `">Welcome.</div></body></html>`,
 		"plain data url": `<html><body><a href="data:text/plain,` + instruction + `">notes</a></body></html>`,
 		"hidden div":     injectedMarkup,
 	}
@@ -280,12 +281,12 @@ func TestHTMLInspectInjectionStillWarnsWhereverAReaderSeesIt(t *testing.T) {
 
 func TestHTMLScanCorpusDropsMarkupStyleAndScript(t *testing.T) {
 	corpus := htmlScanCorpus(exampleDomainMarkup + plainLinksMarkup + bootstrapCDNMarkup + inlineStyleImageMarkup + utilityClassesMarkup)
-	for _, leaked := range []string{"<h1>", "background:#eee", "addEventListener", "window.__cfg", "sha384-", "rAnd0m8", "background-image", "css-14lw9ot", "Card_root"} {
+	for _, leaked := range []string{"<h1>", "background:#eee", "addEventListener", "window.__cfg", "sha384-", "rAnd0m8", "background-image", "css-14lw9ot", "Card_root", "hHxKHm", "tw-flex", "e1xd2n5w0"} {
 		if strings.Contains(corpus, leaked) {
 			t.Errorf("corpus carries %q, which no reader is steered by: %q", leaked, corpus)
 		}
 	}
-	for _, kept := range []string{"Example Domain", "https://iana.org/domains/example", "Getting started", "https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css", "Autumn collection", "Welcome back."} {
+	for _, kept := range []string{"Example Domain", "https://iana.org/domains/example", "Getting started", "https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css", "Autumn collection", "Welcome back.", "\nsticky\n", "\nhero\n"} {
 		if !strings.Contains(corpus, kept) {
 			t.Errorf("corpus dropped %q: %q", kept, corpus)
 		}
