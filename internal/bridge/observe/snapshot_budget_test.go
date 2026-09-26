@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/pinchtab/pinchtab/internal/srccensus"
-	"gopkg.in/yaml.v3"
 )
 
 // minObserveSourceFiles is the vacuity floor: the package already has more non-test
@@ -64,7 +63,7 @@ func renderedTokens(t *testing.T, nodes []A11yNode, format string) int {
 	case "text":
 		return estimateTokens(len(FormatSnapshotText(nodes)))
 	case "yaml":
-		out, err := yaml.Marshal(nodes)
+		out, err := MarshalYAML(nodes)
 		if err != nil {
 			t.Fatalf("marshal yaml: %v", err)
 		}
@@ -248,7 +247,7 @@ func renderedBytes(t *testing.T, nodes []A11yNode, format string) int {
 	case "text":
 		return len(FormatSnapshotText(nodes))
 	case "yaml":
-		out, err := yaml.Marshal(nodes)
+		out, err := MarshalYAML(nodes)
 		if err != nil {
 			t.Fatalf("marshal yaml: %v", err)
 		}
@@ -782,7 +781,7 @@ func TestLazyCostingSelectsWhatFullCostingSelected(t *testing.T) {
 
 func TestCheapestNodeCostIsAFloorForEveryNode(t *testing.T) {
 	nodes := append(append(mixedTierNodes(200), budgetProbeNodes(200)...),
-		A11yNode{}, A11yNode{Ref: "a", Role: "b", Name: "c", Value: "d", Disabled: true, Focused: true, Hidden: true, Checked: CheckedTrue})
+		A11yNode{}, A11yNode{Ref: "a", Role: "b", Name: "c"}, A11yNode{Ref: "a", Role: "b", Name: "c", Value: "d", Disabled: true, Focused: true, Hidden: true, Checked: CheckedTrue})
 	for _, format := range []string{"compact", "text", "json", "yaml"} {
 		cost, floor := nodeCost(format), cheapestNodeCost(format)
 		for _, n := range nodes {

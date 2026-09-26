@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/pinchtab/pinchtab/internal/browserops"
-	"gopkg.in/yaml.v3"
 )
 
 func TestParentStaysOffEveryWireFormat(t *testing.T) {
@@ -18,7 +17,7 @@ func TestParentStaysOffEveryWireFormat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	asYAML, err := yaml.Marshal(map[string]any{"nodes": []A11yNode{withParent}})
+	asYAML, err := MarshalYAML(map[string]any{"nodes": []A11yNode{withParent}})
 	if err != nil {
 		t.Fatal(err)
 	}

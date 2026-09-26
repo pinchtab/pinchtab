@@ -2,7 +2,6 @@ package observe
 
 import (
 	"encoding/json"
-	"reflect"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -156,7 +155,7 @@ func nodeCost(format string) func(A11yNode) int {
 		return renderedNodeCost(textNodeStyle)
 	case "yaml":
 		return func(n A11yNode) int {
-			out, err := yaml.Marshal([]A11yNode{n})
+			out, err := MarshalYAML([]A11yNode{n})
 			if err != nil {
 				return 0
 			}
@@ -314,31 +313,25 @@ func (c *lazyCosts) fitWithin(maxTokens int) bool {
 }
 
 // cheapestNodeCost is a lower bound on what any node can cost, so selection may stop
-// once it no longer fits. The empty node is the floor where an empty field renders
-// nothing (json omitempty, the text layouts); yaml renders every field and spells an
-// empty string as "" and false as false, so there a one-character string and true are
-// shorter and its floor is the node built from those.
+// once it no longer fits. yaml quotes an empty string, so there the fields that are
+// always emitted cost less holding one character than holding none.
 func cheapestNodeCost(format string) int {
 	cost := nodeCost(format)
-	return min(cost(A11yNode{}), cost(shortestYAMLNode()))
+	return min(cost(A11yNode{}), cost(A11yNode{Ref: "a", Role: "a", Name: "a"}))
 }
 
-func shortestYAMLNode() A11yNode {
-	var n A11yNode
-	fields := reflect.ValueOf(&n).Elem()
-	for i := 0; i < fields.NumField(); i++ {
-		field := fields.Field(i)
-		if !field.CanSet() {
-			continue
-		}
-		switch field.Kind() {
-		case reflect.String:
-			field.SetString("a")
-		case reflect.Bool:
-			field.SetBool(true)
-		}
+// MarshalYAML renders v through its JSON shape: yaml.v3 ignores json tags, so a
+// struct marshalled directly would carry Go field names and every empty field.
+func MarshalYAML(v any) ([]byte, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
 	}
-	return n
+	var shape any
+	if err := json.Unmarshal(raw, &shape); err != nil {
+		return nil, err
+	}
+	return yaml.Marshal(shape)
 }
 
 // parentIndexes maps each node to the index of the ancestor BuildSnapshot emitted

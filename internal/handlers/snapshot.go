@@ -11,12 +11,12 @@ import (
 	"time"
 
 	"github.com/pinchtab/pinchtab/internal/bridge"
+	"github.com/pinchtab/pinchtab/internal/bridge/observe"
 	"github.com/pinchtab/pinchtab/internal/browserops"
 	"github.com/pinchtab/pinchtab/internal/browsers"
 	"github.com/pinchtab/pinchtab/internal/config"
 	"github.com/pinchtab/pinchtab/internal/httpx"
 	selectorpkg "github.com/pinchtab/pinchtab/internal/selector"
-	"gopkg.in/yaml.v3"
 )
 
 // HandleSnapshot returns the accessibility tree of a tab.
@@ -466,11 +466,7 @@ func renderSnapshot(format string, in snapshotRender) (content []byte, contentTy
 	case format == "text" && !in.diff():
 		return []byte(renderSnapshotText(in)), "text/plain; charset=utf-8", ".txt", nil
 	case format == "yaml":
-		data := snapshotData(in)
-		if data["route"], err = jsonShape(in.route); err != nil {
-			return nil, "", "", fmt.Errorf("marshal route: %w", err)
-		}
-		content, err = yaml.Marshal(data)
+		content, err = observe.MarshalYAML(snapshotData(in))
 		if err != nil {
 			return nil, "", "", fmt.Errorf("marshal yaml: %w", err)
 		}
@@ -482,18 +478,6 @@ func renderSnapshot(format string, in snapshotRender) (content []byte, contentTy
 		}
 		return append(content, '\n'), "application/json", ".json", nil
 	}
-}
-
-// yaml.Marshal ignores json tags, so a json-tagged struct is rendered through
-// its JSON shape to keep the yaml keys identical to the json reply.
-func jsonShape(v any) (any, error) {
-	raw, err := json.Marshal(v)
-	if err != nil {
-		return nil, err
-	}
-	var shape any
-	err = json.Unmarshal(raw, &shape)
-	return shape, err
 }
 
 func renderSnapshotCompact(in snapshotRender) string {

@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -659,20 +661,69 @@ func TestEveryResponseBranchDisclosesIgnoredParams(t *testing.T) {
 	}
 }
 
-func TestYamlSnapshotRouteUsesTheJSONKeys(t *testing.T) {
-	route := &browserops.RouteMetadata{RequestedBrowser: "chrome", UsedBrowser: "chrome"}
-	content, _, _, err := renderSnapshot("yaml", snapshotRender{route: route})
+func TestYamlSnapshotCarriesExactlyTheJSONKeys(t *testing.T) {
+	var node bridge.A11yNode
+	fillEveryField(reflect.ValueOf(&node).Elem())
+	in := snapshotRender{
+		title: "T", url: "https://example.test/",
+		route: &browserops.RouteMetadata{RequestedBrowser: "chrome", UsedBrowser: "chrome"},
+		nodes: []bridge.A11yNode{node, {Ref: "e1", Role: "button"}},
+	}
+	asYAML, _, _, err := renderSnapshot("yaml", in)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var body struct {
-		Route map[string]any `yaml:"route"`
-	}
-	if err := yaml.Unmarshal(content, &body); err != nil {
+	asJSON, _, _, err := renderSnapshot("json", in)
+	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]any{"requestedProvider": "chrome", "usedProvider": "chrome", "escalated": false}
-	if !reflect.DeepEqual(body.Route, want) {
-		t.Fatalf("yaml route = %v, want the json keys %v", body.Route, want)
+	var fromYAML, fromJSON any
+	if err := yaml.Unmarshal(asYAML, &fromYAML); err != nil {
+		t.Fatal(err)
 	}
+	if err := json.Unmarshal(asJSON, &fromJSON); err != nil {
+		t.Fatal(err)
+	}
+	yamlKeys, jsonKeys := keyPaths("", fromYAML, nil), keyPaths("", fromJSON, nil)
+	slices.Sort(yamlKeys)
+	slices.Sort(jsonKeys)
+	if !slices.Equal(yamlKeys, jsonKeys) {
+		t.Fatalf("yaml keys %v\nwant the json keys %v", yamlKeys, jsonKeys)
+	}
+}
+
+func fillEveryField(v reflect.Value) {
+	switch v.Kind() {
+	case reflect.Struct:
+		for i := 0; i < v.NumField(); i++ {
+			if v.Field(i).CanSet() {
+				fillEveryField(v.Field(i))
+			}
+		}
+	case reflect.Pointer:
+		v.Set(reflect.New(v.Type().Elem()))
+		fillEveryField(v.Elem())
+	case reflect.String:
+		v.SetString("x")
+	case reflect.Bool:
+		v.SetBool(true)
+	case reflect.Int, reflect.Int64:
+		v.SetInt(1)
+	case reflect.Float64:
+		v.SetFloat(1)
+	}
+}
+
+func keyPaths(prefix string, v any, paths []string) []string {
+	switch v := v.(type) {
+	case map[string]any:
+		for k, child := range v {
+			paths = keyPaths(prefix+"."+k, child, append(paths, prefix+"."+k))
+		}
+	case []any:
+		for i, child := range v {
+			paths = keyPaths(fmt.Sprintf("%s[%d]", prefix, i), child, paths)
+		}
+	}
+	return paths
 }
