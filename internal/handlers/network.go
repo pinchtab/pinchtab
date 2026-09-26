@@ -29,14 +29,11 @@ const (
 	networkBodyModeLiveOnly          networkBodyMode = "live-only"
 )
 
-// parseBufferSize extracts an optional bufferSize query param. Returns 0 if absent.
-func parseBufferSize(r *http.Request) int {
-	if v := r.URL.Query().Get("bufferSize"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			return n
-		}
-	}
-	return 0
+func parseBufferSize(r *http.Request) (int, error) {
+	size := 0
+	d := newQueryDecoder(r.URL.Query())
+	d.PositiveInt("bufferSize", &size)
+	return size, d.Err()
 }
 
 // ensureBrowserReady runs the shared browser-init guard for network endpoints,
@@ -61,9 +58,14 @@ func (h *Handlers) resolveNetworkTab(w http.ResponseWriter, r *http.Request) (co
 // if absent. nm must be non-nil; callers handle the nil-monitor case per their
 // own empty-result policy.
 func (h *Handlers) ensureCaptureBuffer(w http.ResponseWriter, r *http.Request, nm *bridge.NetworkMonitor, tabCtx context.Context, resolvedTabID string) (*bridge.NetworkBuffer, bool) {
+	bufferSize, err := parseBufferSize(r)
+	if err != nil {
+		respondBadQuery(w, err)
+		return nil, false
+	}
 	buf := nm.GetBuffer(resolvedTabID)
 	if buf == nil {
-		if err := nm.StartCaptureWithSize(tabCtx, resolvedTabID, parseBufferSize(r)); err != nil {
+		if err := nm.StartCaptureWithSize(tabCtx, resolvedTabID, bufferSize); err != nil {
 			httpx.Error(w, 500, fmt.Errorf("start network capture: %w", err))
 			return nil, false
 		}

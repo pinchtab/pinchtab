@@ -3,7 +3,7 @@ package handlers
 import (
 	"context"
 	"net/http"
-	"strconv"
+	"net/url"
 
 	"github.com/pinchtab/pinchtab/internal/activity"
 	"github.com/pinchtab/pinchtab/internal/bridge"
@@ -31,25 +31,20 @@ func (h *Handlers) resolveConsoleTab(w http.ResponseWriter, r *http.Request) (co
 	return ctx, resolvedID, true
 }
 
-func parseLogLimit(raw string) int {
-	if raw == "" {
-		return 0
-	}
-	v, err := strconv.Atoi(raw)
-	if err != nil {
-		return 0
-	}
-	if v < 0 {
-		return 0
-	}
-	if v > maxLogLimit {
-		return maxLogLimit
-	}
-	return v
+func parseLogLimit(q url.Values) (int, error) {
+	limit := 0
+	d := newQueryDecoder(q)
+	d.PositiveInt("limit", &limit)
+	return min(limit, maxLogLimit), d.Err()
 }
 
 // HandleGetConsoleLogs returns console logs for a tab.
 func (h *Handlers) HandleGetConsoleLogs(w http.ResponseWriter, r *http.Request) {
+	limit, err := parseLogLimit(r.URL.Query())
+	if err != nil {
+		respondBadQuery(w, err)
+		return
+	}
 	ctx, tabID, ok := h.resolveConsoleTab(w, r)
 	if !ok {
 		return
@@ -57,8 +52,6 @@ func (h *Handlers) HandleGetConsoleLogs(w http.ResponseWriter, r *http.Request) 
 	if _, ok := h.applyTabGuards(w, r, ctx, tabID, guardDomainPolicy); !ok {
 		return
 	}
-
-	limit := parseLogLimit(r.URL.Query().Get("limit"))
 
 	logs := h.Bridge.GetConsoleLogs(tabID, limit)
 	if logs == nil {
@@ -92,6 +85,11 @@ func (h *Handlers) HandleClearConsoleLogs(w http.ResponseWriter, r *http.Request
 
 // HandleGetErrorLogs returns error logs for a tab.
 func (h *Handlers) HandleGetErrorLogs(w http.ResponseWriter, r *http.Request) {
+	limit, err := parseLogLimit(r.URL.Query())
+	if err != nil {
+		respondBadQuery(w, err)
+		return
+	}
 	ctx, tabID, ok := h.resolveConsoleTab(w, r)
 	if !ok {
 		return
@@ -99,8 +97,6 @@ func (h *Handlers) HandleGetErrorLogs(w http.ResponseWriter, r *http.Request) {
 	if _, ok := h.applyTabGuards(w, r, ctx, tabID, guardDomainPolicy); !ok {
 		return
 	}
-
-	limit := parseLogLimit(r.URL.Query().Get("limit"))
 
 	errors := h.Bridge.GetErrorLogs(tabID, limit)
 	if errors == nil {

@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -411,20 +410,15 @@ func parseNetworkFilter(r *http.Request) (bridge.NetworkFilter, error) {
 			return f, err
 		}
 	}
-	if v := q.Get("limit"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n <= 0 {
-			return f, fmt.Errorf("limit %q is not a positive integer", v)
-		}
-		f.Limit = n
-	}
-	return f, nil
+	d := newQueryDecoder(q)
+	d.PositiveInt("limit", &f.Limit)
+	return f, d.Err()
 }
 
 func (h *Handlers) networkFilter(w http.ResponseWriter, r *http.Request) (bridge.NetworkFilter, bool) {
 	f, err := parseNetworkFilter(r)
 	if err != nil {
-		httpx.ErrorCode(w, http.StatusBadRequest, "bad_request", err.Error(), false, nil)
+		respondBadQuery(w, err)
 		return f, false
 	}
 	return f, true

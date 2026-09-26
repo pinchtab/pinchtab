@@ -4,7 +4,6 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/pinchtab/pinchtab/internal/bridge"
@@ -41,6 +40,13 @@ func (h *Handlers) HandleCapture(w http.ResponseWriter, r *http.Request) {
 	image, err := parseImageParams(q)
 	if err != nil {
 		respondBadImageParams(w, err)
+		return
+	}
+	depth := -1
+	d := newQueryDecoder(q)
+	d.Int("depth", &depth)
+	if err := d.Err(); err != nil {
+		respondBadQuery(w, err)
 		return
 	}
 
@@ -86,12 +92,6 @@ func (h *Handlers) HandleCapture(w http.ResponseWriter, r *http.Request) {
 		wait = bridge.WaitStable
 	}
 
-	depth := -1
-	if d := q.Get("depth"); d != "" {
-		if dn, err := strconv.Atoi(d); err == nil {
-			depth = dn
-		}
-	}
 	ext := imageExt(image.format)
 
 	resolvedTabID, tCtx, cancel, ok := h.resolveReadContext(w, r, tabID, effectiveCfg.ActionTimeout)

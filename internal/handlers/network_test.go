@@ -264,7 +264,7 @@ func TestNetworkHandlersRefuseInvalidFilters(t *testing.T) {
 				Error string `json:"error"`
 			}
 			_ = json.Unmarshal(w.Body.Bytes(), &resp)
-			if resp.Code != "bad_request" || !strings.HasPrefix(resp.Error, tc.param+" ") {
+			if resp.Code != "bad_request" || !strings.Contains(resp.Error, tc.param) {
 				t.Errorf("%s?%s = %s, want bad_request naming %s", path, tc.query, w.Body.String(), tc.param)
 			}
 		}
@@ -804,15 +804,16 @@ func TestHandleNetworkByID_NoBufferForTab(t *testing.T) {
 
 func TestParseBufferSize(t *testing.T) {
 	tests := []struct {
-		query string
-		want  int
+		query   string
+		want    int
+		wantErr bool
 	}{
-		{"", 0},
-		{"bufferSize=200", 200},
-		{"bufferSize=0", 0},
-		{"bufferSize=-1", 0},
-		{"bufferSize=abc", 0},
-		{"bufferSize=500", 500},
+		{"", 0, false},
+		{"bufferSize=200", 200, false},
+		{"bufferSize=500", 500, false},
+		{"bufferSize=0", 0, true},
+		{"bufferSize=-1", 0, true},
+		{"bufferSize=abc", 0, true},
 	}
 	for _, tt := range tests {
 		url := "/network"
@@ -820,9 +821,9 @@ func TestParseBufferSize(t *testing.T) {
 			url += "?" + tt.query
 		}
 		req := httptest.NewRequest("GET", url, nil)
-		got := parseBufferSize(req)
-		if got != tt.want {
-			t.Errorf("parseBufferSize(%q) = %d, want %d", tt.query, got, tt.want)
+		got, err := parseBufferSize(req)
+		if got != tt.want || (err != nil) != tt.wantErr {
+			t.Errorf("parseBufferSize(%q) = %d, %v; want %d, error %v", tt.query, got, err, tt.want, tt.wantErr)
 		}
 	}
 }

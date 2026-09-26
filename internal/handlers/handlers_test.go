@@ -677,7 +677,6 @@ func TestHandleGetErrorLogs_ClampsLimit(t *testing.T) {
 		limit    string
 		expected int
 	}{
-		{name: "negative", limit: "-5", expected: 0},
 		{name: "too_large", limit: "1001", expected: 1000},
 		{name: "in_range", limit: "25", expected: 25},
 	}
@@ -707,7 +706,6 @@ func TestHandleGetConsoleLogs_ClampsLimit(t *testing.T) {
 		limit    string
 		expected int
 	}{
-		{name: "negative", limit: "-5", expected: 0},
 		{name: "too_large", limit: "1001", expected: 1000},
 		{name: "in_range", limit: "25", expected: 25},
 	}

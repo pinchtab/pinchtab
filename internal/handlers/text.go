@@ -7,7 +7,6 @@ import (
 	"regexp"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -47,10 +46,11 @@ func (h *Handlers) HandleText(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	maxChars := -1
-	if v := r.URL.Query().Get("maxChars"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			maxChars = n
-		}
+	d := newQueryDecoder(r.URL.Query())
+	d.PositiveInt("maxChars", &maxChars)
+	if err := d.Err(); err != nil {
+		respondBadQuery(w, err)
+		return
 	}
 
 	resolvedTabID, tCtx, cancel, ok := h.resolveReadContext(w, r, tabID, effectiveCfg.ActionTimeout)
