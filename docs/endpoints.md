@@ -1221,3 +1221,9 @@ not one of these: it is the `404` `element_not_found` described with the read ve
 | `element_replaced` | `fill` | no | The page replaced the element's document: take a fresh snapshot and use the new ref |
 
 `pinchtab` exits `3` on every one of these codes.
+
+A stale ref that recovery re-matches onto an element with a different accessible name is
+refused before dispatch as `409` `element_replaced`, with `details.originalRef`,
+`originalName`, `candidateRef`, `candidateName` and `dispatched: false`: re-snapshot and pick
+the element you mean. This applies to `click`, `dblclick`, `fill`, `type`, `check`, `uncheck`,
+`select`, `press` and `drag`.

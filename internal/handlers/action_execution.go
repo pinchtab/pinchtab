@@ -217,6 +217,65 @@ func (h *Handlers) recoveredNodeSubmits(ctx context.Context, req bridge.ActionRe
 	return submits
 }
 
+// RecoveredNameMismatchError refuses a state-changing action at a node recovery matched
+// under a different accessible name: a similarity score cannot tell "Btn" rerendered from
+// "Delete account" beside it, and a click at the wrong one cannot be taken back.
+type RecoveredNameMismatchError struct {
+	OriginalRef   string
+	OriginalName  string
+	CandidateRef  string
+	CandidateName string
+}
+
+func (e *RecoveredNameMismatchError) Error() string {
+	return fmt.Sprintf("ref %s (%q) is gone and recovery matched %s (%q), a different element; nothing was dispatched: %s and use the fresh ref",
+		e.OriginalRef, e.OriginalName, e.CandidateRef, e.CandidateName, takeASnapshotFirst)
+}
+
+var nameGuardedActionKinds = map[string]bool{
+	bridge.ActionClick:       true,
+	bridge.ActionDoubleClick: true,
+	bridge.ActionFill:        true,
+	bridge.ActionType:        true,
+	bridge.ActionCheck:       true,
+	bridge.ActionUncheck:     true,
+	bridge.ActionSelect:      true,
+	bridge.ActionPress:       true,
+	bridge.ActionDrag:        true,
+}
+
+func (h *Handlers) refuseRecoveredNameMismatch(tabID string, req bridge.ActionRequest, nodeID int64) error {
+	if !nameGuardedActionKinds[bridge.CanonicalActionKind(req.Kind)] {
+		return nil
+	}
+	intent, _ := h.Recovery.IntentCache.Lookup(tabID, req.Ref)
+	candidate := h.cachedNodeByBackendID(tabID, nodeID)
+	if normalizedAccessibleName(candidate.Name) == normalizedAccessibleName(intent.Descriptor.Name) {
+		return nil
+	}
+	return &RecoveredNameMismatchError{
+		OriginalRef:   req.Ref,
+		OriginalName:  intent.Descriptor.Name,
+		CandidateRef:  candidate.Ref,
+		CandidateName: candidate.Name,
+	}
+}
+
+func (h *Handlers) cachedNodeByBackendID(tabID string, nodeID int64) bridge.A11yNode {
+	if cache := h.Bridge.GetRefCache(tabID); cache != nil {
+		for _, node := range cache.Nodes {
+			if target, ok := cache.Lookup(node.Ref); ok && target.BackendNodeID == nodeID {
+				return node
+			}
+		}
+	}
+	return bridge.A11yNode{}
+}
+
+func normalizedAccessibleName(name string) string {
+	return strings.ToLower(strings.Join(strings.Fields(name), " "))
+}
+
 func (h *Handlers) executeAction(ctx context.Context, req bridge.ActionRequest, cfg *config.RuntimeConfig) (map[string]any, string, error) {
 	req.Kind = bridge.CanonicalActionKind(req.Kind)
 
@@ -243,6 +302,9 @@ func (h *Handlers) executeActionResilient(ctx context.Context, req *bridge.Actio
 			ctx, resolvedTabID, req.Ref, req.Kind,
 			func(c context.Context, _ string, nodeID int64) (map[string]any, error) {
 				req.NodeID = nodeID
+				if err := h.refuseRecoveredNameMismatch(resolvedTabID, *req, nodeID); err != nil {
+					return nil, err
+				}
 				// The caller did not declare a submit, but whether a click submits a form
 				// is a property of the page. Recovery is about to dispatch at a node it
 				// MATCHED rather than resolved, and a submit dispatched at a guessed
@@ -262,7 +324,7 @@ func (h *Handlers) executeActionResilient(ctx context.Context, req *bridge.Actio
 			// Nothing was dispatched, so there is no recovery record to publish: the
 			// refusal happened before the match was used for anything. Absence cannot be
 			// misread, where a block reading recovered:true would suggest a click landed.
-			if errors.Is(recErr, ErrStaleSubmitTarget) {
+			if errors.Is(recErr, ErrStaleSubmitTarget) || errors.As(recErr, new(*RecoveredNameMismatchError)) {
 				return nil, "", nil, recErr
 			}
 			return nil, "", &rr, refNotFound(req.Ref)
@@ -297,6 +359,9 @@ func (h *Handlers) executeActionResilient(ctx context.Context, req *bridge.Actio
 			recovery.ClassifyFailure(err),
 			func(c context.Context, _ string, nodeID int64) (map[string]any, error) {
 				req.NodeID = nodeID
+				if err := h.refuseRecoveredNameMismatch(resolvedTabID, *req, nodeID); err != nil {
+					return nil, err
+				}
 				if secErr := h.refreshActionSecondaryTargets(c, resolvedTabID, req); secErr != nil {
 					return nil, secErr
 				}
@@ -305,8 +370,11 @@ func (h *Handlers) executeActionResilient(ctx context.Context, req *bridge.Actio
 			},
 		)
 		rr = &r2
-		if recErr == nil {
+		switch {
+		case recErr == nil:
 			result, err = recRes, nil
+		case errors.As(recErr, new(*RecoveredNameMismatchError)):
+			return nil, backend, nil, recErr
 		}
 	}
 	return result, backend, rr, err

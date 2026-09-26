@@ -124,6 +124,7 @@ func (h *Handlers) classifyActionError(err error, req bridge.ActionRequest, tabI
 	prefixed := fmt.Sprintf("action %s: %v", req.Kind, err)
 	var noOption *bridgecdpops.NoOptionMatchError
 	var elementState *bridgecdpops.ElementStateError
+	var nameMismatch *RecoveredNameMismatchError
 	switch {
 	case errors.Is(err, bridge.ErrUnknownAction):
 		return h.unknownActionKind(req.Kind)
@@ -133,6 +134,8 @@ func (h *Handlers) classifyActionError(err error, req bridge.ActionRequest, tabI
 		return actionErrorReply{status: http.StatusBadRequest, code: "unknown_key", message: prefixed}
 	case errors.Is(err, ErrStaleSubmitTarget):
 		return actionErrorReply{status: http.StatusNotFound, code: "submit_target_not_found", message: refNotFound(req.Ref).Error(), details: staleSubmitTargetDetails()}
+	case errors.As(err, &nameMismatch):
+		return recoveredNameMismatchFailure(nameMismatch)
 	case browserops.IsIDPIBlocked(err):
 		return actionErrorReply{status: http.StatusForbidden, code: "idpi_blocked", message: err.Error()}
 	}
@@ -170,6 +173,16 @@ func refNotFoundFailure(err error, rr *recovery.RecoveryResult) actionErrorReply
 		details["recovery"] = rr
 	}
 	return actionErrorReply{status: http.StatusNotFound, code: "ref_not_found", message: err.Error(), details: details}
+}
+
+func recoveredNameMismatchFailure(err *RecoveredNameMismatchError) actionErrorReply {
+	details := remedy.Details("The element this ref named is gone; the closest match has another name. Re-snapshot and pick the element you mean.", reSnapshot.Remedy())
+	details["dispatched"] = false
+	details["originalRef"] = err.OriginalRef
+	details["originalName"] = err.OriginalName
+	details["candidateRef"] = err.CandidateRef
+	details["candidateName"] = err.CandidateName
+	return actionErrorReply{status: http.StatusConflict, code: string(bridgecdpops.ElementReplaced), message: err.Error(), details: details}
 }
 
 func availableOptionsHint(options []bridgecdpops.SelectOption) string {
