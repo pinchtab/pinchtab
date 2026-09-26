@@ -67,9 +67,6 @@ const prepareFillJS = `function(v) {
 	} else if (this instanceof window.HTMLInputElement) {
 		proto = window.HTMLInputElement.prototype;
 	}
-	if (this.disabled) {
-		return {kind: 'disabled', element: describe};
-	}
 	if (!proto && this.isContentEditable) {
 		this.focus();
 		var range = document.createRange();
@@ -92,6 +89,9 @@ const prepareFillJS = `function(v) {
 }`
 
 func FillByNodeID(ctx context.Context, nodeID int64, value string) error {
+	if err := RefuseDisabled(ctx, nodeID); err != nil {
+		return err
+	}
 	return chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
 		target := chromedp.FromContext(ctx).Target
 		objectID, err := resolveNodeObjectID(ctx, nodeID)
@@ -122,9 +122,6 @@ func FillByNodeID(ctx context.Context, nodeID int64, value string) error {
 		case "none":
 			return &ElementStateError{State: ElementNotFillable, Element: prepared.Result.Value.Element,
 				Reason: "is not fillable: use an input, textarea, select or contenteditable element"}
-		case "disabled":
-			return &ElementStateError{State: ElementNotEditable, Element: prepared.Result.Value.Element,
-				Reason: "is disabled"}
 		case "editable":
 			if value == "" {
 				return nil
@@ -160,6 +157,9 @@ func resolveNodeObjectID(ctx context.Context, nodeID int64) (string, error) {
 // untouched, since setting .value on an input or a custom dropdown either acts
 // as fill or does nothing while reporting success.
 func SelectByNodeID(ctx context.Context, nodeID int64, value string) (string, error) {
+	if err := RefuseDisabled(ctx, nodeID); err != nil {
+		return "", err
+	}
 	var matchedBy string
 	err := chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
 		objectID, err := resolveNodeObjectID(ctx, nodeID)
@@ -245,10 +245,36 @@ func SelectByNodeID(ctx context.Context, nodeID int64, value string) (string, er
 	return matchedBy, err
 }
 
+const disabledProbeJS = `function() {
+	return {
+		disabled: this.nodeType === 1 && this.matches(':disabled'),
+		element: this.tagName ? this.tagName.toLowerCase() + (this.id ? '#' + this.id : '') : ''
+	};
+}`
+
+// RefuseDisabled uses the native :disabled match, so a control inside a
+// disabled <fieldset> is refused too, not only one with its own attribute.
+func RefuseDisabled(ctx context.Context, nodeID int64) error {
+	var probe struct {
+		Disabled bool   `json:"disabled"`
+		Element  string `json:"element"`
+	}
+	if err := CallFunctionOnNode(ctx, nodeID, disabledProbeJS, nil, &probe); err != nil {
+		return err
+	}
+	if probe.Disabled {
+		return &ElementStateError{State: ElementNotEditable, Element: probe.Element, Reason: "is disabled"}
+	}
+	return nil
+}
+
 // FocusByNodeID focuses the element, classifying a refusal by inspecting the
 // element rather than by CDP's one "Element is not focusable" message, which
 // covers a hidden, a disabled and a plain non-focusable element alike.
 func FocusByNodeID(ctx context.Context, nodeID int64) error {
+	if err := RefuseDisabled(ctx, nodeID); err != nil {
+		return err
+	}
 	var outcome struct {
 		State   string `json:"state"`
 		Element string `json:"element"`
@@ -260,8 +286,6 @@ func FocusByNodeID(ctx context.Context, nodeID int64) error {
 	case "not_visible":
 		return &ElementStateError{State: ElementNotVisible, Element: outcome.Element,
 			Reason: "is not rendered (hidden by display:none or detached from the page)"}
-	case "disabled":
-		return &ElementStateError{State: ElementNotEditable, Element: outcome.Element, Reason: "is disabled"}
 	case "not_focusable":
 		return &ElementStateError{State: ElementNotFocusable, Element: outcome.Element,
 			Reason: "cannot take focus: give it a tabindex or focus a control inside it"}
@@ -273,9 +297,6 @@ const focusJS = `function() {
 	var element = this.tagName.toLowerCase() + (this.id ? '#' + this.id : '');
 	if (!this.isConnected || this.getClientRects().length === 0) {
 		return {state: 'not_visible', element: element};
-	}
-	if (this.disabled) {
-		return {state: 'disabled', element: element};
 	}
 	this.focus();
 	if (this.ownerDocument.activeElement !== this) {
