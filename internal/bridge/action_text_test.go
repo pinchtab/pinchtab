@@ -155,26 +155,30 @@ func TestTypeRefusesATargetThatCannotTakeFocus(t *testing.T) {
 }
 
 func TestTypeIntoARemovedNodeIsRefusedAsDetached(t *testing.T) {
-	ctx := newTypeFixture(t)
-	node, err := firstNodeBySelector(ctx, "#q")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.kept = document.getElementById('q'); window.kept.remove()`, nil)); err != nil {
-		t.Fatal(err)
-	}
+	for name, humanize := range map[string]bool{"direct": false, "humanized": true} {
+		t.Run(name, func(t *testing.T) {
+			ctx := newTypeFixture(t)
+			node, err := firstNodeBySelector(ctx, "#q")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := chromedp.Run(ctx, chromedp.Evaluate(`window.kept = document.getElementById('q'); window.kept.remove()`, nil)); err != nil {
+				t.Fatal(err)
+			}
 
-	_, err = (&Bridge{}).actionType(ctx, ActionRequest{Kind: "type", NodeID: int64(node.BackendNodeID), Text: "lost"})
+			_, err = (&Bridge{}).actionType(ctx, ActionRequest{Kind: "type", NodeID: int64(node.BackendNodeID), Text: "lost", Humanize: &humanize})
 
-	if !errors.Is(err, bridgecdpops.ErrNodeDetached) {
-		t.Fatalf("actionType(removed input) = %v, want ErrNodeDetached", err)
-	}
-	var kept string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.kept.value`, &kept)); err != nil {
-		t.Fatal(err)
-	}
-	if kept != "start" {
-		t.Fatalf("removed input holds %q, want it untouched", kept)
+			if !errors.Is(err, bridgecdpops.ErrNodeDetached) {
+				t.Fatalf("actionType(removed input) = %v, want ErrNodeDetached", err)
+			}
+			var kept string
+			if err := chromedp.Run(ctx, chromedp.Evaluate(`window.kept.value`, &kept)); err != nil {
+				t.Fatal(err)
+			}
+			if kept != "start" {
+				t.Fatalf("removed input holds %q, want it untouched", kept)
+			}
+		})
 	}
 }
 
