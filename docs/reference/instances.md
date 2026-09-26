@@ -86,6 +86,7 @@ Notes:
 - request-supplied extension paths are rejected (so `pinchtab instance start --extension` fails with `400`);
   configure `browser.extensionPaths` on the server instead. By default, PinchTab uses the local `extensions/` directory under its state/config folder.
 - if the profile already has an active instance, or the requested `port` is held by another instance, the response is `409` with code `instance_already_running` and `details` naming that instance (`instanceId`, `profile`, `port`, `url`, `status`, `hint`), so you can reuse it instead of listing instances to find it. `/instances/launch` and `/profiles/{id}/start` return the same body.
+- if the requested `port` is held by a process PinchTab does not manage, the response is `409` with code `port_in_use` and `details` naming the `port` and, when known, the `pid` and `command` holding it.
 
 ### `POST /instances/launch`
 

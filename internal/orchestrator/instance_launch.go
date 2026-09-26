@@ -66,6 +66,36 @@ func (e *InstanceAlreadyRunningError) Details() map[string]any {
 	}
 }
 
+type PortInUseError struct {
+	Port    string
+	PID     int
+	Command string
+}
+
+func (e *PortInUseError) Error() string {
+	if e.PID <= 0 {
+		return fmt.Sprintf("instance port %s is already in use on this machine", e.Port)
+	}
+	process := fmt.Sprintf("pid %d", e.PID)
+	if e.Command != "" {
+		process = fmt.Sprintf("%s (%s)", process, e.Command)
+	}
+	owner := "the process"
+	if strings.Contains(strings.ToLower(e.Command), "pinchtab") {
+		owner = "the stale process"
+	}
+	return fmt.Sprintf("instance port %s is already in use by %s; stop %s and restart PinchTab, for example: kill %d", e.Port, process, owner, e.PID)
+}
+
+func (e *PortInUseError) Details() map[string]any {
+	details := map[string]any{"port": e.Port, "hint": "pick another port, or stop the process holding it"}
+	if e.PID > 0 {
+		details["pid"] = e.PID
+		details["command"] = e.Command
+	}
+	return details
+}
+
 func (o *Orchestrator) LaunchWithOptions(name, port string, headless bool, opts LaunchOptions) (*bridge.Instance, error) {
 	// Validate profile name to prevent path traversal attacks
 	if err := profiles.ValidateProfileName(name); err != nil {
@@ -118,7 +148,7 @@ func (o *Orchestrator) LaunchWithOptions(name, port string, headless bool, opts 
 	portInspection := o.runner.InspectPort(port)
 	if !portInspection.Available {
 		o.mu.Unlock()
-		err := portConflictError(port, portInspection)
+		err := &PortInUseError{Port: port, PID: portInspection.PID, Command: strings.TrimSpace(portInspection.Command)}
 		slog.Error("instance launch blocked by port conflict", "profile", name, "port", port, "pid", portInspection.PID, "command", portInspection.Command, "error", err.Error())
 		return nil, err
 	}

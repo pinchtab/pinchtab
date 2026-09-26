@@ -1047,3 +1047,24 @@ func TestInstanceHandlersDecideOnALockedCopyWhileStopRuns(t *testing.T) {
 	}()
 	wg.Wait()
 }
+
+func TestHandleStartInstance_ForeignPortHolderIsAConflictNamingTheProcess(t *testing.T) {
+	stubPortAvailability(t, func(int) bool { return true })
+	o := NewOrchestratorWithRunner(t.TempDir(), &mockRunner{portInfo: PortInspection{PID: 4321, Command: "nginx"}})
+
+	w := postStartInstance(t, o, `{"port":"9999"}`)
+
+	if w.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409 body=%s", w.Code, w.Body.String())
+	}
+	var payload struct {
+		Code    string         `json:"code"`
+		Details map[string]any `json:"details"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode: %v body=%s", err, w.Body.String())
+	}
+	if payload.Code != "port_in_use" || payload.Details["port"] != "9999" || payload.Details["pid"] != float64(4321) || payload.Details["command"] != "nginx" {
+		t.Fatalf("body = %s, want code port_in_use naming port 9999 held by pid 4321 (nginx)", w.Body.String())
+	}
+}

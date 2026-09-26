@@ -276,6 +276,11 @@ func writeLaunchError(w http.ResponseWriter, err error) {
 		httpx.ErrorCode(w, http.StatusConflict, "instance_already_running", running.Error(), false, running.Details())
 		return
 	}
+	var portInUse *PortInUseError
+	if errors.As(err, &portInUse) {
+		httpx.ErrorCode(w, http.StatusConflict, "port_in_use", portInUse.Error(), false, portInUse.Details())
+		return
+	}
 	var unknown *UnknownBrowserError
 	if errors.As(err, &unknown) {
 		httpx.Error(w, http.StatusBadRequest, err)
