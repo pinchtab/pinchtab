@@ -1,6 +1,6 @@
 #!/bin/bash
 # navigate-refused-basic.sh — a navigation whose page load fails at the network
-# level answers 502 with the net:: code, on a new tab and on an existing one,
+# level answers 502 page_load_failed with the bare net error, on a new tab and on an existing one,
 # and a failed new tab is not left behind on the browser error page.
 
 GROUP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -12,6 +12,8 @@ assert_refused() {
   local label="$1"
   assert_http_status 502 "$label"
   assert_contains "$(echo "$RESULT" | jq -r '.error')" "net::ERR_CONNECTION_REFUSED" "$label names the net error"
+  assert_result_eq '.code' "page_load_failed" "$label answers code page_load_failed"
+  assert_result_eq '.details.netError' "ERR_CONNECTION_REFUSED" "$label carries the bare net error"
 }
 
 # ─────────────────────────────────────────────────────────────────
