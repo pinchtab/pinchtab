@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/pinchtab/pinchtab/internal/httpx"
+	"golang.org/x/net/html"
 )
 
 // scanInspectContentForIDPI runs the IDPI prompt-injection scan over the page
@@ -53,12 +54,61 @@ func (h *Handlers) scanInspectContentForIDPI(w http.ResponseWriter, kind inspect
 func inspectScanCorpus(kind inspectKind, payload inspectPayload) string {
 	switch kind {
 	case inspectKindHTML:
-		return payload.HTML
+		return htmlScanCorpus(payload.HTML)
 	case inspectKindStyles:
 		return styleValuesCorpus(payload.Styles)
 	default:
 		return ""
 	}
+}
+
+// htmlScanCorpus keeps what a reader of /html can be steered by: visible text,
+// attribute values and comments. Tag names, style bodies and script code trip
+// the engine's gibberish and entropy heuristics without carrying instructions.
+func htmlScanCorpus(markup string) string {
+	z := html.NewTokenizer(strings.NewReader(markup))
+	var sb strings.Builder
+	var rawTextDepth int
+	appendLine := func(text string) {
+		if text = strings.TrimSpace(text); text != "" {
+			sb.WriteString(text)
+			sb.WriteByte('\n')
+		}
+	}
+	for {
+		switch z.Next() {
+		case html.ErrorToken:
+			return sb.String()
+		case html.TextToken:
+			if rawTextDepth == 0 {
+				appendLine(string(z.Text()))
+			}
+		case html.CommentToken:
+			appendLine(string(z.Text()))
+		case html.StartTagToken, html.SelfClosingTagToken:
+			name, hasAttr := z.TagName()
+			if isRawTextElement(name) {
+				rawTextDepth++
+			}
+			for hasAttr {
+				var val []byte
+				_, val, hasAttr = z.TagAttr()
+				appendLine(string(val))
+			}
+		case html.EndTagToken:
+			if name, _ := z.TagName(); isRawTextElement(name) && rawTextDepth > 0 {
+				rawTextDepth--
+			}
+		}
+	}
+}
+
+func isRawTextElement(name []byte) bool {
+	switch string(name) {
+	case "script", "style":
+		return true
+	}
+	return false
 }
 
 // styleValuesCorpus flattens computed style values into a scannable corpus.
