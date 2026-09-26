@@ -132,9 +132,6 @@ func TestProfileOwnershipReadsTheSharedProcessTable(t *testing.T) {
 }
 
 func TestProfileOwnershipIgnoresAReusedNonPinchtabPID(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("windows assumes every live pid is pinchtab")
-	}
 	profileDir := t.TempDir()
 	stubProfileOwnerProcess(t, profileDir, []osProcess{
 		{PID: 1234, PPID: 1, Args: []string{"/usr/bin/python3", "worker.py"}},
@@ -143,6 +140,53 @@ func TestProfileOwnershipIgnoresAReusedNonPinchtabPID(t *testing.T) {
 
 	if owned, pid := isProfileOwnedByRunningPinchtab(profileDir); owned {
 		t.Fatalf("isProfileOwnedByRunningPinchtab() = true, %d; want false for a reused pid", pid)
+	}
+}
+
+func TestProcessChecksAnswerFromTheSharedTable(t *testing.T) {
+	origTable := processTableFunc
+	t.Cleanup(func() { processTableFunc = origTable })
+	table := []osProcess{
+		{PID: 1234, PPID: 1, Args: []string{"/usr/local/bin/pinchtab", "server"}},
+		{PID: 4321, PPID: 1, Args: []string{"/usr/bin/python3", "worker.py"}},
+	}
+	tests := []struct {
+		name     string
+		table    []osProcess
+		pid      int
+		running  bool
+		pinchtab bool
+	}{
+		{"pinchtab in table", table, 1234, true, true},
+		{"other process in table", table, 4321, true, false},
+		{"pid absent from table", table, 5, false, false},
+		{"empty table fails closed", nil, 5, true, true},
+		{"non-positive pid", table, 0, false, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			processTableFunc = func() []osProcess { return tt.table }
+			running, err := isChromePIDRunning(tt.pid)
+			if err != nil || running != tt.running {
+				t.Errorf("isChromePIDRunning(%d) = %v, %v; want %v", tt.pid, running, err, tt.running)
+			}
+			if got := isPinchTabProcess(tt.pid); got != tt.pinchtab {
+				t.Errorf("isPinchTabProcess(%d) = %v, want %v", tt.pid, got, tt.pinchtab)
+			}
+		})
+	}
+}
+
+func TestKillProcessesDelegatesParsedPIDsToKillChromePIDs(t *testing.T) {
+	origKill := killChromePIDsFunc
+	t.Cleanup(func() { killChromePIDsFunc = origKill })
+	var got []int
+	killChromePIDsFunc = func(pids []int) int { got = pids; return len(pids) }
+
+	err := killProcesses([]chromeProfileProcess{{PID: "12"}, {PID: "x"}, {PID: "-1"}, {PID: "34"}})
+
+	if err != nil || !reflect.DeepEqual(got, []int{12, 34}) {
+		t.Fatalf("killProcesses() = %v, killed %v; want [12 34]", err, got)
 	}
 }
 

@@ -482,6 +482,51 @@ func isProfileOwnedByRunningPinchtab(profileDir string) (bool, int) {
 	return false, 0
 }
 
+// An empty table means the listing failed, not that nothing runs; both checks
+// then fail closed so a live owner is never mistaken for a stale lock.
+func isChromePIDRunning(pid int) (bool, error) {
+	if pid <= 0 {
+		return false, nil
+	}
+	table := processTableFunc()
+	if len(table) == 0 {
+		return true, nil
+	}
+	return processInTable(table, pid) != nil, nil
+}
+
+func isPinchTabProcess(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	table := processTableFunc()
+	if len(table) == 0 {
+		return true
+	}
+	p := processInTable(table, pid)
+	return p != nil && p.isPinchtab()
+}
+
+func processInTable(table []osProcess, pid int) *osProcess {
+	for i := range table {
+		if table[i].PID == pid {
+			return &table[i]
+		}
+	}
+	return nil
+}
+
+func killProcesses(processes []chromeProfileProcess) error {
+	pids := make([]int, 0, len(processes))
+	for _, proc := range processes {
+		if pid, err := strconv.Atoi(proc.PID); err == nil && pid > 0 {
+			pids = append(pids, pid)
+		}
+	}
+	killChromePIDsFunc(pids)
+	return nil
+}
+
 func profileLockPath(profileDir string) string {
 	return filepath.Join(profileDir, "pinchtab.pid")
 }
