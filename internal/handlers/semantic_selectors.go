@@ -110,9 +110,14 @@ func (h *Handlers) resolveSemanticTarget(ctx context.Context, tabID, frameID str
 	if err != nil {
 		return nil, true, err
 	}
+	countsMatches := isStructuredLocator(sel)
+	topK := 1
+	if countsMatches {
+		topK = len(descs)
+	}
 	result, err := h.Matcher.Find(ctx, query, descs, semantic.FindOptions{
 		Threshold: 0.3,
-		TopK:      1,
+		TopK:      topK,
 	})
 	if err != nil {
 		return nil, true, fmt.Errorf("semantic selector: %w", err)
@@ -121,6 +126,10 @@ func (h *Handlers) resolveSemanticTarget(ctx context.Context, tabID, frameID str
 		return nil, true, h.emptySemanticMatchError(ctx, sel, query, descs)
 	}
 	resolved := semanticResolutionOf(result)
+	if countsMatches {
+		resolved.MatchCount = len(result.Matches)
+		resolved.Hint = ambiguousMatchHint(sel, resolved.MatchCount)
+	}
 
 	if scopeBackendNodeID != 0 {
 		for _, node := range nodes {
@@ -208,4 +217,15 @@ func (h *Handlers) countSemanticMatches(ctx context.Context, base string, descs 
 		return 0
 	}
 	return len(result.Matches)
+}
+
+// A structured locator filters candidates by kind before scoring, so every
+// candidate over the threshold is a real match; a free-text query's are not.
+func isStructuredLocator(sel selector.Selector) bool {
+	switch sel.Kind {
+	case selector.KindRole, selector.KindLabel, selector.KindPlaceholder,
+		selector.KindAlt, selector.KindTitle, selector.KindTestID:
+		return true
+	}
+	return false
 }

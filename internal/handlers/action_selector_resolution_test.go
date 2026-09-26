@@ -14,6 +14,7 @@ import (
 	"github.com/pinchtab/pinchtab/internal/bridge"
 	"github.com/pinchtab/pinchtab/internal/config"
 	"github.com/pinchtab/pinchtab/internal/testbrowser"
+	"github.com/pinchtab/semantic"
 )
 
 const ambiguousTargetsPage = `<button id="draft" onclick="window.fired=this.id">Delete draft</button>
@@ -83,5 +84,23 @@ func TestAnActionOnAnUnambiguousOrPositionalSelectorCarriesNoHint(t *testing.T) 
 		if got := postResolvedAction(t, h, selector).Resolved; got != want {
 			t.Errorf("%s resolved = %+v, want %+v", selector, got, want)
 		}
+	}
+}
+
+func TestAnActionOnATwoMatchRoleSelectorNamesItsTargetAndTheCount(t *testing.T) {
+	h, ctx := newAmbiguousTargetsHandlers(t)
+	h.Matcher = semantic.NewCombinedMatcher(semantic.NewHashingEmbedder(128))
+	reply := postResolvedAction(t, h, "role:button")
+
+	var fired string
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.fired`, &fired)); err != nil {
+		t.Fatal(err)
+	}
+	got := reply.Resolved
+	if got.Role != "button" || got.MatchCount != 2 || got.Name != map[string]string{"draft": "Delete draft", "account": "Delete account"}[fired] {
+		t.Fatalf("resolved = %+v fired %q, want the button that fired, named, with matchCount 2", got, fired)
+	}
+	if !strings.Contains(got.Hint, "role:button matched 2 elements") {
+		t.Fatalf("hint = %q, want the selector and the count", got.Hint)
 	}
 }

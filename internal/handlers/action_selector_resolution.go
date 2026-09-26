@@ -136,9 +136,7 @@ func (h *Handlers) resolveActionRequestSelectorInScope(
 		}
 		req.NodeID, req.Selector, req.Ref = match.NodeID, "", ""
 		return actionSelectorResolution{resolved: h.describeSelectorMatch(ctx, tabID, sel, match)}, nil
-	case selector.KindRole, selector.KindLabel, selector.KindPlaceholder,
-		selector.KindAlt, selector.KindTitle, selector.KindTestID,
-		selector.KindFirst, selector.KindLast, selector.KindNth:
+	case selector.KindFirst, selector.KindLast, selector.KindNth:
 		match, err := resolve(sel)
 		if err != nil {
 			return actionSelectorResolution{status: selectorFailureStatus(err)}, frameScopedSelectorError("selector", err)
@@ -160,10 +158,15 @@ func (h *Handlers) describeSelectorMatch(ctx context.Context, tabID string, sel 
 	if resolved.Role == "" && resolved.Name == "" {
 		resolved.Role, resolved.Name, _ = bridge.AXRoleAndName(ctx, match.NodeID)
 	}
-	if match.Count > 1 && !isPositional(sel) {
-		resolved.Hint = fmt.Sprintf("%s matched %d elements and the action went to the one named here; use a ref from a snapshot or a narrower selector to pick another", sel, match.Count)
-	}
+	resolved.Hint = ambiguousMatchHint(sel, match.Count)
 	return resolved
+}
+
+func ambiguousMatchHint(sel selector.Selector, matchCount int) string {
+	if matchCount <= 1 || isPositional(sel) {
+		return ""
+	}
+	return fmt.Sprintf("%s matched %d elements and the action went to the one named here; use a ref from a snapshot or a narrower selector to pick another", sel, matchCount)
 }
 
 func isPositional(sel selector.Selector) bool {
