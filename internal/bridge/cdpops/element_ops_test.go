@@ -8,6 +8,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -326,5 +327,23 @@ func TestCallFunctionOnNodeMarksARerenderedFrameNodeDetached(t *testing.T) {
 	}
 	if err := CallFunctionOnNode(ctx, fresh, "function(){return 1}", nil, nil); err != nil {
 		t.Fatalf("a live node must still resolve: %v", err)
+	}
+}
+
+func TestElementStatesAreDocumentedWithTheirRemedy(t *testing.T) {
+	references := map[string]string{
+		"../../../docs/endpoints.md":                 "| `%s` |",
+		"../../../skills/pinchtab/references/api.md": "  - `%s`",
+	}
+	for path, entry := range references {
+		content, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, state := range ElementStates() {
+			if !strings.Contains(string(content), fmt.Sprintf(entry, state)) {
+				t.Errorf("%s has no entry %q for element state %s", path, fmt.Sprintf(entry, state), state)
+			}
+		}
 	}
 }

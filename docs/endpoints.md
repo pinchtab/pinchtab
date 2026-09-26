@@ -258,6 +258,8 @@ can ever match it, so it is neither a miss to wait for nor a fault to retry, and
 message names the selector.
 `GET /count` is the one exception to the miss rule and answers `200` with `count: 0`: it is asked a
 cardinality, and zero is the honest answer to "how many".
+An element that matches but cannot take the action is a `422` instead, with a code that names
+why — see [Element-state refusals](#element-state-refusals-422).
 
 `/evaluate` is intentionally separate from selector frame scope. `GET/POST /frame` only affects selector-based `/snapshot` and `/action` calls, not arbitrary JavaScript evaluation.
 
@@ -1199,3 +1201,23 @@ the object by key rather than assuming it holds only guidance.
 `pinchtab` renders both fields when a request fails, printing `remedy` into a `Remedy:` line.
 Every value in that slot meets the contract above, whether it came from the server or from
 the CLI's own client-side refusals.
+
+### Element-state refusals (`422`)
+
+An element that exists but cannot take the requested action answers `422` with one of the
+codes below as `code`, the refused element as `details.element` where it is known, and
+`retryable: true` only when waiting can change the answer. A selector that matches nothing is
+not one of these: it is the `404` `element_not_found` described with the read verbs above.
+
+| Code | Answered by | Retryable | Remedy |
+|---|---|---|---|
+| `not_editable` | `fill`, `select`, `check`, `uncheck`, `focus`, `press` on a ref | yes | The element is disabled: wait until the page enables it, then retry |
+| `not_visible` | `click`, `hover`, `dblclick`, `drag`, `scroll` to an element, `focus`, `press` on a ref, `GET /box` | yes | The element is not rendered: `pinchtab wait <selector>` until it appears, then retry |
+| `not_focusable` | `focus`, `type`, `press` on a ref | no | The element cannot take focus: target a control inside it, or give it a `tabindex` |
+| `not_a_select` | `select` | no | A custom dropdown: click the combobox, then click the option; use `fill` for a text input |
+| `not_checkable` | `check`, `uncheck`, `GET /checked` | no | Not a checkbox, radio, switch or ARIA checkable control: target one that is |
+| `not_uncheckable` | `uncheck` on a checked radio | no | A radio cannot be unchecked: `check` another option in its group |
+| `not_fillable` | `fill` | no | Holds no text: use `check`/`uncheck` for a checkbox or radio, otherwise a text-like input, textarea, select or contenteditable element |
+| `element_replaced` | `fill` | no | The page replaced the element's document: take a fresh snapshot and use the new ref |
+
+`pinchtab` exits `3` on every one of these codes.
