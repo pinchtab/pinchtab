@@ -130,6 +130,13 @@ Important behavior:
 - `POST /tab` supports `new` and `focus`
 - `POST /close` closes the `tabId` supplied in the JSON body, or the caller's current/default tab when `tabId` is omitted
 
+Navigate failure codes (all 502):
+
+- `host_unresolved`: the host has no DNS record
+- `page_load_failed`: Chrome could not load the page; `details.netError` holds the Chrome reason, such as `ERR_CONNECTION_REFUSED`
+- `auth_required`: the page answered an HTTP authentication challenge; the tab is kept so credentials can be set on it
+- `nav_binary_aborted`: the URL is a binary file; download it instead
+
 ## Handoff And Manual Intervention
 
 ```text

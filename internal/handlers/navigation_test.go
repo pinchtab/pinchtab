@@ -3,6 +3,7 @@ package handlers
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -665,6 +666,44 @@ func TestIsNavigateAbortedOnBinary(t *testing.T) {
 			result := isNavigateAbortedOnBinary(tt.err, tt.url)
 			if result != tt.expect {
 				t.Errorf("isNavigateAbortedOnBinary(%v, %q) = %v, want %v", tt.err, tt.url, result, tt.expect)
+			}
+		})
+	}
+}
+
+func TestHandleNavigate_PageLoadFailureNamesTheNetError(t *testing.T) {
+	stubNavigateHostResolution(t, func(context.Context, string, string) ([]net.IP, error) {
+		return []net.IP{net.ParseIP("93.184.216.34")}, nil
+	})
+	for _, tc := range []struct {
+		name         string
+		navErr       error
+		wantStatus   int
+		wantCode     string
+		wantNetError string
+	}{
+		{"connection refused", fmt.Errorf("%w net::ERR_CONNECTION_REFUSED", bridge.ErrPageLoadFailed), http.StatusBadGateway, "page_load_failed", "ERR_CONNECTION_REFUSED"},
+		{"no net error", fmt.Errorf("%w: https://example.com could not be loaded", bridge.ErrPageLoadFailed), http.StatusBadGateway, "page_load_failed", ""},
+		{"invalid url", fmt.Errorf("%w net::ERR_INVALID_URL", bridge.ErrPageLoadFailed), http.StatusBadRequest, "error", ""},
+		{"redirect limit", bridge.ErrTooManyRedirects, http.StatusUnprocessableEntity, "error", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := New(&mockBridge{navigateErr: tc.navErr}, &config.RuntimeConfig{}, nil, nil, nil)
+			w := httptest.NewRecorder()
+			h.HandleNavigate(w, httptest.NewRequest("POST", "/navigate", bytes.NewReader([]byte(`{"url":"https://example.com"}`))))
+
+			var resp struct {
+				Code    string `json:"code"`
+				Details struct {
+					NetError string `json:"netError"`
+				} `json:"details"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+				t.Fatal(err)
+			}
+			if w.Code != tc.wantStatus || resp.Code != tc.wantCode || resp.Details.NetError != tc.wantNetError {
+				t.Fatalf("got %d %q netError %q, want %d %q netError %q: %s",
+					w.Code, resp.Code, resp.Details.NetError, tc.wantStatus, tc.wantCode, tc.wantNetError, w.Body.String())
 			}
 		})
 	}

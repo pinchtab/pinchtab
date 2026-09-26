@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -532,7 +533,7 @@ func (h *Handlers) runNavigate(w http.ResponseWriter, r *http.Request, ex navExe
 					"close tabs or restart PinchTab", navErr))
 			return
 		}
-		navigateErrorWithHint(w, classifyNavigateError(navErr), navErr, ex.url)
+		navigateErrorWithHint(w, navErr, ex.url)
 		return
 	}
 
@@ -603,7 +604,16 @@ func (h *Handlers) runNavigate(w http.ResponseWriter, r *http.Request, ex navExe
 }
 
 func isAuthRequired(navErr error) bool {
-	return errors.Is(navErr, bridge.ErrPageLoadFailed) && strings.Contains(navErr.Error(), "ERR_INVALID_AUTH_CREDENTIALS")
+	return errors.Is(navErr, bridge.ErrPageLoadFailed) && chromeNetError(navErr) == "ERR_INVALID_AUTH_CREDENTIALS"
+}
+
+var chromeNetErrorPattern = regexp.MustCompile(`net::(ERR_[A-Z0-9_]+)`)
+
+func chromeNetError(err error) string {
+	if match := chromeNetErrorPattern.FindStringSubmatch(err.Error()); match != nil {
+		return match[1]
+	}
+	return ""
 }
 
 // The tab stays open so credentials can be set on it; a new tab is filed as this
@@ -626,20 +636,20 @@ func navigateAuthRequired(w http.ResponseWriter, navErr error, tabID string) {
 	httpx.ErrorCode(w, http.StatusBadGateway, "auth_required", fmt.Sprintf("navigate: %s", navErr.Error()), false, details)
 }
 
-// classifyNavigateError maps a Navigate error to an HTTP status: 422 for redirect
-// overflow, 400 for invalid-URL signals, else 500.
-func classifyNavigateError(navErr error) int {
+// classifyNavigateError maps a Navigate error to an HTTP status and code: 422 for
+// redirect overflow, 400 for invalid-URL signals, 502 page_load_failed, else 500.
+func classifyNavigateError(navErr error) (int, string) {
 	if errors.Is(navErr, bridge.ErrTooManyRedirects) {
-		return 422
+		return 422, "error"
 	}
 	errMsg := navErr.Error()
 	if strings.Contains(errMsg, "invalid URL") || strings.Contains(errMsg, "Cannot navigate to invalid URL") || strings.Contains(errMsg, "ERR_INVALID_URL") {
-		return 400
+		return 400, "error"
 	}
 	if errors.Is(navErr, bridge.ErrPageLoadFailed) {
-		return http.StatusBadGateway
+		return http.StatusBadGateway, "page_load_failed"
 	}
-	return 500
+	return 500, "error"
 }
 
 // navResponse builds the navigate JSON body. When routeAlways is true the route
@@ -750,14 +760,19 @@ func isNavigateAbortedOnBinary(err error, url string) bool {
 // the command. The URL is known here, so the remedy is the whole command.
 var downloadInstead = remedy.Declare(`pinchtab download "<url>"`)
 
-func navigateErrorWithHint(w http.ResponseWriter, code int, err error, url string) {
+func navigateErrorWithHint(w http.ResponseWriter, err error, url string) {
 	if isNavigateAbortedOnBinary(err, url) {
 		httpx.ErrorCode(w, 502, "nav_binary_aborted", fmt.Sprintf("navigate: %s", err.Error()), false,
 			remedy.Details("Chrome cannot render binary/compressed files, so this URL has to be downloaded instead.",
 				downloadInstead.Fill(url)))
 		return
 	}
-	httpx.Error(w, code, fmt.Errorf("navigate: %w", err))
+	status, code := classifyNavigateError(err)
+	var details map[string]any
+	if netError := chromeNetError(err); code == "page_load_failed" && netError != "" {
+		details = map[string]any{"netError": netError}
+	}
+	httpx.ErrorCode(w, status, code, fmt.Sprintf("navigate: %s", err.Error()), false, details)
 }
 
 func navigateTargetFailure(err error) (status int, code string) {
