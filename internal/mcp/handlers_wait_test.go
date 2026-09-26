@@ -2,6 +2,8 @@ package mcp
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -160,5 +162,36 @@ func TestHandleWaitNegativeMs(t *testing.T) {
 	}
 	if !strings.Contains(text, "0") {
 		t.Errorf("expected 0ms for negative input, got %s", text)
+	}
+}
+
+func TestHandleWaitReportsATimeoutAsAnError(t *testing.T) {
+	for _, tc := range []struct {
+		name, reply string
+		isError     bool
+		want        []string
+	}{
+		{"timeout", `{"waited":false,"elapsed":300,"error":"timeout after 300ms waiting for selector"}`, true, []string{"timeout after 300ms waiting for selector"}},
+		{"thrown fn", `{"waited":false,"elapsed":300,"error":"timeout after 300ms waiting for fn","lastError":"TypeError: Cannot read properties of null"}`, true, []string{"timeout after 300ms waiting for fn", "TypeError: Cannot read properties of null"}},
+		{"satisfied", `{"waited":true,"elapsed":20,"match":".loaded"}`, false, []string{".loaded"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(tc.reply))
+			}))
+			defer srv.Close()
+
+			r := callTool(t, "pinchtab_wait", map[string]any{"for": "selector", "value": ".loaded"}, srv)
+			text := resultText(t, r)
+			if r.IsError != tc.isError {
+				t.Fatalf("isError = %v, want %v: %s", r.IsError, tc.isError, text)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(text, want) {
+					t.Errorf("result %q does not carry %q", text, want)
+				}
+			}
+		})
 	}
 }
