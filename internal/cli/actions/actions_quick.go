@@ -22,7 +22,7 @@ func Quick(client *http.Client, base, token string, args []string) {
 	// ceiling), so it returns promptly on fast pages and replaces the old fixed
 	// 1s sleep without regressing slow ones.
 	navBody := map[string]any{"url": args[0], "waitFor": "networkidle"}
-	navResult := apiclient.DoPost(client, base, token, "/navigate", navBody)
+	navResult := apiclient.DoPostQuiet(client, base, token, "/navigate", navBody)
 
 	fmt.Println()
 	fmt.Println(cli.StyleStdout(cli.HeadingStyle, "Page structure"))

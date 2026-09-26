@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/pinchtab/pinchtab/internal/handlers"
@@ -66,5 +67,23 @@ func TestQuickSendsOnlyParametersTheServerHonours(t *testing.T) {
 	}
 	if len(controls.Ignored) > 0 {
 		t.Errorf("the server ignores %v of the parameters this action sends, so those flags do nothing", controls.Ignored)
+	}
+}
+
+func TestQuickPrintsTheNavigationOnceAsItsOwnLines(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/navigate" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"title":"Example Domain","url":"http://example.test/"}`))
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = w.Write([]byte("e1 link \"More\"\n"))
+	}))
+	defer srv.Close()
+
+	out := captureStdout(t, func() { Quick(srv.Client(), srv.URL, "", []string{"http://example.test/"}) })
+	if strings.Contains(out, `"title"`) || strings.Count(out, "Example Domain") != 1 {
+		t.Fatalf("quick printed the navigate reply as JSON as well as its own lines:\n%s", out)
 	}
 }
