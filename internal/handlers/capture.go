@@ -125,7 +125,7 @@ func (h *Handlers) HandleCapture(w http.ResponseWriter, r *http.Request) {
 		opts.Image.BeyondViewport = false
 		nodeID, sErr := h.resolveSelectorNodeID(tCtx, resolvedTabID, selector)
 		if sErr != nil {
-			h.respondSelectorFailure(w, frameScopedSelectorError("selector", sErr))
+			h.respondSelectorFailure(w, frameScopedSelectorError("selector", sErr), selector)
 			return
 		}
 		opts.ScopeBackendNodeID = nodeID

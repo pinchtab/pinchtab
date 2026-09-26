@@ -132,7 +132,7 @@ func (h *Handlers) HandleScreenshot(w http.ResponseWriter, r *http.Request) {
 	clip, clipErr := h.resolveScreenshotClip(tCtx, resolvedTabID, req.selector)
 	h.publishVocabIfReepoched(w, resolvedTabID, vocabBefore)
 	if clipErr != nil {
-		h.respondResolutionFailure(w, clipErr.status, clipErr.err)
+		h.respondResolutionFailureFor(w, clipErr.status, clipErr.err, req.selector)
 		return
 	}
 

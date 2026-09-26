@@ -68,6 +68,7 @@ func (h *Handlers) HandleText(w http.ResponseWriter, r *http.Request) {
 	h.waitForReadyState(tCtx)
 	selectorParam := r.URL.Query().Get("selector")
 	refParam := r.URL.Query().Get("ref")
+	requested := inspectSelectorParam(r)
 	ghostRoute := textRoute != nil && textRoute.UsedBrowser == config.BrowserGhostChrome
 	for attempt := 0; attempt < 2; attempt++ {
 		var modalNodeID int64
@@ -76,7 +77,7 @@ func (h *Handlers) HandleText(w http.ResponseWriter, r *http.Request) {
 		if !ghostRoute {
 			modalNodeID, modalOpen, err = bridge.TopmostModalNodeID(tCtx, targetFrameID)
 			if err != nil {
-				h.respondSelectorFailure(w, err)
+				h.respondSelectorFailure(w, err, requested)
 				return
 			}
 		}
@@ -96,7 +97,7 @@ func (h *Handlers) HandleText(w http.ResponseWriter, r *http.Request) {
 		if !ghostRoute {
 			afterNodeID, afterOpen, scopeErr := bridge.TopmostModalNodeID(tCtx, targetFrameID)
 			if scopeErr != nil {
-				h.respondSelectorFailure(w, fmt.Errorf("recheck topmost dialog: %w", scopeErr))
+				h.respondSelectorFailure(w, fmt.Errorf("recheck topmost dialog: %w", scopeErr), requested)
 				return
 			}
 			stable = modalNodeID == afterNodeID && modalOpen == afterOpen
@@ -106,7 +107,7 @@ func (h *Handlers) HandleText(w http.ResponseWriter, r *http.Request) {
 		}
 		if err != nil {
 			if selectorParam != "" || refParam != "" {
-				h.respondSelectorFailure(w, fmt.Errorf("element text extract: %w", err))
+				h.respondSelectorFailure(w, fmt.Errorf("element text extract: %w", err), requested)
 				return
 			}
 			httpx.Error(w, http.StatusInternalServerError, err)

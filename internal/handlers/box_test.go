@@ -141,7 +141,7 @@ func TestHandleGetBoxOnAnUnrenderedElementIsNotVisible(t *testing.T) {
 		status   int
 		want     []string
 	}{
-		{"#hidden", http.StatusUnprocessableEntity, []string{`"code":"not_visible"`, `"retryable":true`, "The element is not rendered. Wait for it to appear (pinchtab wait"}},
+		{"#hidden", http.StatusUnprocessableEntity, []string{`"code":"not_visible"`, `"retryable":true`, `(pinchtab wait \"#hidden\"), then retry.`}},
 		{"#shown", http.StatusOK, []string{`"width":`}},
 		{"#missing", http.StatusNotFound, []string{`"code":"element_not_found"`}},
 	} {

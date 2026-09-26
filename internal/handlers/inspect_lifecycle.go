@@ -106,7 +106,7 @@ func (h *Handlers) inspectElement(w http.ResponseWriter, r *http.Request, tabID 
 	result, err := fn(tCtx, resolvedTabID)
 	h.publishVocabIfReepoched(w, resolvedTabID, vocabBefore)
 	if err != nil {
-		h.respondSelectorFailure(w, err)
+		h.respondSelectorFailure(w, err, inspectSelectorParam(r))
 		return
 	}
 	httpx.JSON(w, 200, result)

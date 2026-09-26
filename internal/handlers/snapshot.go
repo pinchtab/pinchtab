@@ -213,7 +213,7 @@ func (h *Handlers) HandleSnapshot(w http.ResponseWriter, r *http.Request) {
 			if !ghostRoute {
 				modalNodeID, modalOpen, modalErr = bridge.TopmostModalNodeID(tCtx, frameScope)
 				if modalErr != nil {
-					h.respondSelectorFailure(w, modalErr)
+					h.respondSelectorFailure(w, modalErr, selector)
 					return
 				}
 			}
@@ -224,7 +224,7 @@ func (h *Handlers) HandleSnapshot(w http.ResponseWriter, r *http.Request) {
 			if !ghostRoute {
 				afterNodeID, afterOpen, recheckErr := bridge.TopmostModalNodeID(tCtx, frameScope)
 				if recheckErr != nil {
-					h.respondSelectorFailure(w, fmt.Errorf("recheck topmost dialog: %w", recheckErr))
+					h.respondSelectorFailure(w, fmt.Errorf("recheck topmost dialog: %w", recheckErr), selector)
 					return
 				}
 				if modalNodeID != afterNodeID || modalOpen != afterOpen {
@@ -232,7 +232,7 @@ func (h *Handlers) HandleSnapshot(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			if scopeErr != nil {
-				h.respondSelectorFailure(w, scopeErr)
+				h.respondSelectorFailure(w, scopeErr, selector)
 				return
 			}
 			rawNodes, scopeNodeID, stable = candidateNodes, candidateScope, true

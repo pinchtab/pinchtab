@@ -104,20 +104,26 @@ func selectorFailureCode(err error) string {
 // status from the owner above, and a named code for the miss so the class is
 // readable without parsing the message. Handlers that must return rather than write
 // (the screenshot clip path) call selectorFailureStatus directly.
-func (h *Handlers) respondSelectorFailure(w http.ResponseWriter, err error) {
-	h.respondResolutionFailure(w, selectorFailureStatus(err), err)
+func (h *Handlers) respondSelectorFailure(w http.ResponseWriter, err error, requested string) {
+	h.respondResolutionFailureFor(w, selectorFailureStatus(err), err, requested)
 }
 
-// respondResolutionFailure writes a failure whose status the caller already holds,
-// and is the one writer of a selector failure's code. A crashed browser wins over
-// the code, because the miss is then a symptom rather than the caller's problem.
 func (h *Handlers) respondResolutionFailure(w http.ResponseWriter, status int, err error) {
+	h.respondResolutionFailureFor(w, status, err, "")
+}
+
+// respondResolutionFailureFor writes a failure whose status the caller already
+// holds, and is the one writer of a selector failure's code. requested is the
+// selector or ref the caller asked for, so an element-state hint quotes a command
+// the agent can run; empty when the caller has none. A crashed browser wins over
+// the code, because the miss is then a symptom rather than the caller's problem.
+func (h *Handlers) respondResolutionFailureFor(w http.ResponseWriter, status int, err error, requested string) {
 	if _, crashed := h.browserCrash(); crashed {
 		h.errorWithCrashContext(w, status, err)
 		return
 	}
 	if state, ok := errors.AsType[*bridgecdpops.ElementStateError](err); ok {
-		elementStateFailure(state, err.Error(), bridge.ActionRequest{}).write(w)
+		elementStateFailure(state, err.Error(), bridge.ActionRequest{RequestedSelector: requested}).write(w)
 		return
 	}
 	if code := selectorFailureCode(err); code != "" {

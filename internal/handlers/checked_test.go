@@ -182,9 +182,9 @@ func TestAnElementStateAnswersAlikeOnActionsAndReadVerbs(t *testing.T) {
 			stateErr := &bridgecdpops.ElementStateError{State: state, Element: "input#x", Reason: "refused"}
 
 			action := httptest.NewRecorder()
-			h.classifyActionError(stateErr, bridge.ActionRequest{}, "tab1", nil, false).write(action)
+			h.classifyActionError(stateErr, bridge.ActionRequest{RequestedSelector: "#x"}, "tab1", nil, false).write(action)
 			read := httptest.NewRecorder()
-			h.respondResolutionFailure(read, selectorFailureStatus(stateErr), stateErr)
+			h.respondResolutionFailureFor(read, selectorFailureStatus(stateErr), stateErr, "#x")
 
 			type reply struct {
 				Code      string         `json:"code"`
