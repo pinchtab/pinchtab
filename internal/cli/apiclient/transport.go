@@ -24,6 +24,7 @@ type request struct {
 	base    string
 	quiet   bool
 	vocab   *vocabCapture
+	hints   map[string]string
 }
 
 type vocabCapture struct {
@@ -52,6 +53,17 @@ func WithBody(body map[string]any) RequestOption {
 
 func WithHeaders(headers map[string]string) RequestOption {
 	return func(r *request) { r.headers = headers }
+}
+
+// WithCodeHint adds guidance the server cannot give because only the caller knows how
+// the request was spelled, shown when the response fails with code.
+func WithCodeHint(code, hint string) RequestOption {
+	return func(r *request) {
+		if r.hints == nil {
+			r.hints = map[string]string{}
+		}
+		r.hints[code] = hint
+	}
 }
 
 func Quiet() RequestOption {

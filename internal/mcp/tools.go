@@ -193,9 +193,10 @@ func allTools() []mcp.Tool {
 			mcp.WithNumber("deltaX", mcp.Description("Horizontal wheel delta for precise scrolling")),
 			mcp.WithNumber("deltaY", mcp.Description("Vertical wheel delta for precise scrolling")),
 			mcp.WithString("direction", mcp.Description(
-				"Convenience direction: 'down', 'left', 'right' or 'up'. Moves "+scrollStepDescription+
+				"Convenience direction: 'down', 'left', 'right' or 'up' moves "+scrollStepDescription+
 					" per step, the same distance as the CLI's `pinchtab scroll <direction>`; multiply it with 'steps' or override it with 'pixels'. "+
 					"With a selector or nodeId it scrolls that far INSIDE the element (wheel semantics) rather than revealing it. "+
+					"'top'/'bottom' jump to the page end, without selector or pixels. "+
 					"It cannot be combined with deltaX/deltaY, which set their own magnitude.")),
 			mcp.WithNumber("steps", mcp.Description("Multiplier for direction-based scrolling (default 1), so steps=2 moves twice "+scrollStepDescription)),
 			mcp.WithNumber("x", mcp.Description("Optional X coordinate for wheel target")),

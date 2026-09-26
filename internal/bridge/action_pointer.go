@@ -12,6 +12,7 @@ import (
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 	bridgecdpops "github.com/pinchtab/pinchtab/internal/bridge/cdpops"
+	"github.com/pinchtab/pinchtab/internal/scroll"
 )
 
 var scrollByCoordinateAction = ScrollByCoordinate
@@ -614,6 +615,9 @@ func scrollDelta(req ActionRequest) (int, int, error) {
 }
 
 func (b *Bridge) actionScroll(ctx context.Context, req ActionRequest) (map[string]any, error) {
+	if req.ScrollTo != "" {
+		return scrollToPageEnd(ctx, req)
+	}
 	scaleScreencastCoords(ctx, &req)
 	if req.NodeID > 0 {
 		return map[string]any{"scrolled": true}, ScrollByNodeID(ctx, req.NodeID)
@@ -651,6 +655,26 @@ func (b *Bridge) actionScroll(ctx context.Context, req ActionRequest) (map[strin
 			"deltaY":  scrollY,
 		},
 		scrollByCoordinateAction(ctx, scrollTargetX, scrollTargetY, scrollX, scrollY, req.Modifiers)
+}
+
+const scrollToPageEndJS = `(function(end) {
+	var page = document.scrollingElement || document.documentElement;
+	window.scrollTo({left: window.scrollX, top: end === 'top' ? 0 : page.scrollHeight, behavior: 'instant'});
+	return window.scrollY;
+})(%q)`
+
+func scrollToPageEnd(ctx context.Context, req ActionRequest) (map[string]any, error) {
+	if !scroll.IsPageEnd(req.ScrollTo) {
+		return nil, NewInvalidActionRequestError(fmt.Sprintf("scrollTo must be %q or %q, got %q", scroll.PageTop, scroll.PageBottom, req.ScrollTo))
+	}
+	if req.NodeID > 0 || req.Selector != "" || req.HasScroll || req.HasDelta || req.HasXY {
+		return nil, NewInvalidActionRequestError("scrollTo jumps the page to an end; send it without a selector, coordinates or a scroll distance")
+	}
+	var scrollY float64
+	if err := chromedp.Run(ctx, chromedp.Evaluate(fmt.Sprintf(scrollToPageEndJS, req.ScrollTo), &scrollY)); err != nil {
+		return nil, fmt.Errorf("scroll to page %s: %w", req.ScrollTo, err)
+	}
+	return map[string]any{"scrolled": true, "scrollTo": req.ScrollTo, "scrollY": scrollY}, nil
 }
 
 func (b *Bridge) actionDrag(ctx context.Context, req ActionRequest) (map[string]any, error) {

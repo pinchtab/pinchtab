@@ -150,7 +150,8 @@ pinchtab scroll 800            # scroll page down 800px
 pinchtab scroll -300           # scroll page up 300px
 pinchtab scroll --dy -300      # the same, as a flag
 pinchtab scroll --dx -120      # scroll page left 120px
-pinchtab scroll down           # named direction: down, left, right, up
+pinchtab scroll down           # named direction: down, left, right, up, top, bottom (top/bottom jump to the page end)
+pinchtab scroll bottom         # jump to the end of the page, e.g. to load more of an infinite feed
 pinchtab scroll '#footer'      # scroll a CSS selector into view
 pinchtab scroll e20            # scroll an element ref into view
 pinchtab scroll 800 --snap-diff

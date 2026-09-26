@@ -303,6 +303,13 @@ func applyKeywordScroll(args scrollArgs, payload map[string]any, hasElementTarge
 			"direction and deltaX/deltaY each set a scroll magnitude; send one — direction for a %s step, or an explicit delta for a precise wheel move",
 			scrollStepDescription))
 	}
+	if resolved.IsPageEnd() {
+		if hasElementTarget || args.hasPixels {
+			return mcp.NewToolResultError(fmt.Sprintf("direction %q jumps the page to its %s end; send it without a selector, nodeId or pixels", args.direction, resolved.PageEnd))
+		}
+		payload[resolved.Axis] = resolved.Value()
+		return nil
+	}
 	if hasElementTarget {
 		payload["kind"] = "mouse-wheel"
 	}

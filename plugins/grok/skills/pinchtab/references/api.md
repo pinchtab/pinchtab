@@ -167,6 +167,10 @@ curl -X POST /action -H 'Content-Type: application/json' \
 curl -X POST /action -H 'Content-Type: application/json' \
   -d '{"kind": "scroll", "scrollY": 800}'
 
+# Jump to the end of the page ("top" jumps back)
+curl -X POST /action -H 'Content-Type: application/json' \
+  -d '{"kind": "scroll", "scrollTo": "bottom"}'
+
 # Click and wait for navigation (link clicks)
 curl -X POST /action -H 'Content-Type: application/json' \
   -d '{"kind": "click", "ref": "e5", "waitNav": true}'

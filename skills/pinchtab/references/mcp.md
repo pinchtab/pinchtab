@@ -67,7 +67,7 @@ A tool refuses any argument it does not declare: the error names the unknown key
 | `pinchtab_select` | Select dropdown option. Required: `selector` or legacy `ref`, plus `value`. Optional: `tabId`. |
 | `pinchtab_check` | Check a checkbox, radio or ARIA checkable and verify it (already checked stays checked, unlike click). Required: `selector` or legacy `ref`. Optional: `tabId`. |
 | `pinchtab_uncheck` | Uncheck a checkbox or ARIA checkable and verify it; a checked radio is refused `not_uncheckable`. Required: `selector` or legacy `ref`. Optional: `tabId`. |
-| `pinchtab_scroll` | Scroll page or element. Optional: `selector` or legacy `ref`, `pixels`, `tabId`, `direction` (`down`/`left`/`right`/`up`, 800px per step — same as the CLI), `steps`. |
+| `pinchtab_scroll` | Scroll page or element. Optional: `selector` or legacy `ref`, `pixels`, `tabId`, `direction` (`down`/`left`/`right`/`up`, 800px per step — same as the CLI; `top`/`bottom` jump to the page end), `steps`. |
 
 ### Keyboard
 | Tool | Description |

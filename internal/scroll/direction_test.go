@@ -5,12 +5,14 @@ import "testing"
 // The vocabulary and the magnitude are asserted here, at the owner, because both
 // surfaces now derive their behaviour from these values: a change made here moves the
 // CLI and MCP together, which is the whole point of the package existing.
-func TestDirectionsCoverBothAxesInBothSignsAtOneStep(t *testing.T) {
+func TestDirectionsCoverBothAxesInBothSignsAtOneStepAndBothPageEnds(t *testing.T) {
 	want := map[string]Direction{
-		"down":  {Axis: "scrollY", Delta: StepPixels},
-		"up":    {Axis: "scrollY", Delta: -StepPixels},
-		"right": {Axis: "scrollX", Delta: StepPixels},
-		"left":  {Axis: "scrollX", Delta: -StepPixels},
+		"down":   {Axis: "scrollY", Delta: StepPixels},
+		"up":     {Axis: "scrollY", Delta: -StepPixels},
+		"right":  {Axis: "scrollX", Delta: StepPixels},
+		"left":   {Axis: "scrollX", Delta: -StepPixels},
+		"top":    {Axis: "scrollTo", PageEnd: "top"},
+		"bottom": {Axis: "scrollTo", PageEnd: "bottom"},
 	}
 
 	for keyword, expected := range want {
@@ -24,10 +26,7 @@ func TestDirectionsCoverBothAxesInBothSignsAtOneStep(t *testing.T) {
 		}
 	}
 	if len(DirectionKeywords()) != len(want) {
-		t.Errorf("keywords = %v, want exactly the four in this table", DirectionKeywords())
-	}
-	if _, ok := DirectionFor("top"); ok {
-		t.Error("'top' resolved; a scroll-to-extreme is an absolute position, not a keyword step")
+		t.Errorf("keywords = %v, want exactly the six in this table", DirectionKeywords())
 	}
 	if _, ok := DirectionFor("DOWN"); ok {
 		t.Error("'DOWN' resolved here; case folding is the caller's job, so a caller that forgets it must fail rather than half-work")
@@ -45,5 +44,19 @@ func TestAKeywordStepIsNotAWheelNotch(t *testing.T) {
 	}
 	if StepPixels < wheelNotch {
 		t.Errorf("StepPixels = %d, smaller than one wheel notch", StepPixels)
+	}
+}
+
+func TestAPageEndCarriesItsEndOnTheWireAndAStepItsDistance(t *testing.T) {
+	bottom, _ := DirectionFor("bottom")
+	if !bottom.IsPageEnd() || bottom.Value() != PageBottom || !IsPageEnd(PageBottom) {
+		t.Errorf("bottom = %+v carrying %v, want the page end %q", bottom, bottom.Value(), PageBottom)
+	}
+	down, _ := DirectionFor("down")
+	if down.IsPageEnd() || down.Value() != StepPixels {
+		t.Errorf("down = %+v carrying %v, want a %d step", down, down.Value(), StepPixels)
+	}
+	if IsPageEnd("middle") || IsPageEnd("down") {
+		t.Error("IsPageEnd accepted a value that is not a page end")
 	}
 }

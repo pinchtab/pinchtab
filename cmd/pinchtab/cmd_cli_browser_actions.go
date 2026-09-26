@@ -119,7 +119,7 @@ var focusCmd = newOptionalRefActionCmd("focus <ref>", "Focus element", "focus")
 
 var scrollCmd = &cobra.Command{
 	Use:   "scroll <pixels|direction|selector>",
-	Short: "Scroll the page by pixels, in a direction, or to an element",
+	Short: "Scroll the page by pixels, in a direction, to an end, or to an element",
 	Long: `Scroll the page. Give either --dy/--dx or one positional argument.
 
   1. Pixels: --dy <n> vertically, --dx <n> horizontally (positive down/right).
@@ -128,9 +128,11 @@ var scrollCmd = &cobra.Command{
      pinchtab scroll --dy -300
      pinchtab scroll -300
 
-  2. Direction keyword: up | down | left | right (defaults to 800px per step).
+  2. Direction keyword: up | down | left | right | top | bottom (up to right move
+     800px per step; top and bottom jump to that end of the page).
      pinchtab scroll down
      pinchtab scroll right
+     pinchtab scroll bottom
 
   3. Otherwise, a unified selector — ref, CSS, XPath, text:, or semantic:.
      The element is scrolled into view.
@@ -142,7 +144,7 @@ var scrollCmd = &cobra.Command{
 A positional integer still works for a positive count (pinchtab scroll 800).
 
 Precedence: integer and direction keywords win over selector parsing so that
-'up'/'down' are treated as directions, not as CSS tag selectors.`,
+'up'/'down'/'top'/'bottom' are treated as directions, not as CSS tag selectors.`,
 	Args: scrollArgs,
 	Run: func(cmd *cobra.Command, args []string) {
 		runCLI(func(rt cliRuntime) {

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pinchtab/pinchtab/internal/scroll"
 	"github.com/spf13/cobra"
 )
 
@@ -886,6 +887,8 @@ func TestScrollPositionalFormsAreUnchangedByThePixelFlags(t *testing.T) {
 		{arg: "up", key: "scrollY", want: float64(-800)},
 		{arg: "right", key: "scrollX", want: float64(800)},
 		{arg: "left", key: "scrollX", want: float64(-800)},
+		{arg: "top", key: "scrollTo", want: "top"},
+		{arg: "Bottom", key: "scrollTo", want: "bottom"},
 		{arg: "e12", key: "ref", want: "e12"},
 		{arg: "#footer", key: "selector", want: "#footer"},
 		{arg: "text:Load more", key: "selector", want: "text:Load more"},
@@ -1056,5 +1059,25 @@ func TestPrintActionResultNamesARecoveredRef(t *testing.T) {
 	})
 	if got != "OK recovered e5 -> e9\n" {
 		t.Fatalf("output = %q; a recovered ref must not read as a bare OK", got)
+	}
+}
+
+func TestScrollHintsTheKeywordsOnlyForABareWord(t *testing.T) {
+	for _, arg := range []string{"footer", "middle"} {
+		opts := scrollWordHint([]string{arg})
+		if len(opts) != 1 {
+			t.Fatalf("scroll %q carries %d hint options, want 1", arg, len(opts))
+		}
+	}
+	for _, arg := range []string{"e12", "#footer", "text:Load more", "800"} {
+		if opts := scrollWordHint([]string{arg}); opts != nil {
+			t.Errorf("scroll %q carries a keyword hint, but it is not a bare word", arg)
+		}
+	}
+	hint := scrollWordHintText("footer")
+	for _, keyword := range scroll.DirectionKeywords() {
+		if !strings.Contains(hint, keyword) {
+			t.Errorf("hint %q omits the keyword %q", hint, keyword)
+		}
 	}
 }

@@ -531,3 +531,16 @@ func TestATransportFailureExitsRuntimeNotUsage(t *testing.T) {
 }
 
 const transportChildEnv = "PINCHTAB_TEST_TRANSPORT_FAILURE"
+
+func TestACallerHintRidesOnlyTheCodeItNames(t *testing.T) {
+	r := newRequest("POST", "http://127.0.0.1:9867", "/action", WithCodeHint("element_not_found", "scroll takes a keyword"))
+
+	msg := renderAPIError(r, 404, []byte(`{"error":"selector matched no element","code":"element_not_found"}`))
+	if !strings.Contains(msg, "scroll takes a keyword") {
+		t.Errorf("the caller hint is missing on its code:\n%s", msg)
+	}
+	msg = renderAPIError(r, 400, []byte(`{"error":"bad selector","code":"invalid_selector"}`))
+	if strings.Contains(msg, "scroll takes a keyword") {
+		t.Errorf("the caller hint leaked onto another code:\n%s", msg)
+	}
+}

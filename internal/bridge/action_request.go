@@ -92,7 +92,8 @@ type ActionRequest struct {
 	ScrollX int `json:"scrollX,omitempty"`
 	ScrollY int `json:"scrollY,omitempty"`
 
-	HasScroll bool `json:"hasScroll,omitempty"`
+	HasScroll bool   `json:"hasScroll,omitempty"`
+	ScrollTo  string `json:"scrollTo,omitempty"`
 	// DeltaX/DeltaY are the wheel spelling; ScrollX/ScrollY remain for compatibility.
 	DeltaX   int  `json:"deltaX,omitempty"`
 	DeltaY   int  `json:"deltaY,omitempty"`

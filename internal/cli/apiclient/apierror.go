@@ -79,7 +79,17 @@ func renderAPIError(r request, statusCode int, body []byte) string {
 	if isRouteNotFound(statusCode, body) {
 		return routeNotFoundMessage(r.method, r.url)
 	}
-	return renderAPIErrorBody(statusCode, body)
+	return renderAPIErrorBody(statusCode, body) + renderCallerHint(r, body)
+}
+
+func renderCallerHint(r request, body []byte) string {
+	var errResp struct {
+		Code string `json:"code"`
+	}
+	if len(r.hints) == 0 || json.Unmarshal(body, &errResp) != nil {
+		return ""
+	}
+	return renderGuidance(r.hints[errResp.Code], remedy.None)
 }
 
 // isRouteNotFound reports whether a 404 came from the HTTP mux (no such

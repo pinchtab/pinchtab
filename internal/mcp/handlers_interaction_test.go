@@ -1046,7 +1046,7 @@ func TestScrollDirectionMovesTheSameDistanceOnBothSurfaces(t *testing.T) {
 
 			cliBody := cliScrollBody(t, keyword)
 
-			for _, field := range []string{"kind", "scrollX", "scrollY"} {
+			for _, field := range []string{"kind", "scrollX", "scrollY", scroll.PageEndField} {
 				if fmt.Sprint(mcpBody[field]) != fmt.Sprint(cliBody[field]) {
 					t.Errorf("%q: MCP posted %s=%v, the CLI posted %s=%v — the same keyword must mean the same distance on both surfaces\nMCP: %v\nCLI: %v",
 						keyword, field, mcpBody[field], field, cliBody[field], mcpBody, cliBody)
@@ -1099,8 +1099,8 @@ func TestScrollDirectionAcceptsEveryOwnedKeyword(t *testing.T) {
 		}
 		body, _ := resultJSON(t, r)["body"].(map[string]any)
 		want, _ := scroll.DirectionFor(keyword)
-		if got, _ := body[want.Axis].(float64); got != float64(want.Delta) {
-			t.Errorf("direction %q posted %s=%v, want %d", keyword, want.Axis, got, want.Delta)
+		if got := fmt.Sprint(body[want.Axis]); got != fmt.Sprint(want.Value()) {
+			t.Errorf("direction %q posted %s=%v, want %v", keyword, want.Axis, got, want.Value())
 		}
 	}
 
@@ -1351,5 +1351,29 @@ func TestAValidLaterSelectorAliasStillWinsOverAMistypedEarlierOne(t *testing.T) 
 	body, _ := resultJSON(t, r)["body"].(map[string]any)
 	if got, _ := body["selector"].(string); got != "e5" {
 		t.Errorf("posted selector = %q, want the valid alias e5", got)
+	}
+}
+
+func TestAPageEndDirectionJumpsThePageAndRefusesAnElementOrDistance(t *testing.T) {
+	srv := mockPinchTab()
+	defer srv.Close()
+
+	body, _ := resultJSON(t, callTool(t, "pinchtab_scroll", map[string]any{"direction": "bottom"}, srv))["body"].(map[string]any)
+	if body[scroll.PageEndField] != scroll.PageBottom || body["kind"] != "scroll" {
+		t.Errorf("direction bottom posted %v, want a page scroll with %s=%s", body, scroll.PageEndField, scroll.PageBottom)
+	}
+
+	for name, extra := range map[string]map[string]any{
+		"selector": {"selector": "#feed"},
+		"nodeId":   {"nodeId": float64(42)},
+		"pixels":   {"pixels": float64(300)},
+	} {
+		args := map[string]any{"direction": "top"}
+		for k, v := range extra {
+			args[k] = v
+		}
+		if res := callTool(t, "pinchtab_scroll", args, srv); !res.IsError {
+			t.Errorf("direction top with %s was accepted; a page end takes no element or distance", name)
+		}
 	}
 }
