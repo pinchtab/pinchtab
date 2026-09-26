@@ -221,6 +221,9 @@ end_test
 # widened these DOM helpers beyond refs. %23 is the URL-encoded '#'.
 start_test "inspect: DOM helpers accept a CSS selector via ref="
 
+pt_post /navigate -d "{\"url\":\"${FIXTURES_URL}/form.html\"}"
+assert_ok "navigate to form.html"
+
 pt_get "/visible?ref=%23username"
 assert_ok "/visible by #id selector"
 assert_json_eq "$RESULT" '.visible' 'true' "#username is visible"
