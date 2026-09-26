@@ -442,7 +442,7 @@ func configureBrowserFlags() {
 	compareCmd.Flags().String("cookies-file", "", "Inject cookies from a JSON array of {name, value, domain, ...} objects")
 	compareCmd.Flags().String("profile", "", "Run against the instance of this browser profile")
 
-	addTabFlag(consoleCmd, errorsCmd)
+	addTabFlag(consoleCmd, errorsCmd, clipboardPasteCmd)
 }
 
 func configureManagementFlags() {

@@ -31,6 +31,7 @@ type mockBridge struct {
 	ensureBrowserCfg  *config.RuntimeConfig
 	dialogManager     *bridge.DialogManager
 	executeActionErr  error
+	executedActions   []bridge.ActionRequest
 	closeTabErr       error
 	actionResult      map[string]any
 	autoCloseArmed    []string
@@ -78,6 +79,7 @@ func (m *mockBridge) AvailableActions() []string {
 }
 
 func (m *mockBridge) ExecuteAction(ctx context.Context, kind string, req bridge.ActionRequest) (map[string]any, error) {
+	m.executedActions = append(m.executedActions, req)
 	if m.executeActionErr != nil {
 		return nil, m.executeActionErr
 	}

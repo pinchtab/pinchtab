@@ -376,11 +376,12 @@ pinchtab storage clear --all              # both stores in one call
 `storage delete` needs a key: a bare `storage delete` is refused and names `storage clear`, which is the only verb that wipes a store. `storage clear` clears the store `--type` selects — localStorage unless you pass `--type session` — for the tab's origin, and `clear --all` empties both. `--all` is registered on `clear` only; `delete --all` is refused as an unknown flag.
 
 ### `pinchtab clipboard`
-Read and write the server's shared clipboard (not the page's).
+A store on the server, not the page's clipboard: a copy in the page does not reach it, and `press Control+v` does not read it. `paste` delivers the stored text to the tab's focused element (a `paste` event first, then insertText unless the page handled the event) and fails when nothing is focused.
 
 ```bash
-pinchtab clipboard write "text"   # alias: copy
-pinchtab clipboard read           # alias: paste
+pinchtab clipboard write "text"        # alias: copy
+pinchtab clipboard read
+pinchtab clipboard paste --tab <id>    # focus or click the field first
 ```
 
 ### `pinchtab memory`

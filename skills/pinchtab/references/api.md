@@ -564,6 +564,15 @@ Response bodies require `security.allowNetworkIntercept`. With it off, `/network
 
 Formats are pluggable. `GET /network/export?format=unknown` returns 400 `{"code": "unknown_format", "available": ["har", "ndjson"]}`.
 
+## Clipboard
+
+A server-side store, not the page's clipboard: page copy events do not reach it and Ctrl+V does not read it. `POST /clipboard/paste` fires a `paste` event with the stored text on the focused element of the tab (`tabId` in the body) and inserts the text unless the page handled the event; it answers 409 `clipboard_no_focus` when nothing is focused. `GET /clipboard/paste` is a deprecated alias of `GET /clipboard/read`. Gated by `security.allowClipboard`.
+
+```bash
+curl -X POST /clipboard/write -d '{"text":"hello"}'
+curl -X POST /clipboard/paste -d '{"tabId":"TARGET_ID"}'
+```
+
 ## Memory
 
 `GET /memory` returns JS heap usage (`?gc=true` collects first). `POST /memory/snapshot` writes a heap snapshot under the state dir, `GET /memory/snapshot/{snapshotId}/summary` lists top constructors, and `GET /memory/compare?base=ID&head=ID` reports per-constructor growth; these three need `security.allowMemory`. See docs/reference/memory.md.

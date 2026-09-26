@@ -407,6 +407,7 @@ func (h *Handlers) bridgeBindings() []routeBinding {
 		{pattern: "POST /clipboard/write", root: h.HandleClipboardWrite, guards: guardNone},
 		{pattern: "POST /clipboard/copy", root: h.HandleClipboardCopy, guards: guardNone},
 		{pattern: "GET /clipboard/paste", root: h.HandleClipboardPaste, guards: guardNone},
+		{pattern: "POST /clipboard/paste", root: h.HandleClipboardPasteIntoPage, guards: guardDialogBlocked | guardDomainPolicy | guardHandoffPause},
 		{pattern: "GET /stealth/status", root: h.HandleStealthStatus, guards: guardNone},
 		{pattern: "POST /fingerprint/rotate", root: h.HandleFingerprintRotate, guards: guardDialogBlocked | guardDomainPolicy | guardHandoffPause},
 		{pattern: "GET /solvers", root: h.HandleListSolvers, guards: guardNone},

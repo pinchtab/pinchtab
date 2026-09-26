@@ -304,7 +304,7 @@ func sessionClipboardGrantAllows(method, path string) bool {
 	case http.MethodGet:
 		return path == "/clipboard/read" || path == "/clipboard/paste"
 	case http.MethodPost:
-		return path == "/clipboard/write" || path == "/clipboard/copy"
+		return path == "/clipboard/write" || path == "/clipboard/copy" || path == "/clipboard/paste"
 	default:
 		return false
 	}

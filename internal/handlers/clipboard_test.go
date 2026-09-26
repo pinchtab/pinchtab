@@ -2,11 +2,14 @@ package handlers
 
 import (
 	"bytes"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/pinchtab/pinchtab/internal/bridge"
 	"github.com/pinchtab/pinchtab/internal/config"
 )
 
@@ -121,5 +124,85 @@ func TestHelpIncludesClipboardSecurityStatus(t *testing.T) {
 	}
 	if !strings.Contains(w.Body.String(), "GET /clipboard/paste") {
 		t.Fatalf("expected help response to include GET clipboard paste route, got %s", w.Body.String())
+	}
+}
+
+func pasteBridge(t *testing.T, dispatch string) *mockBridge {
+	t.Helper()
+	return &mockBridge{evaluateFn: func(expression string, result any) error {
+		if !strings.Contains(expression, "clipboardData:data") || !strings.Contains(expression, `"hello clip"`) {
+			t.Fatalf("paste must dispatch a ClipboardEvent carrying the stored text, got %s", expression)
+		}
+		return json.Unmarshal([]byte(dispatch), result)
+	}}
+}
+
+func pasteInto(t *testing.T, b *mockBridge) (*Handlers, *httptest.ResponseRecorder) {
+	t.Helper()
+	h := New(b, &config.RuntimeConfig{AllowClipboard: true, ActionTimeout: time.Second}, nil, nil, nil)
+	h.clipboard.Write("hello clip")
+	w := httptest.NewRecorder()
+	h.HandleClipboardPasteIntoPage(w, httptest.NewRequest(http.MethodPost, "/clipboard/paste", strings.NewReader(`{"tabId":"tab1"}`)))
+	return h, w
+}
+
+func TestHandleClipboardPasteInsertsIntoPlainInput(t *testing.T) {
+	b := pasteBridge(t, `{"focused":true,"handled":false}`)
+	h, w := pasteInto(t, b)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), `"delivery":"insert-text"`) {
+		t.Fatalf("expected insert-text delivery, got %s", w.Body.String())
+	}
+	if len(b.executedActions) != 1 || b.executedActions[0].Kind != bridge.ActionKeyboardInsert || b.executedActions[0].Text != "hello clip" {
+		t.Fatalf("expected one insertText of the stored text, got %+v", b.executedActions)
+	}
+
+	readW := httptest.NewRecorder()
+	h.HandleClipboardRead(readW, httptest.NewRequest(http.MethodGet, "/clipboard/read", nil))
+	if !strings.Contains(readW.Body.String(), `"text":"hello clip"`) {
+		t.Fatalf("paste must leave the store intact, got %s", readW.Body.String())
+	}
+}
+
+func TestHandleClipboardPasteHandledListenerIsNotInsertedTwice(t *testing.T) {
+	b := pasteBridge(t, `{"focused":true,"handled":true}`)
+	_, w := pasteInto(t, b)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), `"delivery":"paste-event"`) {
+		t.Fatalf("expected paste-event delivery, got %s", w.Body.String())
+	}
+	if len(b.executedActions) != 0 {
+		t.Fatalf("a listener that called preventDefault must not be followed by insertText, got %+v", b.executedActions)
+	}
+}
+
+func TestHandleClipboardPasteWithoutFocusAnswers409(t *testing.T) {
+	b := pasteBridge(t, `{"focused":false}`)
+	_, w := pasteInto(t, b)
+
+	if w.Code != http.StatusConflict {
+		t.Fatalf("expected 409, got %d: %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "clipboard_no_focus") {
+		t.Fatalf("expected clipboard_no_focus code, got %s", w.Body.String())
+	}
+	if len(b.executedActions) != 0 {
+		t.Fatalf("nothing focused must insert nothing, got %+v", b.executedActions)
+	}
+}
+
+func TestHandleClipboardPasteGetStaysARead(t *testing.T) {
+	h := New(&mockBridge{failTab: true}, &config.RuntimeConfig{AllowClipboard: true}, nil, nil, nil)
+	h.clipboard.Write("hello clip")
+	w := httptest.NewRecorder()
+	h.HandleClipboardPaste(w, httptest.NewRequest(http.MethodGet, "/clipboard/paste", nil))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"text":"hello clip"`) {
+		t.Fatalf("GET /clipboard/paste must keep answering the text, got %d: %s", w.Code, w.Body.String())
 	}
 }

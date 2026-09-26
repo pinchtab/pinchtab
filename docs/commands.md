@@ -325,10 +325,12 @@ pinchtab errors --clear                 # Clear browser error logs
 pinchtab clipboard read                 # Read server-side clipboard text
 pinchtab clipboard write <text>         # Write clipboard text
 pinchtab clipboard copy <text>          # Alias for write
-pinchtab clipboard paste                # Alias for read
+pinchtab clipboard paste [--tab <id>]   # Paste the stored text into the tab's focused element
 pinchtab cache clear                    # Clear browser HTTP disk cache
 pinchtab cache status                   # Check if cache can be cleared
 ```
+
+The clipboard is a store on the server, not the page's: a copy event in the page does not reach it, and Ctrl+V does not read it. `clipboard paste` fires a `paste` event carrying the text on the focused element and, if the page did not call `preventDefault`, inserts the text; with nothing focused it fails and names the tab, so focus or click a field first.
 
 Manual handoff and resume are available via CLI and API:
 

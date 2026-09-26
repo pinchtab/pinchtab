@@ -180,7 +180,8 @@ var coreEndpoints = []Endpoint{
 	{"GET", "/clipboard/read", "Read clipboard", CapClipboard, false},
 	{"POST", "/clipboard/write", "Write clipboard", CapClipboard, false},
 	{"POST", "/clipboard/copy", "Copy to clipboard", CapClipboard, false},
-	{"GET", "/clipboard/paste", "Paste from clipboard", CapClipboard, false},
+	{"GET", "/clipboard/paste", "Read clipboard (deprecated alias of /clipboard/read)", CapClipboard, false},
+	{"POST", "/clipboard/paste", "Paste clipboard text into the focused element", CapClipboard, false},
 
 	{"GET", "/stealth/status", "Stealth configuration status", CapNone, false},
 	{"POST", "/fingerprint/rotate", "Rotate browser fingerprint", CapNone, false},

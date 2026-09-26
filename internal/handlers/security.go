@@ -79,7 +79,7 @@ func (h *Handlers) endpointSecurityStates() map[string]endpointSecurityState {
 		"upload": capState(routes.CapUpload, h.uploadEnabled(),
 			[]string{"POST /upload", "POST /tabs/{id}/upload"}),
 		"clipboard": capState(routes.CapClipboard, h.clipboardEnabled(),
-			[]string{"GET /clipboard/read", "POST /clipboard/write", "POST /clipboard/copy", "GET /clipboard/paste"}),
+			[]string{"GET /clipboard/read", "POST /clipboard/write", "POST /clipboard/copy", "GET /clipboard/paste", "POST /clipboard/paste"}),
 		"stateExport": capState(routes.CapStateExport, h.stateExportEnabled(),
 			[]string{
 				"GET /storage", "POST /storage", "DELETE /storage",
