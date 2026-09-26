@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 )
 
@@ -65,5 +66,45 @@ func TestActivityAPIAllTrueWidensToEveryRecorder(t *testing.T) {
 	}
 	if got := count("?all=true"); got != 1 {
 		t.Fatalf("all=true view carries %d events, want the foreign one", got)
+	}
+}
+
+func TestActivityAPIAllTrueNamesEachRowsRecorder(t *testing.T) {
+	dir := t.TempDir()
+	mine := recorderOn(t, dir, "127.0.0.1:9895")
+	legacy, err := NewStore(dir, 1)
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	for _, r := range []struct {
+		rec  Recorder
+		path string
+	}{
+		{legacy, "/legacy"},
+		{mine, "/tabs"},
+		{recorderOn(t, dir, "127.0.0.1:9893"), "/text"},
+	} {
+		if err := r.rec.Record(Event{Source: "server", Method: "GET", Path: r.path}); err != nil {
+			t.Fatalf("Record %s: %v", r.path, err)
+		}
+	}
+	mux := http.NewServeMux()
+	RegisterHandlers(mux, mine)
+
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/activity?all=true", nil))
+	var resp struct {
+		Events []map[string]any `json:"events"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v (%s)", err, w.Body.String())
+	}
+	got := map[string]any{}
+	for _, e := range resp.Events {
+		got[e["path"].(string)] = e["recorder"]
+	}
+	want := map[string]any{"/legacy": nil, "/tabs": "127.0.0.1:9895", "/text": "127.0.0.1:9893"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("recorder per path = %v, want %v: each row names the server that recorded it and an unstamped row carries none", got, want)
 	}
 }
