@@ -280,6 +280,9 @@ func placeCaretForTyping(ctx context.Context, nodeID int64) error {
 }
 
 func TypeByNodeID(ctx context.Context, nodeID int64, text string) error {
+	if err := bridgecdpops.RefuseDisabled(ctx, nodeID); err != nil {
+		return err
+	}
 	if err := placeCaretForTyping(ctx, nodeID); err != nil {
 		return err
 	}
