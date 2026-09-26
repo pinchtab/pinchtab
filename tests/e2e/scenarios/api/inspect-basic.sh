@@ -179,6 +179,35 @@ fi
 end_test
 
 # ─────────────────────────────────────────────────────────────────
+start_test "inspect: GET /checked reads ARIA switches and mixed state and refuses a text input"
+
+pt_post /navigate -d "{\"url\":\"${FIXTURES_URL}/index.html\"}" >/dev/null
+CHECKABLES='<input id="name" type="text" value="x"><div id="wifi" role="switch" aria-checked="true" tabindex="0">Wifi</div><div id="all" role="checkbox" aria-checked="mixed" tabindex="0">All</div><div id="bt" role="switch" aria-checked="false" tabindex="0" onclick="this.setAttribute('"'"'aria-checked'"'"', '"'"'true'"'"')">BT</div>'
+pt_post /evaluate -d "$(jq -nc --arg b "$CHECKABLES" '{expression: ("document.body.innerHTML = " + ($b|tojson) + "; 1")}')"
+assert_ok "install checkable controls"
+
+pt_get "/checked?ref=%23name"
+assert_http_error 422 "not_checkable" "a text input is not checkable"
+pt_post /action -d '{"kind":"check","selector":"#name"}'
+assert_http_error 422 "not_checkable" "the check action refuses a text input the same way"
+
+pt_get "/checked?ref=%23wifi"
+assert_ok "/checked on an on switch"
+assert_json_eq "$RESULT" '.checked' 'true' "an aria-checked=true switch reads as checked"
+
+pt_get "/checked?ref=%23all"
+assert_ok "/checked on a mixed checkbox"
+assert_json_eq "$RESULT" '.checked' 'false' "mixed is not checked"
+assert_json_eq "$RESULT" '.mixed' 'true' "mixed is reported"
+
+pt_post /action -d '{"kind":"check","selector":"#bt"}'
+assert_ok "check an off switch"
+pt_get "/checked?ref=%23bt"
+assert_json_eq "$RESULT" '.checked' 'true' "the switch reads as checked after the check action"
+
+end_test
+
+# ─────────────────────────────────────────────────────────────────
 start_test "inspect: GET /value missing ref returns 400"
 
 pt_get "/value"
