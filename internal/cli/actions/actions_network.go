@@ -75,7 +75,7 @@ func Network(client *http.Client, base, token string, cmd *cobra.Command, args [
 		return
 	}
 	if resp.Count == 0 {
-		fmt.Println("No requests captured")
+		fmt.Println(emptyNetworkMessage(params))
 		return
 	}
 	for _, e := range resp.Entries {
@@ -175,4 +175,13 @@ func NetworkStream(client *http.Client, base, token string, cmd *cobra.Command) 
 		fmt.Fprintf(os.Stderr, "Stream error: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+func emptyNetworkMessage(params url.Values) string {
+	for _, key := range []string{"filter", "method", "status", "type"} {
+		if params.Get(key) != "" {
+			return "No requests match the filters"
+		}
+	}
+	return "No requests captured"
 }

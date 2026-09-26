@@ -230,6 +230,47 @@ func TestHandleNetwork_Limit(t *testing.T) {
 	}
 }
 
+func TestNetworkHandlersRefuseInvalidFilters(t *testing.T) {
+	nm := bridge.NewNetworkMonitor(100)
+	seedBuffer(nm, "tab1")
+	h := newNetworkTestHandler(nm)
+
+	handlers := map[string]http.HandlerFunc{
+		"/network":               h.HandleNetwork,
+		"/network/stream":        h.HandleNetworkStream,
+		"/network/export":        h.HandleNetworkExport,
+		"/network/export/stream": h.HandleNetworkExportStream,
+	}
+	cases := []struct{ query, param string }{
+		{"status=teapot", "status"},
+		{"status=40x", "status"},
+		{"status=600", "status"},
+		{"limit=abc", "limit"},
+		{"limit=0", "limit"},
+		{"limit=-3", "limit"},
+	}
+	for path, handle := range handlers {
+		for _, tc := range cases {
+			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+			w := httptest.NewRecorder()
+			handle(w, httptest.NewRequest("GET", path+"?"+tc.query, nil).WithContext(ctx))
+			cancel()
+			if w.Code != http.StatusBadRequest {
+				t.Errorf("%s?%s = %d, want 400", path, tc.query, w.Code)
+				continue
+			}
+			var resp struct {
+				Code  string `json:"code"`
+				Error string `json:"error"`
+			}
+			_ = json.Unmarshal(w.Body.Bytes(), &resp)
+			if resp.Code != "bad_request" || !strings.HasPrefix(resp.Error, tc.param+" ") {
+				t.Errorf("%s?%s = %s, want bad_request naming %s", path, tc.query, w.Body.String(), tc.param)
+			}
+		}
+	}
+}
+
 func TestHandleNetwork_NilMonitor(t *testing.T) {
 	h := newNetworkTestHandler(nil)
 

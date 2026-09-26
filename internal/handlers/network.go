@@ -203,6 +203,10 @@ func populateLiveBodyResult(result map[string]any, body string, base64Encoded bo
 // @Response 200 application/json List of network entries
 // @Response 404 application/json Tab not found
 func (h *Handlers) HandleNetwork(w http.ResponseWriter, r *http.Request) {
+	filter, ok := h.networkFilter(w, r)
+	if !ok {
+		return
+	}
 	if !h.ensureBrowserReady(w) {
 		return
 	}
@@ -223,23 +227,7 @@ func (h *Handlers) HandleNetwork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	filter := bridge.NetworkFilter{
-		URLPattern:   r.URL.Query().Get("filter"),
-		Method:       r.URL.Query().Get("method"),
-		StatusRange:  r.URL.Query().Get("status"),
-		ResourceType: r.URL.Query().Get("type"),
-	}
-	if v := r.URL.Query().Get("limit"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			filter.Limit = n
-		}
-	}
-
-	entries := buf.List(filter)
-
-	if filter.Limit > 0 && len(entries) > filter.Limit {
-		entries = entries[len(entries)-filter.Limit:]
-	}
+	entries := newestEntries(buf.List(filter), filter.Limit)
 
 	if parseBoolQuery(r.URL.Query().Get("broken")) {
 		broken := observe.BrokenAssets(entries)
@@ -437,6 +425,11 @@ func (h *Handlers) HandleNetworkStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	filter, ok := h.networkFilter(w, r)
+	if !ok {
+		return
+	}
+
 	// Clear write deadline for long-lived SSE connections; ignore errors
 	// (e.g. httptest.ResponseRecorder doesn't support this).
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
@@ -459,13 +452,6 @@ func (h *Handlers) HandleNetworkStream(w http.ResponseWriter, r *http.Request) {
 	buf, ok := h.ensureCaptureBuffer(w, r, nm, tabCtx, resolvedTabID)
 	if !ok {
 		return
-	}
-
-	filter := bridge.NetworkFilter{
-		URLPattern:   r.URL.Query().Get("filter"),
-		Method:       r.URL.Query().Get("method"),
-		StatusRange:  r.URL.Query().Get("status"),
-		ResourceType: r.URL.Query().Get("type"),
 	}
 
 	subID, ch := buf.Subscribe()

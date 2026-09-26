@@ -263,6 +263,11 @@ func TestMatchStatusRange(t *testing.T) {
 		{301, "3xx", true},
 		{200, "4xx", false},
 		{0, "", true},
+		{200, "teapot", false},
+		{400, "40x", false},
+		{200, "2x0", false},
+		{200, "abc", false},
+		{200, "+20", false},
 	}
 	for _, tt := range tests {
 		got := matchStatusRange(tt.status, tt.pattern)

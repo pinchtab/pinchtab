@@ -77,6 +77,10 @@ func CleanupStaleTmpExports(stateDir string) {
 // @Response 423 application/json                           Tab is locked
 // @Response 500 application/json                           Export error
 func (h *Handlers) HandleNetworkExport(w http.ResponseWriter, r *http.Request) {
+	filter, ok := h.networkFilter(w, r)
+	if !ok {
+		return
+	}
 	if !h.ensureBrowserReady(w) {
 		return
 	}
@@ -103,11 +107,7 @@ func (h *Handlers) HandleNetworkExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	filter := parseNetworkFilter(r)
-	entries := buf.List(filter)
-	if filter.Limit > 0 && len(entries) > filter.Limit {
-		entries = entries[len(entries)-filter.Limit:]
-	}
+	entries := newestEntries(buf.List(filter), filter.Limit)
 
 	includeBody, ok := h.exportBodyRequested(w, r)
 	if !ok {
@@ -398,19 +398,43 @@ func (h *Handlers) HandleTabNetworkExport(w http.ResponseWriter, r *http.Request
 	h.withPathTabID(w, r, h.HandleNetworkExport)
 }
 
-func parseNetworkFilter(r *http.Request) bridge.NetworkFilter {
+func parseNetworkFilter(r *http.Request) (bridge.NetworkFilter, error) {
+	q := r.URL.Query()
 	f := bridge.NetworkFilter{
-		URLPattern:   r.URL.Query().Get("filter"),
-		Method:       r.URL.Query().Get("method"),
-		StatusRange:  r.URL.Query().Get("status"),
-		ResourceType: r.URL.Query().Get("type"),
+		URLPattern:   q.Get("filter"),
+		Method:       q.Get("method"),
+		StatusRange:  q.Get("status"),
+		ResourceType: q.Get("type"),
 	}
-	if v := r.URL.Query().Get("limit"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			f.Limit = n
+	if f.StatusRange != "" {
+		if _, _, err := observe.ParseStatusRange(f.StatusRange); err != nil {
+			return f, err
 		}
 	}
-	return f
+	if v := q.Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n <= 0 {
+			return f, fmt.Errorf("limit %q is not a positive integer", v)
+		}
+		f.Limit = n
+	}
+	return f, nil
+}
+
+func (h *Handlers) networkFilter(w http.ResponseWriter, r *http.Request) (bridge.NetworkFilter, bool) {
+	f, err := parseNetworkFilter(r)
+	if err != nil {
+		httpx.ErrorCode(w, http.StatusBadRequest, "bad_request", err.Error(), false, nil)
+		return f, false
+	}
+	return f, true
+}
+
+func newestEntries(entries []bridge.NetworkEntry, limit int) []bridge.NetworkEntry {
+	if limit > 0 && len(entries) > limit {
+		return entries[len(entries)-limit:]
+	}
+	return entries
 }
 
 func (h *Handlers) version() string {

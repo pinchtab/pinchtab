@@ -30,6 +30,10 @@ import (
 // @Response 200 text/event-stream  SSE progress events
 // @Response 423 application/json   Tab is locked
 func (h *Handlers) HandleNetworkExportStream(w http.ResponseWriter, r *http.Request) {
+	filter, ok := h.networkFilter(w, r)
+	if !ok {
+		return
+	}
 	if !h.ensureBrowserReady(w) {
 		return
 	}
@@ -56,7 +60,7 @@ func (h *Handlers) HandleNetworkExportStream(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	session, ok := h.startExportStream(w, r, ec, nm, buf, userPath)
+	session, ok := h.startExportStream(w, r, ec, nm, buf, filter, userPath)
 	if !ok {
 		return
 	}
@@ -103,7 +107,7 @@ type pendingExport struct {
 // setup failure it writes the response (cleaning up the temp file) and returns
 // ok=false. The browser-ready, path-required, prelude, and capture-bootstrap checks
 // run in the caller.
-func (h *Handlers) startExportStream(w http.ResponseWriter, r *http.Request, ec exportContext, nm *bridge.NetworkMonitor, buf *bridge.NetworkBuffer, userPath string) (*exportStreamSession, bool) {
+func (h *Handlers) startExportStream(w http.ResponseWriter, r *http.Request, ec exportContext, nm *bridge.NetworkMonitor, buf *bridge.NetworkBuffer, filter bridge.NetworkFilter, userPath string) (*exportStreamSession, bool) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		httpx.Error(w, 500, fmt.Errorf("streaming not supported"))
@@ -148,7 +152,7 @@ func (h *Handlers) startExportStream(w http.ResponseWriter, r *http.Request, ec 
 		nm:              nm,
 		tabCtx:          ec.tabCtx,
 		buf:             buf,
-		filter:          parseNetworkFilter(r),
+		filter:          filter,
 		includeBody:     includeBody,
 		redactHeaders:   r.URL.Query().Get("redact") != "false",
 		absPath:         absPath,
