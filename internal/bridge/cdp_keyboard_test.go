@@ -2,6 +2,8 @@ package bridge
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 )
 
@@ -151,5 +153,21 @@ func TestW3CKeyName(t *testing.T) {
 		if got := w3cKeyName(in); got != want {
 			t.Errorf("w3cKeyName(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestResolvePressKeyAcceptsNamedKeysInAnyCaseAndSingleCharacters(t *testing.T) {
+	for in, want := range map[string]string{"enter": "Enter", "ESCAPE": "Escape", "ArrowRight": "ArrowRight", "a": "a", "é": "é", "+": "+"} {
+		got, err := ResolvePressKey(in)
+		if err != nil || got != want {
+			t.Errorf("ResolvePressKey(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+}
+
+func TestResolvePressKeyRefusesATypoNamingIt(t *testing.T) {
+	_, err := ResolvePressKey("Entr")
+	if !errors.Is(err, ErrUnknownKey) || !strings.Contains(err.Error(), `"Entr"`) {
+		t.Fatalf("err = %v, want ErrUnknownKey naming Entr", err)
 	}
 }

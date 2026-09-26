@@ -2,6 +2,11 @@ package bridge
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/chromedp/chromedp"
 	bridgecdpops "github.com/pinchtab/pinchtab/internal/bridge/cdpops"
@@ -50,6 +55,40 @@ var namedKeyDefs = map[string]struct {
 	"F10":        {"F10", 121, ""},
 	"F11":        {"F11", 122, ""},
 	"F12":        {"F12", 123, ""},
+}
+
+// ErrUnknownKey marks a press key that is neither a named key nor one character:
+// typed as text it would corrupt the field the caller meant to submit.
+var ErrUnknownKey = errors.New("unknown key")
+
+var namedKeyByLowerName = func() map[string]string {
+	names := make(map[string]string, len(namedKeyDefs))
+	for name := range namedKeyDefs {
+		names[strings.ToLower(name)] = name
+	}
+	return names
+}()
+
+// ResolvePressKey turns what a caller typed into the key DispatchNamedKey takes:
+// a named key in any case becomes its canonical spelling, a single character
+// stays itself, and anything else is refused.
+func ResolvePressKey(key string) (string, error) {
+	if utf8.RuneCountInString(key) == 1 {
+		return key, nil
+	}
+	if name, ok := namedKeyByLowerName[strings.ToLower(key)]; ok {
+		return name, nil
+	}
+	return "", fmt.Errorf("%w: %q is not a key name or a single character (named keys: %s)", ErrUnknownKey, key, strings.Join(namedKeyNames(), ", "))
+}
+
+func namedKeyNames() []string {
+	names := make([]string, 0, len(namedKeyDefs))
+	for name := range namedKeyDefs {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // printableShortcutKey returns the CDP code and Windows virtual-key code for a

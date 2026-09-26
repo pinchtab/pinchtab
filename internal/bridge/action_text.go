@@ -107,6 +107,10 @@ func (b *Bridge) actionPress(ctx context.Context, req ActionRequest) (map[string
 		}
 		req.Key, req.Modifiers = key, chordModifiers
 	}
+	req.Key, err = ResolvePressKey(req.Key)
+	if err != nil {
+		return nil, err
+	}
 	if req.NodeID > 0 {
 		if err := focusBackendNode(ctx, req.NodeID); err != nil {
 			return nil, err

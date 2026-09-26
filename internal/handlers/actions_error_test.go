@@ -206,3 +206,40 @@ func TestBatchStepSelectorMissAnswersElementNotFoundAndRefMissKeepsRefNotFound(t
 		t.Fatalf("step codes = %q %q, want element_not_found ref_not_found: %s", batch.Results[0].Code, batch.Results[1].Code, rec.Body.String())
 	}
 }
+
+func TestPressRefusesAnUnknownKeyBeforeFocusingAndAcceptsNamedKeysAndCharacters(t *testing.T) {
+	h := newElementStateHandlers(t)
+	pageKeyLog(t, h)
+	status, failure := postElementStateAction(t, h, `{"tabId":"tab-state","kind":"press","key":"Entr","selector":"#ok"}`)
+	if status != http.StatusBadRequest || failure.Code != "unknown_key" || !strings.Contains(failure.Error, "Entr") {
+		t.Fatalf("typo = %d %+v, want 400 unknown_key naming the key", status, failure)
+	}
+	if keys := pageKeyLog(t, h); len(keys) != 0 {
+		t.Fatalf("the page saw key events %v after a refused key; nothing may be dispatched", keys)
+	}
+	for _, key := range []string{"enter", "x", "Shift+ArrowRight", "Ctrl+a"} {
+		status, failure = postElementStateAction(t, h, `{"tabId":"tab-state","kind":"press","key":"`+key+`","selector":"#ok"}`)
+		if status != http.StatusOK {
+			t.Fatalf("press %s = %d %+v, want 200", key, status, failure)
+		}
+	}
+	if keys := pageKeyLog(t, h); len(keys) != 4 || keys[0] != "Enter" || keys[1] != "x" {
+		t.Fatalf("the page saw key events %v, want Enter, x and the two chords", keys)
+	}
+}
+
+// pageKeyLog installs a keydown recorder on first use and returns every key the
+// page has seen since.
+func pageKeyLog(t *testing.T, h *Handlers) []string {
+	t.Helper()
+	tab, _, err := h.Bridge.TabContext("tab-state")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keys []string
+	err = h.Bridge.Evaluate(tab, `(function(){if(!window.__keys){window.__keys=[];document.addEventListener('keydown',e=>window.__keys.push(e.key))}return window.__keys})()`, &keys, bridge.EvalOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return keys
+}

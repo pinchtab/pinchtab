@@ -129,6 +129,8 @@ func (h *Handlers) classifyActionError(err error, req bridge.ActionRequest, tabI
 		return h.unknownActionKind(req.Kind)
 	case errors.Is(err, bridge.ErrInvalidActionRequest):
 		return actionErrorReply{status: http.StatusBadRequest, code: "invalid_action_request", message: prefixed}
+	case errors.Is(err, bridge.ErrUnknownKey):
+		return actionErrorReply{status: http.StatusBadRequest, code: "unknown_key", message: prefixed}
 	case errors.Is(err, ErrStaleSubmitTarget):
 		return actionErrorReply{status: http.StatusNotFound, code: "submit_target_not_found", message: refNotFound(req.Ref).Error(), details: staleSubmitTargetDetails()}
 	case browserops.IsIDPIBlocked(err):

@@ -118,6 +118,8 @@ pinchtab press Tab
 pinchtab press Escape
 ```
 
+Key names are case-insensitive. A key that is neither a named key nor a single character (a typo such as `Entr`) is refused with `unknown_key` and nothing is typed.
+
 ### `pinchtab hover <ref>`
 Hover over an element to trigger tooltips or hover styles.
 
