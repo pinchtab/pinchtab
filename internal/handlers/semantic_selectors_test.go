@@ -1,0 +1,88 @@
+package handlers
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/pinchtab/pinchtab/internal/bridge"
+	"github.com/pinchtab/pinchtab/internal/config"
+	"github.com/pinchtab/semantic"
+)
+
+type scoredMatcher struct {
+	semantic.ElementMatcher
+	score float64
+}
+
+func (m scoredMatcher) Find(_ context.Context, _ string, elements []semantic.ElementDescriptor, _ semantic.FindOptions) (semantic.FindResult, error) {
+	best := elements[0]
+	return semantic.FindResult{
+		BestRef:   best.Ref,
+		BestScore: m.score,
+		Matches:   []semantic.ElementMatch{{Ref: best.Ref, Score: m.score, Role: best.Role, Name: best.Name}},
+	}, nil
+}
+
+func newSemanticActionHandler(score float64) *Handlers {
+	cache := &bridge.RefCache{
+		Nodes: []bridge.A11yNode{
+			{Ref: "e0", Role: "button", Name: "Delete account", NodeID: 10},
+			{Ref: "e1", Role: "link", Name: "Log out", NodeID: 11},
+		},
+		Targets: map[string]bridge.RefTarget{"e0": {BackendNodeID: 10}, "e1": {BackendNodeID: 11}},
+	}
+	h := New(&findMockBridge{refCache: cache}, &config.RuntimeConfig{ActionTimeout: 10 * time.Second}, nil, nil, nil)
+	h.Matcher = scoredMatcher{score: score}
+	return h
+}
+
+func TestSemanticActionSelectorRefusesALowConfidenceMatch(t *testing.T) {
+	h := newSemanticActionHandler(0.497)
+	req := bridge.ActionRequest{Kind: "click", Selector: "semantic:save changes button"}
+
+	resolution, err := h.resolveActionRequestSelectorInScope(context.Background(), "tab1", "", 0, false, &req)
+
+	var low *LowConfidenceMatchError
+	if !errors.As(err, &low) || !errors.Is(err, ErrElementNotFound) {
+		t.Fatalf("low-confidence match = %v, want LowConfidenceMatchError carrying ErrElementNotFound", err)
+	}
+	if resolution.httpStatus() != http.StatusNotFound || selectorFailureCode(err) != CodeElementNotFound {
+		t.Fatalf("status %d code %q, want 404 element_not_found", resolution.httpStatus(), selectorFailureCode(err))
+	}
+	want := SemanticResolution{Ref: "e0", Role: "button", Name: "Delete account", Score: 0.497, Confidence: "low"}
+	if low.Best != want || low.Details()["bestCandidate"] != want {
+		t.Fatalf("best candidate = %+v, want %+v", low.Best, want)
+	}
+	if req.NodeID != 0 || req.Ref != "" {
+		t.Fatalf("request was resolved to %+v despite the refusal", req)
+	}
+}
+
+func TestSemanticActionSelectorPublishesTheResolvedTarget(t *testing.T) {
+	h := newSemanticActionHandler(0.91)
+	req := bridge.ActionRequest{Kind: "click", Selector: "semantic:delete account button"}
+
+	resolution, err := h.resolveActionRequestSelectorInScope(context.Background(), "tab1", "", 0, false, &req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := SemanticResolution{Ref: "e0", Role: "button", Name: "Delete account", Score: 0.91, Confidence: "high"}
+	if resolution.resolved == nil || *resolution.resolved != want {
+		t.Fatalf("resolved = %+v, want %+v", resolution.resolved, want)
+	}
+	if req.NodeID != 10 || req.Ref != "e0" {
+		t.Fatalf("request = %+v, want node 10 via e0", req)
+	}
+}
+
+func TestSemanticActionSelectorInFrameRefusesALowConfidenceMatch(t *testing.T) {
+	h := newSemanticActionHandler(0.497)
+
+	nodeID, err := h.resolveSelectorNodeIDInFrame(context.Background(), "tab1", "semantic:save changes button", "")
+	if nodeID != 0 || !errors.Is(err, ErrElementNotFound) {
+		t.Fatalf("frame path = (%d, %v), want no node and ErrElementNotFound", nodeID, err)
+	}
+}

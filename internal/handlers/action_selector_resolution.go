@@ -13,6 +13,7 @@ import (
 type actionSelectorResolution struct {
 	refMissing bool
 	status     int
+	resolved   *SemanticResolution
 }
 
 func (r actionSelectorResolution) httpStatus() int {
@@ -90,11 +91,11 @@ func (h *Handlers) resolveActionRequestSelectorInScope(
 ) (actionSelectorResolution, error) {
 	sel := selector.Parse(req.Selector)
 
-	if handled, err := h.applySemanticActionSelectorInScope(ctx, tabID, frameID, modalNodeID, sel, req); handled {
+	if resolved, handled, err := h.resolveSemanticActionTarget(ctx, tabID, frameID, modalNodeID, sel, req); handled {
 		if err != nil {
 			return actionSelectorResolution{status: selectorFailureStatus(err)}, err
 		}
-		return actionSelectorResolution{}, nil
+		return actionSelectorResolution{resolved: resolved}, nil
 	}
 	resolve := func(sel selector.Selector) (int64, error) {
 		if modalOpen {
