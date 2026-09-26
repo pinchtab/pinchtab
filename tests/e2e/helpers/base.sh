@@ -42,6 +42,7 @@ ASSERTIONS_PASSED="${ASSERTIONS_PASSED:-0}"
 ASSERTIONS_FAILED="${ASSERTIONS_FAILED:-0}"
 ASSERTIONS_SKIPPED="${ASSERTIONS_SKIPPED:-0}"
 TEST_START_TIME="${TEST_START_TIME:-0}"
+TEST_OPEN="${TEST_OPEN:-0}"
 
 get_time_ms() {
   if [ -f /proc/uptime ]; then
@@ -157,6 +158,7 @@ start_test() {
     CURRENT_TEST="$1"
   fi
   TEST_START_TIME=$(get_time_ms)
+  TEST_OPEN=1
   echo -e "${BLUE}▶ ${CURRENT_TEST}${NC}"
 }
 
@@ -177,6 +179,20 @@ end_test() {
   echo -e "E2E_RESULT\t${status}\t${duration}\t${CURRENT_TEST}"
   ASSERTIONS_PASSED=0
   ASSERTIONS_FAILED=0
+  TEST_OPEN=0
+}
+
+record_failed_test() {
+  local name="$1" reason="$2"
+  echo -e "${RED}✗ ${name} failed${NC} ${MUTED}(${reason})${NC}\n"
+  echo -e "E2E_RESULT\tfailed\t0\t${name}"
+  ((TESTS_FAILED++)) || true
+}
+
+fail_unclosed_test() {
+  [ "${TEST_OPEN}" -eq 1 ] || return 0
+  TEST_OPEN=0
+  record_failed_test "${CURRENT_TEST}" "stopped before end_test"
 }
 
 pass_assert() {

@@ -212,6 +212,7 @@ source_filtered_scenario() {
 # card exists to prevent. Leaving the status alone when nothing failed keeps an explicit
 # non-zero exit intact.
 finish_scenario() {
+  fail_unclosed_test
   run_scenario_cleanup
   assert_scenario_tabs_settled
   [ "${TESTS_FAILED:-0}" -eq 0 ] || exit 1
@@ -240,8 +241,15 @@ run_scenario_file() {
   (
     CURRENT_SCENARIO_FILE="${script_name%.sh}"
     TESTS_FAILED=0
+    TEST_OPEN=0
     record_scenario_tab_baseline
     trap finish_scenario EXIT
+    local parse_error
+    if ! parse_error=$(bash -n "${script_path}" 2>&1); then
+      echo "${parse_error}"
+      record_failed_test "[${CURRENT_SCENARIO_FILE}] ${script_name}" "does not parse; none of its tests ran"
+      exit 1
+    fi
     if [ -n "${TEST_FILTER}" ]; then
       if ! source_filtered_scenario "${script_path}" "${TEST_FILTER}"; then
         echo -e "${MUTED}  no matching test in ${script_name}${NC}"
