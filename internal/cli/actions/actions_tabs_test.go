@@ -8,9 +8,9 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func TestTabListPrintsTerseLinesMarkingActiveTab(t *testing.T) {
+func TestTabListMarksOnlyTheCurrentTab(t *testing.T) {
 	m := newMockServer()
-	m.response = `{"tabs":[{"id":"tab_1","url":"https://a.example","title":"A","type":"page","status":"paused_handoff","handoffReason":"login"},{"id":"tab_2","url":"https://b.example","title":"B","type":"page","status":"active"}]}`
+	m.response = `{"tabs":[{"id":"tab_1","url":"https://a.example","title":"A","type":"page","status":"active","current":true},{"id":"tab_2","url":"https://b.example","title":"B","type":"page","status":"active"}]}`
 	defer m.close()
 
 	cmd := &cobra.Command{}
@@ -20,7 +20,7 @@ func TestTabListPrintsTerseLinesMarkingActiveTab(t *testing.T) {
 		TabList(http.DefaultClient, m.base(), "", cmd)
 	})
 
-	want := "tab_1\thttps://a.example\tA\n*tab_2\thttps://b.example\tB\n"
+	want := "*tab_1\thttps://a.example\tA\ntab_2\thttps://b.example\tB\n"
 	if out != want {
 		t.Fatalf("tabs output = %q, want %q", out, want)
 	}

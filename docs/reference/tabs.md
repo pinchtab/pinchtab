@@ -88,7 +88,7 @@ Notes:
 - `GET /tabs` is not a fleet-wide inventory
 - in bridge mode or shorthand mode it lists tabs from the active browser context
 - `pinchtab tab` follows that shorthand behavior
-- the current tab is listed first
+- the current tab is listed first and carries `current: true`; `pinchtab tabs` marks it with `*`
 - tabs on `about:blank`, `chrome://`, `chrome-extension://`, `devtools://`, `file://` or the server's own port are not listed
 - `status` is `active`, or `paused_handoff` with `handoffReason` and `pausedAt`; a locked tab also carries `owner` and `lockedUntil`,
   and `browserContextId` appears when the tab has one

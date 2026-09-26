@@ -203,6 +203,9 @@ func (h *Handlers) HandleTabs(w http.ResponseWriter, r *http.Request) {
 			"title": t.Title,
 			"type":  t.Type,
 		}
+		if tabID == currentTabID {
+			entry["current"] = true
+		}
 		if t.BrowserContextID != "" {
 			entry["browserContextId"] = t.BrowserContextID
 		}

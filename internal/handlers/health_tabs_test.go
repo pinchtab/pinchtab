@@ -263,7 +263,8 @@ func TestHandleTabs_CurrentTrackedTabIsReturnedFirst(t *testing.T) {
 
 	var resp struct {
 		Tabs []struct {
-			ID string `json:"id"`
+			ID      string `json:"id"`
+			Current bool   `json:"current"`
 		} `json:"tabs"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
@@ -275,6 +276,11 @@ func TestHandleTabs_CurrentTrackedTabIsReturnedFirst(t *testing.T) {
 	}
 	if resp.Tabs[0].ID != "tab2" {
 		t.Fatalf("expected current tracked tab first, got %q", resp.Tabs[0].ID)
+	}
+	for i, tab := range resp.Tabs {
+		if tab.Current != (i == 0) {
+			t.Errorf("tab %q current = %v, want %v", tab.ID, tab.Current, i == 0)
+		}
 	}
 }
 

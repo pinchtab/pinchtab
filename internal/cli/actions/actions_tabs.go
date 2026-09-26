@@ -12,10 +12,10 @@ import (
 )
 
 type listedTab struct {
-	ID     string `json:"id"`
-	URL    string `json:"url"`
-	Title  string `json:"title"`
-	Status string `json:"status"`
+	ID      string `json:"id"`
+	URL     string `json:"url"`
+	Title   string `json:"title"`
+	Current bool   `json:"current"`
 }
 
 func decodeTabList(body []byte) ([]listedTab, error) {
@@ -44,7 +44,7 @@ func TabList(client *http.Client, base, token string, cmd *cobra.Command) {
 	}
 	for _, tab := range tabs {
 		prefix := ""
-		if tab.Status == "active" {
+		if tab.Current {
 			prefix = "*"
 		}
 		fmt.Printf("%s%s\t%s\t%s\n", prefix, tab.ID, tab.URL, tab.Title)
