@@ -134,3 +134,73 @@ func TestAHangingInstanceNeitherStallsTheHookNorOutlivesTheCloseBudget(t *testin
 		t.Fatal("the hanging instance was never asked")
 	}
 }
+
+func replyingCloseHandler(calls *int, mu *sync.Mutex, body string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		*calls++
+		mu.Unlock()
+		_, _ = w.Write([]byte(body))
+	}
+}
+
+func TestRevokeSessionReportsEachInstancesClosedAndKeptTabsAndClosesOnce(t *testing.T) {
+	o := NewOrchestratorWithRunner(t.TempDir(), &mockRunner{portAvail: true})
+	var mu sync.Mutex
+	callsA, callsB := 0, 0
+	addInstanceOver(t, o, "inst_a", replyingCloseHandler(&callsA, &mu, `{"closed":["tab_2"],"kept":[]}`), "")
+	addInstanceOver(t, o, "inst_b", replyingCloseHandler(&callsB, &mu, `{"closed":["tab_1"],"kept":[{"tabId":"tab_3","reason":"locked by other-agent"}]}`), "")
+
+	store := session.NewStore(session.Config{Enabled: true})
+	store.OnLifecycle(o.SessionLifecycleHook())
+	id, _, err := store.Create("agent-1", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	closure, ok := o.RevokeSession(id, func() bool { return store.Revoke(id) })
+	if !ok {
+		t.Fatal("RevokeSession reported a live session as not revoked")
+	}
+	if got := closure.ClosedTabIDs; len(got) != 2 || got[0] != "tab_1" || got[1] != "tab_2" {
+		t.Errorf("ClosedTabIDs = %v, want [tab_1 tab_2]", got)
+	}
+	if got := closure.KeptTabs; len(got) != 1 || got[0] != (session.KeptTab{TabID: "tab_3", Reason: "locked by other-agent"}) {
+		t.Errorf("KeptTabs = %+v, want tab_3 locked by other-agent", got)
+	}
+
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		o.sessionCloseMu.Lock()
+		_, pending := o.sessionsClosedByRevoke[id]
+		o.sessionCloseMu.Unlock()
+		if !pending {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	o.sessionCloses.Wait()
+	mu.Lock()
+	defer mu.Unlock()
+	if callsA != 1 || callsB != 1 {
+		t.Errorf("close requests = %d and %d, want one each: the lifecycle hook closed the revoked session's tabs again", callsA, callsB)
+	}
+}
+
+func TestRevokeSessionThatDoesNotRevokeClosesNothingAndLeavesTheHookArmed(t *testing.T) {
+	o := NewOrchestratorWithRunner(t.TempDir(), &mockRunner{portAvail: true})
+	rec := &closeRecorder{}
+	addInstanceOver(t, o, "inst_a", rec.handler(false), "")
+
+	if _, ok := o.RevokeSession("ses_missing", func() bool { return false }); ok {
+		t.Fatal("RevokeSession reported a refused revoke as done")
+	}
+	if calls := rec.snapshot(); len(calls) != 0 {
+		t.Fatalf("a refused revoke sent %+v", calls)
+	}
+	o.SessionLifecycleHook()(session.LifecycleEvent{SessionID: "ses_missing", Reason: session.LifecycleReasonExpired})
+	o.sessionCloses.Wait()
+	if calls := rec.snapshot(); len(calls) != 1 {
+		t.Fatalf("the hook sent %d close requests after a refused revoke, want 1: the claim was not released", len(calls))
+	}
+}

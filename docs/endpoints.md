@@ -1054,6 +1054,8 @@ Scheduler routes are only present when `scheduler.enabled` is true.
 
 Create returns `sessionToken` — the plaintext token shown only once.
 
+Revoke closes the tabs only the revoked session used before it answers, within the session tab close budget. The reply carries `closedTabIds` (tabs it closed) and `keptTabs` (`{tabId, reason}` for tabs left open, e.g. paused for human handoff, locked by another owner, or a failed close). Tabs another session also used are never closed and appear in neither list.
+
 Agent session routes are only present in full server mode with agent sessions on — `sessions.agent.enabled` true and `sessions.agent.mode` not `off`. The family always answers, so the state is readable from the error code rather than from a bare 404: a bridge returns `sessions_unavailable_bridge_mode`, whose remedy is to run `pinchtab server`, and a full server with them switched off returns `sessions_disabled`. No config value mounts the family in bridge mode.
 
 `sessions_disabled` covers two states, and its `details.hint` says which one. A server that BOOTED with agent sessions off never mounted the family, so switching them on needs a config edit *and* a restart, and the refusal carries no `details.remedy` because that is not one command. A server that booted with them on and was switched off by a config save already mounted the family: the edit applies live, needs no restart, and is carried as the refusal's `details.remedy`.

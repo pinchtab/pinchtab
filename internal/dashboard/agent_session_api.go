@@ -17,14 +17,18 @@ import (
 type SessionAPI struct {
 	store             *session.Store
 	browsersAvailable []string
-	sessionTabIDs     func(string) []string
+	revokeSession     SessionRevoker
 }
 
-// SetSessionTabSource wires the orchestrator's successful-creation ledger into
-// revoke responses without coupling the dashboard package to the orchestrator.
-func (a *SessionAPI) SetSessionTabSource(source func(string) []string) {
+// SessionRevoker runs revoke and closes the revoked session's tabs before returning,
+// reporting what it closed and kept; ok is revoke's own answer.
+type SessionRevoker func(sessionID string, revoke func() bool) (closure session.TabsClosure, ok bool)
+
+// SetSessionRevoker wires the orchestrator's tab cleanup into revoke responses
+// without coupling the dashboard package to the orchestrator.
+func (a *SessionAPI) SetSessionRevoker(revoker SessionRevoker) {
 	if a != nil {
-		a.sessionTabIDs = source
+		a.revokeSession = revoker
 	}
 }
 
@@ -245,16 +249,20 @@ func (a *SessionAPI) handleRevoke(w http.ResponseWriter, r *http.Request) {
 		httpx.ErrorCode(w, http.StatusForbidden, "forbidden", "not allowed to revoke this session", false, nil)
 		return
 	}
-	remainingTabIDs := []string{}
-	if a.sessionTabIDs != nil {
-		remainingTabIDs = append(remainingTabIDs, a.sessionTabIDs(id)...)
+	revoke := func() bool { return a.store.Revoke(id) }
+	closure, revoked := session.EmptyTabsClosure(), false
+	if a.revokeSession != nil {
+		closure, revoked = a.revokeSession(id, revoke)
+	} else {
+		revoked = revoke()
 	}
-	if !a.store.Revoke(id) {
+	if !revoked {
 		respondSessionNotFound(w, id)
 		return
 	}
 	httpx.JSON(w, http.StatusOK, map[string]any{
-		"status":          "ok",
-		"remainingTabIds": remainingTabIDs,
+		"status":       "ok",
+		"closedTabIds": closure.ClosedTabIDs,
+		"keptTabs":     closure.KeptTabs,
 	})
 }

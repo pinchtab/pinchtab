@@ -2,8 +2,11 @@ package orchestrator
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"sort"
 	"sync"
 	"time"
 
@@ -28,6 +31,9 @@ func (o *Orchestrator) SessionLifecycleHook() session.LifecycleHook {
 			return
 		}
 		o.bindings.ClearSession(evt.SessionID)
+		if o.takeRevokeClaim(evt.SessionID) {
+			return
+		}
 		ctx, slots, ok := o.beginSessionClose()
 		if !ok {
 			return
@@ -43,6 +49,43 @@ func (o *Orchestrator) SessionLifecycleHook() session.LifecycleHook {
 			o.closeEndedSessionTabs(ctx, evt.SessionID)
 		}()
 	}
+}
+
+// RevokeSession runs revoke and, when it succeeds, closes the session's tabs before
+// returning, so the caller can report what was closed and what was kept. The session
+// is claimed first, so the lifecycle hook the revoke fires skips it and no tab is
+// closed twice.
+func (o *Orchestrator) RevokeSession(sessionID string, revoke func() bool) (session.TabsClosure, bool) {
+	o.claimRevoke(sessionID)
+	if !revoke() {
+		o.takeRevokeClaim(sessionID)
+		return session.EmptyTabsClosure(), false
+	}
+	ctx, _, ok := o.beginSessionClose()
+	if !ok {
+		return session.EmptyTabsClosure(), true
+	}
+	defer o.sessionCloses.Done()
+	return o.closeEndedSessionTabs(ctx, sessionID), true
+}
+
+func (o *Orchestrator) claimRevoke(sessionID string) {
+	o.sessionCloseMu.Lock()
+	defer o.sessionCloseMu.Unlock()
+	if o.sessionsClosedByRevoke == nil {
+		o.sessionsClosedByRevoke = make(map[string]struct{})
+	}
+	o.sessionsClosedByRevoke[sessionID] = struct{}{}
+}
+
+func (o *Orchestrator) takeRevokeClaim(sessionID string) bool {
+	o.sessionCloseMu.Lock()
+	defer o.sessionCloseMu.Unlock()
+	if _, claimed := o.sessionsClosedByRevoke[sessionID]; !claimed {
+		return false
+	}
+	delete(o.sessionsClosedByRevoke, sessionID)
+	return true
 }
 
 func (o *Orchestrator) beginSessionClose() (context.Context, chan struct{}, bool) {
@@ -68,12 +111,13 @@ func (o *Orchestrator) endSessionCloses() {
 	}
 }
 
-func (o *Orchestrator) closeEndedSessionTabs(parent context.Context, sessionID string) {
+func (o *Orchestrator) closeEndedSessionTabs(parent context.Context, sessionID string) session.TabsClosure {
 	o.mu.RLock()
 	var targets []*InstanceInternal
 	for _, inst := range o.instances {
 		if inst.Status == "running" && instanceIsActive(inst) && o.hopIsTrusted(inst) {
-			targets = append(targets, inst)
+			snapshot := *inst
+			targets = append(targets, &snapshot)
 		}
 	}
 	o.mu.RUnlock()
@@ -82,21 +126,47 @@ func (o *Orchestrator) closeEndedSessionTabs(parent context.Context, sessionID s
 	defer cancel()
 	header := http.Header{}
 	header.Set(activity.HeaderPTSessionID, sessionID)
+	closure := session.EmptyTabsClosure()
+	var mu sync.Mutex
 	var wg sync.WaitGroup
 	for _, inst := range targets {
 		wg.Add(1)
 		go func(inst *InstanceInternal) {
 			defer wg.Done()
-			resp, err := o.instanceRequest(ctx, http.MethodPost, inst, handlers.SessionTabsClosePath, header)
+			reply, err := o.closeInstanceSessionTabs(ctx, inst, header)
 			if err != nil {
 				slog.Warn("could not close an ended session's tabs", "sessionId", sessionID, "instanceId", inst.ID, "err", err)
 				return
 			}
-			_ = resp.Body.Close()
-			if resp.StatusCode != http.StatusOK {
-				slog.Warn("could not close an ended session's tabs", "sessionId", sessionID, "instanceId", inst.ID, "status", resp.StatusCode)
-			}
+			mu.Lock()
+			defer mu.Unlock()
+			closure.ClosedTabIDs = append(closure.ClosedTabIDs, reply.Closed...)
+			closure.KeptTabs = append(closure.KeptTabs, reply.Kept...)
 		}(inst)
 	}
 	wg.Wait()
+	sort.Strings(closure.ClosedTabIDs)
+	sort.Slice(closure.KeptTabs, func(i, j int) bool { return closure.KeptTabs[i].TabID < closure.KeptTabs[j].TabID })
+	return closure
+}
+
+type instanceSessionTabsReply struct {
+	Closed []string          `json:"closed"`
+	Kept   []session.KeptTab `json:"kept"`
+}
+
+func (o *Orchestrator) closeInstanceSessionTabs(ctx context.Context, inst *InstanceInternal, header http.Header) (instanceSessionTabsReply, error) {
+	var reply instanceSessionTabsReply
+	resp, err := o.instanceRequest(ctx, http.MethodPost, inst, handlers.SessionTabsClosePath, header)
+	if err != nil {
+		return reply, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return reply, fmt.Errorf("status %d", resp.StatusCode)
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&reply); err != nil {
+		return reply, fmt.Errorf("decode reply: %w", err)
+	}
+	return reply, nil
 }

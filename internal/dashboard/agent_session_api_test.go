@@ -243,18 +243,21 @@ func TestAgentSessionAPI_Revoke(t *testing.T) {
 	}
 }
 
-func TestAgentSessionAPI_RevokeReturnsRemainingOwnedTabIDs(t *testing.T) {
+func TestAgentSessionAPI_RevokeReportsClosedAndKeptTabs(t *testing.T) {
 	store := newTestSessionStore()
 	id, _, _ := store.Create("agent-1", "", "")
 	api := NewSessionAPI(store, nil)
-	api.SetSessionTabSource(func(gotID string) []string {
+	api.SetSessionRevoker(func(gotID string, revoke func() bool) (session.TabsClosure, bool) {
 		if gotID != id {
-			t.Fatalf("tab source session id = %q, want %q", gotID, id)
+			t.Fatalf("revoker session id = %q, want %q", gotID, id)
 		}
-		if _, ok := store.Get(id); !ok {
-			t.Fatal("tab source must be read before the session is revoked")
+		if !revoke() {
+			t.Fatal("revoke refused a live session")
 		}
-		return []string{"tab-a", "tab-b"}
+		return session.TabsClosure{
+			ClosedTabIDs: []string{"tab-a"},
+			KeptTabs:     []session.KeptTab{{TabID: "tab-b", Reason: "locked by other"}},
+		}, true
 	})
 	mux := http.NewServeMux()
 	api.RegisterHandlers(mux)
@@ -267,10 +270,41 @@ func TestAgentSessionAPI_RevokeReturnsRemainingOwnedTabIDs(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200: %s", w.Code, w.Body.String())
 	}
+	if sess, ok := store.Get(id); !ok || sess.Status != session.StatusRevoked {
+		t.Fatalf("session after revoke = %+v, want status revoked", sess)
+	}
 	resp := decodeSessionResponse(t, w)
-	tabs, ok := resp["remainingTabIds"].([]any)
-	if !ok || len(tabs) != 2 || tabs[0] != "tab-a" || tabs[1] != "tab-b" {
-		t.Fatalf("remainingTabIds = %#v, want [tab-a tab-b]", resp["remainingTabIds"])
+	if closed, ok := resp["closedTabIds"].([]any); !ok || len(closed) != 1 || closed[0] != "tab-a" {
+		t.Errorf("closedTabIds = %#v, want [tab-a]", resp["closedTabIds"])
+	}
+	kept, ok := resp["keptTabs"].([]any)
+	if !ok || len(kept) != 1 {
+		t.Fatalf("keptTabs = %#v, want one entry", resp["keptTabs"])
+	}
+	if entry, _ := kept[0].(map[string]any); entry["tabId"] != "tab-b" || entry["reason"] != "locked by other" {
+		t.Errorf("keptTabs[0] = %#v, want tab-b locked by other", kept[0])
+	}
+	if _, present := resp["remainingTabIds"]; present {
+		t.Errorf("reply still carries remainingTabIds: %#v", resp)
+	}
+}
+
+func TestAgentSessionAPI_RevokeWithoutARevokerReportsEmptyLists(t *testing.T) {
+	store := newTestSessionStore()
+	id, _, _ := store.Create("agent-1", "", "")
+	mux := newTestSessionMux(store)
+
+	req := httptest.NewRequest("POST", "/sessions/"+id+"/revoke", nil)
+	req.Header.Set("Authorization", "Bearer dashboard-token")
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+
+	resp := decodeSessionResponse(t, w)
+	if closed, ok := resp["closedTabIds"].([]any); w.Code != http.StatusOK || !ok || len(closed) != 0 {
+		t.Fatalf("status %d closedTabIds = %#v, want 200 and []", w.Code, resp["closedTabIds"])
+	}
+	if kept, ok := resp["keptTabs"].([]any); !ok || len(kept) != 0 {
+		t.Errorf("keptTabs = %#v, want []", resp["keptTabs"])
 	}
 }
 
