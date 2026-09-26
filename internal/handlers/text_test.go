@@ -2,16 +2,22 @@ package handlers
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 
+	"github.com/chromedp/cdproto/page"
+	"github.com/chromedp/chromedp"
 	"github.com/pinchtab/pinchtab/internal/bridge"
 	"github.com/pinchtab/pinchtab/internal/config"
-	"strings"
-	"unicode/utf8"
+	"github.com/pinchtab/pinchtab/internal/testbrowser"
 )
 
 func TestHandleText_NoTab(t *testing.T) {
@@ -708,5 +714,94 @@ func TestHandleTextRefusesAnUnknownFormat(t *testing.T) {
 				t.Errorf("hint = %q, want %q", hint, tc.wantHint)
 			}
 		})
+	}
+}
+
+func TestHandleTextTellsAnEmptyElementFromAMissingOne(t *testing.T) {
+	chromePath := testbrowser.Path(t)
+	alloc, cancelAlloc := chromedp.NewExecAllocator(context.Background(), append(
+		chromedp.DefaultExecAllocatorOptions[:],
+		chromedp.ExecPath(chromePath),
+		chromedp.UserDataDir(testbrowser.ProfileDir(t)),
+		chromedp.Flag("headless", true),
+		chromedp.Flag("no-sandbox", true),
+	)...)
+	ctx, cancelBrowser := chromedp.NewContext(alloc)
+	ctx, cancelTimeout := context.WithTimeout(ctx, 30*time.Second)
+	t.Cleanup(func() {
+		cancelTimeout()
+		cancelBrowser()
+		cancelAlloc()
+	})
+
+	html := `<h1>Title</h1><p id="out"></p>` +
+		`<iframe id="f" srcdoc="<p id='out'>framed</p><p id='inner'>only in frame</p>"></iframe>`
+	if err := chromedp.Run(ctx,
+		chromedp.Navigate("data:text/html;base64,"+base64.StdEncoding.EncodeToString([]byte(html))),
+		chromedp.WaitVisible("#f", chromedp.ByID)); err != nil {
+		t.Fatal(err)
+	}
+	var frameID string
+	if err := chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
+		tree, err := page.GetFrameTree().Do(ctx)
+		if err != nil {
+			return err
+		}
+		if len(tree.ChildFrames) != 1 {
+			return fmt.Errorf("want one child frame, got %d", len(tree.ChildFrames))
+		}
+		frameID = string(tree.ChildFrames[0].Frame.ID)
+		return nil
+	})); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := &config.RuntimeConfig{ActionTimeout: 5 * time.Second, DefaultBrowser: config.BrowserChrome, StateDir: t.TempDir()}
+	b := bridge.New(context.Background(), ctx, cfg)
+	b.RegisterTab("tab-text", ctx)
+	emptyNodeID, err := bridge.ResolveCSSToNodeID(ctx, "#out")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.SetRefCache("tab-text", &bridge.RefCache{Targets: map[string]bridge.RefTarget{"e0": {BackendNodeID: emptyNodeID}}})
+	h := New(b, cfg, nil, nil, nil)
+
+	read := func(t *testing.T, query string) (int, string) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		h.HandleText(w, httptest.NewRequest(http.MethodGet, "/text?tabId=tab-text&"+query, nil))
+		if w.Code != http.StatusOK {
+			return w.Code, w.Body.String()
+		}
+		var payload struct {
+			Text *string `json:"text"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil || payload.Text == nil {
+			t.Fatalf("decode %s: %v", w.Body.String(), err)
+		}
+		return w.Code, *payload.Text
+	}
+
+	for _, sel := range []string{"#out", "css:#out", "//p[@id='out']", "xpath://p[@id='out']"} {
+		if code, text := read(t, "selector="+url.QueryEscape(sel)); code != http.StatusOK || text != "" {
+			t.Errorf("empty element %s = %d %q, want 200 \"\"", sel, code, text)
+		}
+	}
+	if code, text := read(t, "ref=e0"); code != http.StatusOK || text != "" {
+		t.Errorf("empty element by ref = %d %q, want 200 \"\"", code, text)
+	}
+	if code, text := read(t, "selector=h1"); code != http.StatusOK || text != "Title" {
+		t.Errorf("h1 = %d %q", code, text)
+	}
+	for _, sel := range []string{"#missing", "//p[@id='missing']", "text:no such words", "ref:e9"} {
+		code, body := read(t, "selector="+url.QueryEscape(sel))
+		if code != http.StatusNotFound || !strings.Contains(body, "element_not_found") {
+			t.Errorf("missing %s = %d %s, want 404 element_not_found", sel, code, body)
+		}
+	}
+
+	b.SetFrameScope("tab-text", bridge.FrameScope{FrameID: frameID})
+	if code, text := read(t, "selector=%23inner"); code != http.StatusOK || text != "only in frame" {
+		t.Errorf("frame-scoped read = %d %q, want the frame's element", code, text)
 	}
 }
