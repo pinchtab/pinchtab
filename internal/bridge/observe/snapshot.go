@@ -100,7 +100,7 @@ type A11yNode struct {
 	// Ref of the nearest ancestor that was itself emitted; "" for a root. Depth
 	// cannot stand in for it: skipped wrappers still count towards Depth, so the
 	// nearest earlier shallower node is often not an ancestor at all.
-	parent string
+	Parent string `json:"-" yaml:"-"`
 }
 
 // BoundingBox is a CSS-pixel rectangle for a snapshot node. Populated only by
@@ -521,7 +521,7 @@ func BuildSnapshot(nodes []RawAXNode, filter string, maxDepth int) ([]A11yNode, 
 			Role:      role,
 			Name:      name,
 			Depth:     depth,
-			parent:    parent,
+			Parent:    parent,
 			FrameID:   n.FrameID,
 			FrameURL:  n.FrameURL,
 			FrameName: n.FrameName,

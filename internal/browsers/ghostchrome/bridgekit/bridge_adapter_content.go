@@ -201,12 +201,13 @@ func (a *BridgeAdapter) Snapshot(ctx context.Context, tabID string, filter strin
 				targets := make(map[string]bridge.RefTarget, len(snapResult.Nodes))
 				for i, n := range snapResult.Nodes {
 					flat[i] = bridge.A11yNode{
-						Ref:   n.Ref,
-						Role:  n.Role,
-						Name:  n.Name,
-						Tag:   n.Tag,
-						Value: n.Value,
-						Depth: n.Depth,
+						Ref:    n.Ref,
+						Role:   n.Role,
+						Name:   n.Name,
+						Tag:    n.Tag,
+						Value:  n.Value,
+						Depth:  n.Depth,
+						Parent: n.Parent,
 					}
 					if n.Ref != "" {
 						refs[n.Ref] = 0

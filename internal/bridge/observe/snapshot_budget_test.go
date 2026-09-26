@@ -490,7 +490,7 @@ func TestBudgetSpendsLeftoverOnHiddenNodes(t *testing.T) {
 
 func enclosingIndex(nodes []A11yNode, i int) int {
 	for j := i - 1; j >= 0; j-- {
-		if nodes[j].Ref == nodes[i].parent {
+		if nodes[j].Ref == nodes[i].Parent {
 			return j
 		}
 	}
@@ -529,8 +529,8 @@ func TestBudgetKeepsTheDialogAboveItsButton(t *testing.T) {
 		{Ref: "e1", Role: "paragraph", Name: "Projects"},
 		{Ref: "e2", Role: "button", Name: "OK"},
 		{Ref: "e3", Role: "dialog", Name: "Delete project"},
-		{Ref: "e4", Role: "paragraph", Name: "Are you sure? This cannot be undone once the project is gone.", Depth: 1, parent: "e3"},
-		{Ref: "e5", Role: "button", Name: "OK", Depth: 1, parent: "e3"},
+		{Ref: "e4", Role: "paragraph", Name: "Are you sure? This cannot be undone once the project is gone.", Depth: 1, Parent: "e3"},
+		{Ref: "e5", Role: "button", Name: "OK", Depth: 1, Parent: "e3"},
 	}
 	cost := nodeCost("text")
 	budget := estimateTokens(cost(nodes[1]) + cost(nodes[2]) + cost(nodes[4]))
@@ -562,9 +562,9 @@ func TestBudgetKeepsEachCellUnderItsOwnRow(t *testing.T) {
 	}
 	for r := 0; r < 3; r++ {
 		nodes = append(nodes,
-			A11yNode{Ref: fmt.Sprintf("r%d", r), Role: "row", Depth: 1, parent: "t"},
-			A11yNode{Ref: fmt.Sprintf("r%dc0", r), Role: "cell", Name: fmt.Sprintf("Order %d", r), Depth: 2, parent: fmt.Sprintf("r%d", r)},
-			A11yNode{Ref: fmt.Sprintf("r%dc1", r), Role: "cell", Name: "Shipped", Depth: 2, parent: fmt.Sprintf("r%d", r)},
+			A11yNode{Ref: fmt.Sprintf("r%d", r), Role: "row", Depth: 1, Parent: "t"},
+			A11yNode{Ref: fmt.Sprintf("r%dc0", r), Role: "cell", Name: fmt.Sprintf("Order %d", r), Depth: 2, Parent: fmt.Sprintf("r%d", r)},
+			A11yNode{Ref: fmt.Sprintf("r%dc1", r), Role: "cell", Name: "Shipped", Depth: 2, Parent: fmt.Sprintf("r%d", r)},
 		)
 	}
 	nodes = append(nodes, A11yNode{Ref: "p1", Role: "paragraph", Name: strings.Repeat("Footnote on shipping times and returns. ", 8)})
@@ -742,11 +742,11 @@ func mixedTierNodes(count int) []A11yNode {
 			Hidden: i%11 == 0,
 		}
 		if container != "" && i%3 != 0 {
-			n.parent, n.Depth = container, 1
+			n.Parent, n.Depth = container, 1
 		}
 		if role == "dialog" || role == "row" || role == "generic" {
 			container = n.Ref
-			n.parent, n.Depth = "", 0
+			n.Parent, n.Depth = "", 0
 		}
 		nodes = append(nodes, n)
 	}

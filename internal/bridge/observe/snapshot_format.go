@@ -363,7 +363,7 @@ func parentIndexes(nodes []A11yNode) []int {
 	parents := make([]int, len(nodes))
 	for i, n := range nodes {
 		parents[i] = -1
-		if p, ok := indexByRef[n.parent]; n.parent != "" && ok {
+		if p, ok := indexByRef[n.Parent]; n.Parent != "" && ok {
 			parents[i] = p
 		}
 	}

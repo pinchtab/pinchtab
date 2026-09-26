@@ -13,7 +13,7 @@ import (
 // instead of returning per-level slices (no recursive append fan-out).
 func (l *Browser) walkDOM(tab *liteTab, node dom.Node, filter string, depth int) []browserops.SnapshotNode {
 	var nodes []browserops.SnapshotNode
-	l.walkDOMInto(&nodes, tab, node, filter, depth)
+	l.walkDOMInto(&nodes, tab, node, filter, depth, "")
 	return nodes
 }
 
@@ -22,7 +22,7 @@ func (l *Browser) walkDOM(tab *liteTab, node dom.Node, filter string, depth int)
 // non-interactive element under the "interactive" filter is skipped (no ref
 // assigned) but its children are still visited at the same depth — matching the
 // original recursive implementation exactly.
-func (l *Browser) walkDOMInto(acc *[]browserops.SnapshotNode, tab *liteTab, node dom.Node, filter string, depth int) {
+func (l *Browser) walkDOMInto(acc *[]browserops.SnapshotNode, tab *liteTab, node dom.Node, filter string, depth int, parent string) {
 	el, isElement := node.(dom.Element)
 	if !isElement {
 		return
@@ -40,7 +40,7 @@ func (l *Browser) walkDOMInto(acc *[]browserops.SnapshotNode, tab *liteTab, node
 
 	if filter == "interactive" && !interactive {
 		for child := node.FirstChild(); child != nil; child = child.NextSibling() {
-			l.walkDOMInto(acc, tab, child, filter, depth)
+			l.walkDOMInto(acc, tab, child, filter, depth, parent)
 		}
 		return
 	}
@@ -54,6 +54,7 @@ func (l *Browser) walkDOMInto(acc *[]browserops.SnapshotNode, tab *liteTab, node
 		Tag:         tag,
 		Interactive: interactive,
 		Depth:       depth,
+		Parent:      parent,
 	}
 
 	if input, ok := el.(html.HTMLInputElement); ok {
@@ -63,6 +64,6 @@ func (l *Browser) walkDOMInto(acc *[]browserops.SnapshotNode, tab *liteTab, node
 	*acc = append(*acc, sn)
 
 	for child := node.FirstChild(); child != nil; child = child.NextSibling() {
-		l.walkDOMInto(acc, tab, child, filter, depth+1)
+		l.walkDOMInto(acc, tab, child, filter, depth+1, ref)
 	}
 }
