@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -62,7 +61,11 @@ func (h *Handlers) HandleFind(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	req, err := parseFindRequest(w, r)
+	req, ok := decodeJSONBody[findRequest](w, r)
+	if !ok {
+		return
+	}
+	req, err := normalizeFindRequest(r, req)
 	if err != nil {
 		respondBadRequest(w, err)
 		return
@@ -115,15 +118,7 @@ func (h *Handlers) HandleFind(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, 200, resp)
 }
 
-// parseFindRequest decodes and normalizes the find request: the {id} path
-// override, a trimmed non-empty query, and Threshold/TopK defaults. Returns an
-// error (mapped to 400 by the caller) on a decode failure or a missing query.
-func parseFindRequest(w http.ResponseWriter, r *http.Request) (findRequest, error) {
-	var req findRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodySize)).Decode(&req); err != nil {
-		return findRequest{}, fmt.Errorf("decode: %w", err)
-	}
-
+func normalizeFindRequest(r *http.Request, req findRequest) (findRequest, error) {
 	if pathID := r.PathValue("id"); pathID != "" {
 		req.TabID = pathID
 	}

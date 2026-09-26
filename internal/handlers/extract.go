@@ -57,7 +57,11 @@ func (h *Handlers) HandleExtract(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	req, schema, err := parseExtractRequest(w, r)
+	req, ok := decodeJSONBody[extractRequest](w, r)
+	if !ok {
+		return
+	}
+	req, schema, err := parseExtractSchema(req)
 	if err != nil {
 		respondBadRequest(w, err)
 		return
@@ -136,11 +140,7 @@ func (h *Handlers) HandleTabExtract(w http.ResponseWriter, r *http.Request) {
 	h.withPathTabIDBody(w, r, h.HandleExtract)
 }
 
-func parseExtractRequest(w http.ResponseWriter, r *http.Request) (extractRequest, extract.Schema, error) {
-	var req extractRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodySize)).Decode(&req); err != nil {
-		return extractRequest{}, extract.Schema{}, fmt.Errorf("decode: %w", err)
-	}
+func parseExtractSchema(req extractRequest) (extractRequest, extract.Schema, error) {
 	if len(req.Schema) == 0 {
 		return extractRequest{}, extract.Schema{}, missingParameter("schema")
 	}

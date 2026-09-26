@@ -602,8 +602,8 @@ func decodeActionRequest(w http.ResponseWriter, r *http.Request) (bridge.ActionR
 		httpx.Error(w, 400, postQueryFieldsError("POST /action", unknown, postActionBodyKeys, postActionQueryKeys))
 		return bridge.ActionRequest{}, false
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodySize)).Decode(&req); err != nil {
-		httpx.Error(w, 400, fmt.Errorf("decode: %w", err))
+	req, ok := decodeJSONBody[bridge.ActionRequest](w, r)
+	if !ok {
 		return bridge.ActionRequest{}, false
 	}
 	req.Kind = bridge.CanonicalActionKind(req.Kind)
@@ -901,9 +901,8 @@ func (h *Handlers) HandleActions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req actionsRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodySize)).Decode(&req); err != nil {
-		httpx.Error(w, 400, fmt.Errorf("decode: %w", err))
+	req, ok := decodeJSONBody[actionsRequest](w, r)
+	if !ok {
 		return
 	}
 

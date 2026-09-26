@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -108,9 +107,8 @@ func (h *Handlers) HandleStateSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req stateSaveRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodySize)).Decode(&req); err != nil {
-		httpx.Error(w, 400, fmt.Errorf("decode: %w", err))
+	req, ok := decodeJSONBody[stateSaveRequest](w, r)
+	if !ok {
 		return
 	}
 	if req.Name != "" {
@@ -193,16 +191,17 @@ func (h *Handlers) HandleStateDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 // HandleStateClean removes state files older than a given duration.
+type statePruneRequest struct {
+	OlderThanHours int `json:"olderThanHours"`
+}
+
 func (h *Handlers) HandleStateClean(w http.ResponseWriter, r *http.Request) {
 	if !h.ensureStateExportEnabled(w) {
 		return
 	}
 
-	var req struct {
-		OlderThanHours int `json:"olderThanHours"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodySize)).Decode(&req); err != nil {
-		httpx.Error(w, 400, fmt.Errorf("decode: %w", err))
+	req, ok := decodeJSONBody[statePruneRequest](w, r)
+	if !ok {
 		return
 	}
 	if req.OlderThanHours <= 0 {

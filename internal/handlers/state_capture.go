@@ -87,17 +87,18 @@ func (h *Handlers) stateFileInScope(sf *state.StateFile) any {
 }
 
 // HandleStateLoad reads a state file and restores cookies and storage.
+type stateCaptureRequest struct {
+	Name  string `json:"name"`
+	TabID string `json:"tabId"`
+}
+
 func (h *Handlers) HandleStateLoad(w http.ResponseWriter, r *http.Request) {
 	if !h.ensureStateExportEnabled(w) {
 		return
 	}
 
-	var req struct {
-		Name  string `json:"name"`
-		TabID string `json:"tabId"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodySize)).Decode(&req); err != nil {
-		httpx.Error(w, 400, fmt.Errorf("decode: %w", err))
+	req, ok := decodeJSONBody[stateCaptureRequest](w, r)
+	if !ok {
 		return
 	}
 	if req.Name == "" {
