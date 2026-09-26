@@ -103,6 +103,26 @@ func TestCleanupKillsChromeOfDeadRecordedOwnerEvenUnderLiveReaper(t *testing.T) 
 	}
 }
 
+func TestCleanupKillsChromeAdoptedByNonPinchtabParent(t *testing.T) {
+	for name, parent := range map[string]osProcess{
+		"linux subreaper":       {PID: 500, PPID: 1, Args: []string{"/usr/lib/systemd/systemd", "--user"}},
+		"reused windows parent": {PID: 500, PPID: 4, CommandLine: `C:\Windows\explorer.exe`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			withTempRoot(t)
+			profile := t.TempDir()
+			fake := withFakeProcesses(t, []osProcess{parent, chromeMain(600, 500, profile)}, 0)
+
+			if err := CleanupOrphanedChromeProcesses(profile); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(fake.killed, []int{600}) {
+				t.Fatalf("killed %v, want the adopted orphan [600]", fake.killed)
+			}
+		})
+	}
+}
+
 func TestCleanupRefusesProfileOfLiveRecordedOwner(t *testing.T) {
 	withTempRoot(t)
 	profile := t.TempDir()

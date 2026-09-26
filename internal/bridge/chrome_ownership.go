@@ -51,6 +51,14 @@ func (p osProcess) hasArgPrefix(prefix string) bool {
 	return strings.Contains(p.CommandLine, prefix)
 }
 
+func (p osProcess) isPinchtab() bool {
+	commandLine := p.CommandLine
+	if p.Args != nil {
+		commandLine = strings.Join(p.Args, " ")
+	}
+	return strings.Contains(strings.ToLower(commandLine), "pinchtab")
+}
+
 func (p osProcess) isBrowserMain() bool {
 	return !p.hasArgPrefix("--type=")
 }
@@ -136,20 +144,20 @@ func profileOwnerPID(table, chrome []osProcess, profileDir string) int {
 		return 0
 	}
 	for _, p := range chrome {
-		if p.isBrowserMain() && parentAlive(table, p) {
+		if p.isBrowserMain() && parentIsLivePinchtab(table, p) {
 			return p.PPID
 		}
 	}
 	return 0
 }
 
-func parentAlive(table []osProcess, p osProcess) bool {
+func parentIsLivePinchtab(table []osProcess, p osProcess) bool {
 	if p.PPID <= 1 {
 		return false
 	}
 	for _, candidate := range table {
 		if candidate.PID == p.PPID {
-			return true
+			return candidate.isPinchtab()
 		}
 	}
 	return false
