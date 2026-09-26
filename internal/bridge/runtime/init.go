@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	neturl "net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/chromedp/cdproto/browser"
 	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
 	"github.com/pinchtab/pinchtab/internal/browsers"
 	_ "github.com/pinchtab/pinchtab/internal/browsers/builtin"
@@ -165,19 +167,46 @@ type downloadGuard struct {
 func (g *downloadGuard) onEvent(ev any) {
 	switch e := ev.(type) {
 	case *browser.EventDownloadWillBegin:
-		if security.HostAllowed(e.URL, g.allowed) {
-			return
-		}
-		g.mu.Lock()
-		g.disallowed[e.GUID] = true
-		g.mu.Unlock()
-		go g.cancel(e.GUID, e.URL)
+		go g.judge(e.GUID, e.URL, e.FrameID)
 	case *browser.EventDownloadProgress:
 		if e.State == browser.DownloadProgressStateInProgress || !g.isDisallowed(e.GUID) {
 			return
 		}
 		g.removeFile(e.GUID)
 	}
+}
+
+func (g *downloadGuard) judge(guid, url string, frame cdp.FrameID) {
+	if g.sourceAllowed(url, frame) {
+		return
+	}
+	g.mu.Lock()
+	g.disallowed[guid] = true
+	g.mu.Unlock()
+	g.cancel(guid, url)
+	g.removeFile(guid)
+}
+
+// A blob: URL carries the origin that minted it; a data: URL carries nothing, so
+// it is judged by the top-level frame that started it (a top-level frame id is
+// its target id), and a subframe or an opaque origin is refused.
+func (g *downloadGuard) sourceAllowed(rawURL string, frame cdp.FrameID) bool {
+	switch {
+	case strings.HasPrefix(rawURL, "blob:"):
+		return g.webOriginAllowed(strings.TrimPrefix(rawURL, "blob:"))
+	case strings.HasPrefix(rawURL, "data:"):
+		info, err := target.GetTargetInfo().WithTargetID(target.ID(frame)).Do(g.exec)
+		return err == nil && g.webOriginAllowed(info.URL)
+	}
+	return security.HostAllowed(rawURL, g.allowed)
+}
+
+func (g *downloadGuard) webOriginAllowed(rawURL string) bool {
+	parsed, err := neturl.Parse(rawURL)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return false
+	}
+	return security.HostAllowed(rawURL, g.allowed)
 }
 
 func (g *downloadGuard) cancel(guid, url string) {
