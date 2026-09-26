@@ -27,48 +27,105 @@ func (e *NoOptionMatchError) Error() string {
 	return fmt.Sprintf("no option matched %q by value or visible text", e.Value)
 }
 
+// NotFillableError reports an element that has neither a value to set nor
+// editable content, so a fill would change nothing on the page.
+type NotFillableError struct {
+	Element string
+}
+
+func (e *NotFillableError) Error() string {
+	return fmt.Sprintf("<%s> is not fillable: use an input, textarea, select or contenteditable element", e.Element)
+}
+
+// The native value setter bypasses framework-patched setters (e.g. React's value
+// tracker); calling the input setter on a textarea throws with an incompatible
+// receiver. An editable only takes its new content from Input.insertText, so it
+// is left focused with everything selected for the caller to replace.
+const prepareFillJS = `function(v) {
+	var describe = this.tagName.toLowerCase() + (this.id ? '#' + this.id : '');
+	var proto = null;
+	if (this instanceof window.HTMLTextAreaElement) {
+		proto = window.HTMLTextAreaElement.prototype;
+	} else if (this instanceof window.HTMLInputElement) {
+		proto = window.HTMLInputElement.prototype;
+	}
+	if (!proto && this.isContentEditable) {
+		this.focus();
+		var range = document.createRange();
+		range.selectNodeContents(this);
+		var selection = window.getSelection();
+		selection.removeAllRanges();
+		selection.addRange(range);
+		if (v === '') { document.execCommand('delete'); }
+		return {kind: 'editable', element: describe};
+	}
+	if (!proto && !('value' in this)) {
+		return {kind: 'none', element: describe};
+	}
+	this.focus();
+	var setter = proto && Object.getOwnPropertyDescriptor(proto, 'value').set;
+	if (setter) { setter.call(this, v); } else { this.value = v; }
+	this.dispatchEvent(new Event('input', {bubbles: true}));
+	this.dispatchEvent(new Event('change', {bubbles: true}));
+	return {kind: 'value', element: describe};
+}`
+
 func FillByNodeID(ctx context.Context, nodeID int64, value string) error {
-	return chromedp.Run(ctx,
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			return chromedp.FromContext(ctx).Target.Execute(ctx, "DOM.focus", map[string]any{"backendNodeId": nodeID}, nil)
-		}),
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			var result json.RawMessage
-			if err := chromedp.FromContext(ctx).Target.Execute(ctx, "DOM.resolveNode", map[string]any{
-				"backendNodeId": nodeID,
-			}, &result); err != nil {
-				return err
+	return chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
+		target := chromedp.FromContext(ctx).Target
+		objectID, err := resolveNodeObjectID(ctx, nodeID)
+		if err != nil {
+			return err
+		}
+		var raw json.RawMessage
+		if err := target.Execute(ctx, "Runtime.callFunctionOn", map[string]any{
+			"functionDeclaration": prepareFillJS,
+			"objectId":            objectID,
+			"arguments":           []map[string]any{{"value": value}},
+			"returnByValue":       true,
+		}, &raw); err != nil {
+			return err
+		}
+		var prepared struct {
+			Result struct {
+				Value struct {
+					Kind    string `json:"kind"`
+					Element string `json:"element"`
+				} `json:"value"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal(raw, &prepared); err != nil {
+			return err
+		}
+		switch prepared.Result.Value.Kind {
+		case "none":
+			return &NotFillableError{Element: prepared.Result.Value.Element}
+		case "editable":
+			if value == "" {
+				return nil
 			}
-			var resolved struct {
-				Object struct {
-					ObjectID string `json:"objectId"`
-				} `json:"object"`
-			}
-			if err := json.Unmarshal(result, &resolved); err != nil {
-				return err
-			}
-			// Use the native value setter for the concrete element type to bypass
-			// framework-patched setters (e.g. React's value tracker). Calling the
-			// input setter on a textarea throws with an incompatible receiver.
-			js := `function(v) {
-				var proto = null;
-				if (this instanceof window.HTMLTextAreaElement) {
-					proto = window.HTMLTextAreaElement.prototype;
-				} else if (this instanceof window.HTMLInputElement) {
-					proto = window.HTMLInputElement.prototype;
-				}
-				var setter = proto && Object.getOwnPropertyDescriptor(proto, 'value').set;
-				if (setter) { setter.call(this, v); } else { this.value = v; }
-				this.dispatchEvent(new Event('input', {bubbles: true}));
-				this.dispatchEvent(new Event('change', {bubbles: true}));
-			}`
-			return chromedp.FromContext(ctx).Target.Execute(ctx, "Runtime.callFunctionOn", map[string]any{
-				"functionDeclaration": js,
-				"objectId":            resolved.Object.ObjectID,
-				"arguments":           []map[string]any{{"value": value}},
-			}, nil)
-		}),
-	)
+			return target.Execute(ctx, "Input.insertText", map[string]any{"text": value}, nil)
+		}
+		return nil
+	}))
+}
+
+func resolveNodeObjectID(ctx context.Context, nodeID int64) (string, error) {
+	var result json.RawMessage
+	if err := chromedp.FromContext(ctx).Target.Execute(ctx, "DOM.resolveNode", map[string]any{
+		"backendNodeId": nodeID,
+	}, &result); err != nil {
+		return "", err
+	}
+	var resolved struct {
+		Object struct {
+			ObjectID string `json:"objectId"`
+		} `json:"object"`
+	}
+	if err := json.Unmarshal(result, &resolved); err != nil {
+		return "", err
+	}
+	return resolved.Object.ObjectID, nil
 }
 
 // SelectByNodeID sets the value of a <select> element, with a forgiving
@@ -99,18 +156,8 @@ func SelectByNodeID(ctx context.Context, nodeID int64, value string) error {
 			return chromedp.FromContext(ctx).Target.Execute(ctx, "DOM.focus", map[string]any{"backendNodeId": nodeID}, nil)
 		}),
 		chromedp.ActionFunc(func(ctx context.Context) error {
-			var result json.RawMessage
-			if err := chromedp.FromContext(ctx).Target.Execute(ctx, "DOM.resolveNode", map[string]any{
-				"backendNodeId": nodeID,
-			}, &result); err != nil {
-				return err
-			}
-			var resolved struct {
-				Object struct {
-					ObjectID string `json:"objectId"`
-				} `json:"object"`
-			}
-			if err := json.Unmarshal(result, &resolved); err != nil {
+			objectID, err := resolveNodeObjectID(ctx, nodeID)
+			if err != nil {
 				return err
 			}
 			// Return a structured object so the caller can inspect (a) the match
@@ -168,7 +215,7 @@ func SelectByNodeID(ctx context.Context, nodeID int64, value string) error {
 			var callResult json.RawMessage
 			if err := chromedp.FromContext(ctx).Target.Execute(ctx, "Runtime.callFunctionOn", map[string]any{
 				"functionDeclaration": js,
-				"objectId":            resolved.Object.ObjectID,
+				"objectId":            objectID,
 				"arguments":           []map[string]any{{"value": value}},
 				"returnByValue":       true,
 			}, &callResult); err != nil {
@@ -209,29 +256,23 @@ func SelectByNodeID(ctx context.Context, nodeID int64, value string) error {
 	)
 }
 
-// ReadInputValue reads back the effective value of an input element. For React
+// ReadInputValue reads back the effective value of an input element, or the
+// text content of a contenteditable one. For React
 // controlled inputs it checks the fiber's memoizedProps.value (which reflects
 // React state) rather than the DOM value, since the DOM value can be stale.
 // Returns the effective value the framework considers current.
 func ReadInputValue(ctx context.Context, nodeID int64) (string, error) {
 	var value string
 	err := chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
-		var result json.RawMessage
-		if err := chromedp.FromContext(ctx).Target.Execute(ctx, "DOM.resolveNode", map[string]any{
-			"backendNodeId": nodeID,
-		}, &result); err != nil {
-			return err
-		}
-		var resolved struct {
-			Object struct {
-				ObjectID string `json:"objectId"`
-			} `json:"object"`
-		}
-		if err := json.Unmarshal(result, &resolved); err != nil {
+		objectID, err := resolveNodeObjectID(ctx, nodeID)
+		if err != nil {
 			return err
 		}
 		js := `function() {
 			var el = this;
+			if (el.isContentEditable) {
+				return el.textContent;
+			}
 			var fiberKey = Object.keys(el).find(function(k) {
 				return k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$');
 			});
@@ -247,7 +288,7 @@ func ReadInputValue(ctx context.Context, nodeID int64) (string, error) {
 		var callResult json.RawMessage
 		if err := chromedp.FromContext(ctx).Target.Execute(ctx, "Runtime.callFunctionOn", map[string]any{
 			"functionDeclaration": js,
-			"objectId":            resolved.Object.ObjectID,
+			"objectId":            objectID,
 			"returnByValue":       true,
 		}, &callResult); err != nil {
 			return err

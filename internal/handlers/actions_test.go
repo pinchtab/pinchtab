@@ -1441,6 +1441,8 @@ func TestClassifyActionErrorGivesEveryBranchItsWireShape(t *testing.T) {
 			wantStatus: 404, wantCode: "ref_not_found", wantDetails: map[string]any{"dispatched": false, "recovery": recovered}},
 		{name: "no option match", err: &bridgecdpops.NoOptionMatchError{Value: "Purple", Available: options}, req: bridge.ActionRequest{Kind: "select"},
 			wantStatus: 422, wantCode: "option_not_found", wantDetails: map[string]any{"available": options, "hint": availableOptionsHint(options)}},
+		{name: "not fillable", err: &bridgecdpops.NotFillableError{Element: "div#plain"}, req: bridge.ActionRequest{Kind: "fill"},
+			wantStatus: 422, wantCode: "not_fillable", wantDetails: map[string]any{"element": "div#plain"}},
 		{name: "generic", err: fmt.Errorf("element detached"), req: bridge.ActionRequest{Kind: "click"},
 			wantStatus: 500, wantCode: "action_failed", wantRetry: true},
 		{name: "generic after a submit dispatch", err: fmt.Errorf("element detached"), req: bridge.ActionRequest{Kind: "click"}, dispatch: true,

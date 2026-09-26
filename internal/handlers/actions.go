@@ -123,6 +123,7 @@ func (f actionErrorReply) write(w http.ResponseWriter) {
 func (h *Handlers) classifyActionError(err error, req bridge.ActionRequest, tabID string, rr *recovery.RecoveryResult, dispatchMayHaveLanded bool) actionErrorReply {
 	prefixed := fmt.Sprintf("action %s: %v", req.Kind, err)
 	var noOption *bridgecdpops.NoOptionMatchError
+	var notFillable *bridgecdpops.NotFillableError
 	switch {
 	case errors.Is(err, bridge.ErrUnknownAction):
 		return h.unknownActionKind(req.Kind)
@@ -144,6 +145,8 @@ func (h *Handlers) classifyActionError(err error, req bridge.ActionRequest, tabI
 			"available": noOption.Available,
 			"hint":      availableOptionsHint(noOption.Available),
 		}}
+	case errors.As(err, &notFillable):
+		return actionErrorReply{status: http.StatusUnprocessableEntity, code: "not_fillable", message: prefixed, details: map[string]any{"element": notFillable.Element}}
 	}
 	var details map[string]any
 	if dispatchMayHaveLanded {

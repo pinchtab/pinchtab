@@ -37,30 +37,29 @@ func (b *Bridge) actionType(ctx context.Context, req ActionRequest) (map[string]
 }
 
 func (b *Bridge) actionFill(ctx context.Context, req ActionRequest) (map[string]any, error) {
-	text, _ := FillText(req)
-	result := textEntryResult("filled", text)
+	nodeID := req.NodeID
 	if req.Selector != "" {
-		if err := chromedp.Run(ctx,
-			chromedp.Focus(req.Selector, chromedp.ByQuery),
-			chromedp.SetValue(req.Selector, text, chromedp.ByQuery),
-		); err != nil {
+		node, err := firstNodeBySelector(ctx, req.Selector)
+		if err != nil {
 			return nil, err
 		}
-		return finishFill(ctx, result, req.Submit)
+		nodeID = int64(node.BackendNodeID)
 	}
-	if req.NodeID > 0 {
-		if err := FillByNodeID(ctx, req.NodeID, text); err != nil {
-			return nil, err
-		}
-		// Compared against what was asked for rather than against "", so a clear that
-		// did not land is reported too. ValidateFillAction has already refused the
-		// nothing-was-supplied case, which is what used to disable this check.
-		if actual, err := ReadInputValue(ctx, req.NodeID); err == nil && actual != text {
-			result["warning"] = "fill may not have been picked up by the page (e.g. React controlled input); try 'type' instead"
-		}
-		return finishFill(ctx, result, req.Submit)
+	if nodeID <= 0 {
+		return nil, NewInvalidActionRequestError("need selector or ref")
 	}
-	return nil, NewInvalidActionRequestError("need selector or ref")
+	text, _ := FillText(req)
+	if err := FillByNodeID(ctx, nodeID, text); err != nil {
+		return nil, err
+	}
+	result := textEntryResult("filled", text)
+	// Compared against what was asked for rather than against "", so a clear that
+	// did not land is reported too. ValidateFillAction has already refused the
+	// nothing-was-supplied case, which is what used to disable this check.
+	if actual, err := ReadInputValue(ctx, nodeID); err == nil && actual != text {
+		result["warning"] = "fill may not have been picked up by the page (e.g. React controlled input); try 'type' instead"
+	}
+	return finishFill(ctx, result, req.Submit)
 }
 
 func finishFill(ctx context.Context, result map[string]any, submit bool) (map[string]any, error) {
