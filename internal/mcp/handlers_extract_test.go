@@ -172,3 +172,35 @@ func lastText(t *testing.T, r *mcp.CallToolResult) string {
 	}
 	return tc.Text
 }
+
+func TestExtractWithUnresolvedRequiredFieldsIsAnErrorCarryingThePartialData(t *testing.T) {
+	rec := &extractRecorder{reply: `{"data":{"name":"Sony WH-1000XM5"},"fields":{},"missing":["price","sku"],"truncated":false}`}
+	srv := rec.server()
+	defer srv.Close()
+
+	r := callTool(t, "pinchtab_extract", map[string]any{"schema": productSchemaArg()}, srv)
+	if !r.IsError {
+		t.Fatalf("an extract missing required fields succeeded: %s", resultText(t, r))
+	}
+	text := resultText(t, r)
+	for _, want := range []string{"missing required fields: price, sku", `"name":"Sony WH-1000XM5"`} {
+		if !strings.Contains(text, want) {
+			t.Errorf("error result lacks %q: %s", want, text)
+		}
+	}
+}
+
+func TestExtractWithNoRequiredFieldsLeftUnresolvedSucceeds(t *testing.T) {
+	for name, reply := range map[string]string{
+		"every required field resolved": extractProductEnvelope,
+		"no missing list at all":        `{"data":{"name":"x"},"fields":{}}`,
+	} {
+		rec := &extractRecorder{reply: reply}
+		srv := rec.server()
+		r := callTool(t, "pinchtab_extract", map[string]any{"schema": productSchemaArg()}, srv)
+		srv.Close()
+		if r.IsError {
+			t.Errorf("%s: extract failed: %s", name, resultText(t, r))
+		}
+	}
+}

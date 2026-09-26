@@ -1,15 +1,19 @@
 package actions
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/pinchtab/pinchtab/internal/cli/output"
 	"github.com/spf13/cobra"
 )
 
@@ -182,5 +186,67 @@ func TestExtractCapturesTheVocabularySoTheNextClickEchoesIt(t *testing.T) {
 	})
 	if clickVocab != "vocab-extract" {
 		t.Errorf("click after extract echoed vocab %q, want the token extract returned", clickVocab)
+	}
+}
+
+const extractChildEnv = "PINCHTAB_EXTRACT_EXIT_CHILD"
+
+func runExtractChild(mode string) {
+	reply := extractTestResponse
+	if strings.HasPrefix(mode, "missing") {
+		reply = `{"data":{"name":"Sony WH-1000XM5"},"fields":{},"missing":["price","sku"],"truncated":false}`
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, reply)
+	}))
+	defer srv.Close()
+	schema := filepath.Join(os.TempDir(), "pin-extract-child-schema.json")
+	_ = os.WriteFile(schema, []byte(extractTestSchema), 0o600)
+	set := map[string]string{}
+	if strings.HasSuffix(mode, "json") {
+		set["json"] = "true"
+	}
+	Extract(srv.Client(), srv.URL, "", newExtractCmd(schema, set))
+	os.Exit(0)
+}
+
+func TestExtractExitsNotFoundWhenARequiredFieldDidNotResolveAndStillPrintsTheData(t *testing.T) {
+	if mode := os.Getenv(extractChildEnv); mode != "" {
+		runExtractChild(mode)
+		return
+	}
+	for _, tc := range []struct {
+		mode     string
+		wantExit int
+		wantOut  string
+	}{
+		{"resolved-terse", 0, "1299"},
+		{"resolved-json", 0, "1299"},
+		{"missing-terse", output.ExitNotFound, "Sony WH-1000XM5"},
+		{"missing-json", output.ExitNotFound, "Sony WH-1000XM5"},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			child := exec.Command(os.Args[0], "-test.run=TestExtractExitsNotFoundWhenARequiredFieldDidNotResolveAndStillPrintsTheData", "-test.timeout=60s") // #nosec G204 -- re-executes this test binary.
+			child.Env = append(os.Environ(), extractChildEnv+"="+tc.mode)
+			var stdout, stderr bytes.Buffer
+			child.Stdout = &stdout
+			child.Stderr = &stderr
+			exitCode := 0
+			var exitErr *exec.ExitError
+			if err := child.Run(); errors.As(err, &exitErr) {
+				exitCode = exitErr.ExitCode()
+			} else if err != nil {
+				t.Fatalf("child failed to run: %v", err)
+			}
+			if exitCode != tc.wantExit {
+				t.Fatalf("exit = %d, want %d (stdout=%q stderr=%q)", exitCode, tc.wantExit, stdout.String(), stderr.String())
+			}
+			if !strings.Contains(stdout.String(), tc.wantOut) {
+				t.Errorf("stdout lacks %q: %q", tc.wantOut, stdout.String())
+			}
+			if tc.wantExit != 0 && !strings.Contains(stderr.String(), "missing required fields: price, sku") {
+				t.Errorf("stderr does not name the missing fields: %q", stderr.String())
+			}
+		})
 	}
 }

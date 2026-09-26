@@ -101,6 +101,22 @@ func handleExtract(c *Client) func(context.Context, mcp.CallToolRequest) (*mcp.C
 		if maxItems, ok := optInt(r, "maxItems"); ok && maxItems > 0 {
 			payload["maxItems"] = maxItems
 		}
-		return toolResult(c.PostCapturingVocab(ctx, "/extract", payload, tabID))
+		body, code, err := c.PostCapturingVocab(ctx, "/extract", payload, tabID)
+		result, resultErr := toolResult(body, code, err)
+		if resultErr != nil || result.IsError {
+			return result, resultErr
+		}
+		if missing := extractMissingFields(body); len(missing) > 0 {
+			return mcp.NewToolResultError(fmt.Sprintf("missing required fields: %s\n%s", strings.Join(missing, ", "), body)), nil
+		}
+		return result, nil
 	}
+}
+
+func extractMissingFields(body []byte) []string {
+	var reply struct {
+		Missing []string `json:"missing"`
+	}
+	_ = json.Unmarshal(body, &reply)
+	return reply.Missing
 }

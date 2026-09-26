@@ -82,9 +82,13 @@ pinchtab extract --schema amounts.schema.json --scope role:table
 | `--json` | Print the full response envelope instead of `data` |
 | `--tab <id>` | Target a tab through `POST /tabs/{id}/extract` |
 
-Missing required fields and a truncated array are reported on stderr; the command still
-exits 0, because the page answered. A schema the server refuses exits non-zero with the
-server's `400` message, which names the offending path.
+Missing required fields and a truncated array are reported on stderr. When a required field
+did not resolve, the data is still printed (or the envelope, with `--json`) and the command
+exits 3, the "did not resolve" code, so a script gating on the exit status does not carry on
+with partial data; MCP `pinchtab_extract` returns an error result carrying the same data and
+the missing names. A schema with no required fields, or with all of them resolved, exits 0.
+A schema the server refuses exits non-zero with the server's `400` message, which names the
+offending path.
 
 The CLI keeps the vocabulary the extract minted, so a field's ref can be clicked next
 without a snapshot in between:
