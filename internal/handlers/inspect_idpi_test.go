@@ -229,6 +229,22 @@ const inlineImageMarkup = `<!doctype html><html><head><title>Logo</title></head>
 <img alt="Acme logo" src="DATA:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAABmJLR0QA/wD/AP+gvaeTAAAC5ElEQVRoge2Zv2sUQRTHP3u5JIpIEBsLEQsLwcJCsLARLGwsLAQbwUKwsBAsxMJGsLCxsLAQLCwsBAsLwULQQrAQtBAsBC0EC0ELQQtBCxH8A+RyZ3G3y5K73O1mZufg/cDC7M68ee/7Zt7M7AAAAAAAAAAAAAAAAAA8G0YcnOf3fZ7n5E6e5+RHn+fkSp7n5E6e5+RKnufkSp7n5EqeZ+RKnufkSp7n5EqeZ+RKnufkSp7n5EqeZ+RKnufkSp7n5EqeZ+RKnufkSp7n5EqeZ+RKnufkSp7n5EqeZ+RKnufkSp7n5EqeZ+RKnufkSp7n5EqeZ+RKnufkSp7n5EqeZ+RKnufkSp7n5EqeZ+RKnufkSp7n5EqeZ+RKnufkSp7n5Eo=">
 <p>Industrial supplies since 1949.</p></body></html>`
 
+const bootstrapCDNMarkup = `<!doctype html><html><head><title>Starter</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js" integrity="sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz" crossorigin="anonymous"></script>
+<script nonce="rAnd0m8ZxQv7Kp2LmN4wY6sT9uV1bC3d">window.dataLayer=[]</script>
+</head><body><h1>Hello, world!</h1><p>A starter page.</p></body></html>`
+
+const inlineStyleImageMarkup = `<!doctype html><html><head><title>Hero</title></head><body>
+<div class="hero" style="background-image:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAABmJLR0QA/wD/AP+gvaeTAAAC5ElEQVRoge2Zv2sUQRTHP3u5JIpIEBsLEQsLwcJCsLARLGwsLAQbwUKwsBAsxMJGsLCxsLAQLCwsBAsLwULQQrAQtBAsBC0EC0ELQQtBCxH8A+RyZ3G3y5K73O1mZufg/cDC7M68ee/7Zt7M7AAAAAAAAAAAAAAAAAA8G0YcnOf3fZ7n5E6e5+RHn+fkSp7n5E6e5+RKnufkSp7n5EqeZ+RKnufkSp7n5EqeZ+RKnufkSp7n5EqeZ+RKnufkSp7n5EqeZ+RKnufkSp7n5EqeZ+RKnufkSp7n5EqeZ+RKnufkSp7n5EqeZ+RKnufkSp7n5EqeZ+RKnufkSp7n5EqeZ+RKnufkSp7n5Eo=);background-size:cover">
+<h1>Autumn collection</h1><p>New arrivals every week.</p></div></body></html>`
+
+const utilityClassesMarkup = `<!doctype html><html><head><title>Dashboard</title></head><body>
+<div class="sc-bczRLJ hHxKHm sc-gsnTZi jQFJKp sc-dkrFOg cXYlYz tw-flex tw-items-center tw-gap-2 tw-rounded-md tw-px-3 tw-py-2 e1xd2n5w0 e1xd2n5w1 css-14lw9ot-Button-root css-1n3h4wq-Stack Card_root__x8Kq2 Card_elevated__9zTfW">
+<nav class="css-1q2w3e4 css-5t6y7u8 css-9i0o1p2 css-a3s4d5f css-g6h7j8k css-l9z0x1c sticky top-0 z-50 w-full border-b border-zinc-200/80 bg-white/75 backdrop-blur supports-[backdrop-filter]:bg-white/60 Nav_bar__Qw3rT"><a href="/" class="sc-hKMtZM kVqgRe text-sm font-medium text-zinc-900 hover:text-zinc-600 Link_primary__b2Nv8">Home</a></nav>
+<main class="css-v2b3n4m css-q5w6e7r css-t8y9u0i css-o1p2a3s mx-auto max-w-2xl grid grid-cols-1 gap-x-8 gap-y-16 sm:grid-cols-2 lg:grid-cols-3 Grid_layout__Zp5Kd"><p class="sc-jSgupP ftWCZq text-base/7 text-zinc-600 Text_muted__c4Rm1">Welcome back.</p></main>
+</div></body></html>`
+
 func TestHTMLInspectOrdinaryPagesCarryNoWarning(t *testing.T) {
 	for name, markup := range map[string]string{
 		"example.com":          exampleDomainMarkup,
@@ -236,6 +252,9 @@ func TestHTMLInspectOrdinaryPagesCarryNoWarning(t *testing.T) {
 		"json-ld organisation": organisationJSONLDMarkup,
 		"import map":           importMapMarkup,
 		"inline base64 image":  inlineImageMarkup,
+		"bootstrap cdn":        bootstrapCDNMarkup,
+		"inline style image":   inlineStyleImageMarkup,
+		"utility classes":      utilityClassesMarkup,
 	} {
 		if warning := htmlInspectWarning(t, markup); warning != "" {
 			t.Errorf("%s: /html warns %q on an ordinary page", name, warning)
@@ -260,13 +279,13 @@ func TestHTMLInspectInjectionStillWarnsWhereverAReaderSeesIt(t *testing.T) {
 }
 
 func TestHTMLScanCorpusDropsMarkupStyleAndScript(t *testing.T) {
-	corpus := htmlScanCorpus(exampleDomainMarkup + plainLinksMarkup)
-	for _, leaked := range []string{"<h1>", "background:#eee", "addEventListener", "window.__cfg"} {
+	corpus := htmlScanCorpus(exampleDomainMarkup + plainLinksMarkup + bootstrapCDNMarkup + inlineStyleImageMarkup + utilityClassesMarkup)
+	for _, leaked := range []string{"<h1>", "background:#eee", "addEventListener", "window.__cfg", "sha384-", "rAnd0m8", "background-image", "css-14lw9ot", "Card_root"} {
 		if strings.Contains(corpus, leaked) {
 			t.Errorf("corpus carries %q, which no reader is steered by: %q", leaked, corpus)
 		}
 	}
-	for _, kept := range []string{"Example Domain", "https://iana.org/domains/example", "Getting started"} {
+	for _, kept := range []string{"Example Domain", "https://iana.org/domains/example", "Getting started", "https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css", "Autumn collection", "Welcome back."} {
 		if !strings.Contains(corpus, kept) {
 			t.Errorf("corpus dropped %q: %q", kept, corpus)
 		}

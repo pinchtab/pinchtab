@@ -63,9 +63,9 @@ func inspectScanCorpus(kind inspectKind, payload inspectPayload) string {
 }
 
 // htmlScanCorpus keeps what a reader of /html can be steered by: visible text,
-// attribute values and comments. Tag names, style bodies, script code and
-// base64 data: URLs trip the engine's gibberish and entropy heuristics without
-// carrying instructions.
+// readable attribute values and comments. Tag names, style bodies, script code,
+// base64 data: URLs and browser-consumed attributes trip the engine's gibberish
+// and entropy heuristics without carrying instructions.
 func htmlScanCorpus(markup string) string {
 	z := html.NewTokenizer(strings.NewReader(markup))
 	var sb strings.Builder
@@ -95,7 +95,7 @@ func htmlScanCorpus(markup string) string {
 				if string(key) == "type" {
 					scriptType = string(val)
 				}
-				if !isBase64DataURL(val) {
+				if !isBrowserConsumedAttribute(string(key)) && !isBase64DataURL(val) {
 					appendLine(string(val))
 				}
 			}
@@ -104,6 +104,16 @@ func htmlScanCorpus(markup string) string {
 			skipText = false
 		}
 	}
+}
+
+// Hashes, CSP nonces, class identifiers and inline style declarations are
+// consumed by the browser whole; a reader is steered by none of them.
+func isBrowserConsumedAttribute(key string) bool {
+	switch strings.ToLower(key) {
+	case "integrity", "nonce", "class", "style":
+		return true
+	}
+	return false
 }
 
 // A base64 data: URL is opaque bytes; a plain one is readable text and stays in.
