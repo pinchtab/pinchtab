@@ -3,8 +3,13 @@ package bridge
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/chromedp/chromedp"
+	"github.com/pinchtab/pinchtab/internal/testbrowser"
 )
 
 // TestDispatchNamedKey_RecognisedKeys checks that namedKeyDefs contains the
@@ -169,5 +174,58 @@ func TestResolvePressKeyRefusesATypoNamingIt(t *testing.T) {
 	_, err := ResolvePressKey("Entr")
 	if !errors.Is(err, ErrUnknownKey) || !strings.Contains(err.Error(), `"Entr"`) {
 		t.Fatalf("err = %v, want ErrUnknownKey naming Entr", err)
+	}
+}
+
+func TestKeyDownResolvesANamedKeyAndRefusesATypo(t *testing.T) {
+	profile := testbrowser.ProfileDir(t)
+	alloc, cancelAlloc := chromedp.NewExecAllocator(context.Background(), append(
+		chromedp.DefaultExecAllocatorOptions[:],
+		chromedp.ExecPath(testbrowser.Path(t)),
+		chromedp.UserDataDir(profile),
+		chromedp.Flag("headless", true),
+		chromedp.Flag("no-sandbox", true),
+	)...)
+	ctx, cancel := chromedp.NewContext(alloc)
+	ctx, cancelTimeout := context.WithTimeout(ctx, 20*time.Second)
+	t.Cleanup(func() {
+		cancelTimeout()
+		cancel()
+		cancelAlloc()
+		_ = os.RemoveAll(profile)
+	})
+	page := `data:text/html,<script>window.seen=[];addEventListener("keydown",e=>seen.push(e.key+"/"+e.code))</script>`
+	if err := chromedp.Run(ctx, chromedp.Navigate(page)); err != nil {
+		t.Fatal(err)
+	}
+	b := &Bridge{}
+	seen := func() string {
+		t.Helper()
+		var got string
+		if err := chromedp.Run(ctx, chromedp.Evaluate(`seen.join(",")`, &got)); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+
+	result, err := b.actionKeyDown(ctx, ActionRequest{Key: "arrowdown"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result[ActionKeyDown] != "ArrowDown" || seen() != "ArrowDown/ArrowDown" {
+		t.Fatalf("keydown arrowdown = %v, page saw %q; want ArrowDown with its code", result, seen())
+	}
+
+	if _, err := b.actionKeyDown(ctx, ActionRequest{Key: "Entr"}); !errors.Is(err, ErrUnknownKey) || !strings.Contains(err.Error(), "Entr") {
+		t.Fatalf("keydown Entr = %v, want ErrUnknownKey naming the key", err)
+	}
+	if _, err := b.actionKeyUp(ctx, ActionRequest{Key: "Entr"}); !errors.Is(err, ErrUnknownKey) {
+		t.Fatalf("keyup Entr = %v, want ErrUnknownKey", err)
+	}
+	if _, err := b.actionKeyDown(ctx, ActionRequest{Key: "a"}); err != nil {
+		t.Fatalf("keydown a = %v, want a single character accepted", err)
+	}
+	if got := seen(); got != "ArrowDown/ArrowDown,a/" {
+		t.Fatalf("page saw %q, want the typo dispatched nothing", got)
 	}
 }

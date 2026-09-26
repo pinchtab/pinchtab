@@ -39,6 +39,8 @@ pinchtab keydown Shift
 pinchtab keyup Shift
 ```
 
+`keydown` and `keyup` take the same key names as [`press`](./press.md), in any case (`arrowdown` is `ArrowDown`), or a single character. Any other key is refused with `unknown_key` naming it, and nothing is dispatched.
+
 `keyboard type` sends each character's text as given and sets no modifier flags on its key events, so do not rely on a held `keydown Shift` to change the typed text. For a modified key, use a [`press`](./press.md) chord such as `Shift+ArrowLeft`.
 
 ## API Equivalent

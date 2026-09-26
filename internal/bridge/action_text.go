@@ -307,8 +307,12 @@ func (b *Bridge) dispatchSingleKeyEvent(ctx context.Context, req ActionRequest, 
 	if req.Key == "" {
 		return nil, fmt.Errorf("key required for %s", resultKey)
 	}
-	if err := dispatchNamedKeyEvent(ctx, req.Key, eventType); err != nil {
+	key, err := ResolvePressKey(req.Key)
+	if err != nil {
 		return nil, err
 	}
-	return map[string]any{resultKey: req.Key}, nil
+	if err := dispatchNamedKeyEvent(ctx, key, eventType); err != nil {
+		return nil, err
+	}
+	return map[string]any{resultKey: key}, nil
 }
