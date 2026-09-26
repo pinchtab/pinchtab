@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -63,6 +65,19 @@ var serverStopCmd = &cobra.Command{
 			fmt.Fprintln(os.Stderr, cli.StyleStderr(cli.ErrorStyle, err.Error()))
 			os.Exit(1)
 		}
+	},
+}
+
+var serverListCmd = &cobra.Command{
+	Use:   "list",
+	Short: "List detached servers recorded in the state dir, alive or stale",
+	RunE: func(cmd *cobra.Command, args []string) error {
+		jsonOutput, _ := cmd.Flags().GetBool("json")
+		servers, err := listDetachedServers(stateDirForConfig(loadConfig()))
+		if err != nil {
+			return err
+		}
+		return writeDetachedServers(cmd.OutOrStdout(), servers, jsonOutput)
 	},
 }
 
@@ -487,6 +502,82 @@ func runServerStop(cfg *config.RuntimeConfig) error {
 		return nil
 	}
 	return fmt.Errorf("background server (pid %d) did not exit after SIGTERM+SIGKILL; pid file left at %s", pid, pidFile)
+}
+
+type detachedServer struct {
+	Port      string `json:"port"`
+	PID       int    `json:"pid"`
+	URL       string `json:"url"`
+	StartedAt string `json:"startedAt"`
+	Alive     bool   `json:"alive"`
+	PIDFile   string `json:"pidFile"`
+}
+
+func (s detachedServer) status() string {
+	if s.Alive {
+		return "alive"
+	}
+	return "stale"
+}
+
+func listDetachedServers(stateDir string) ([]detachedServer, error) {
+	pidFiles, err := filepath.Glob(filepath.Join(stateDir, "server*.pid"))
+	if err != nil {
+		return nil, err
+	}
+	var servers []detachedServer
+	for _, pidFile := range pidFiles {
+		port := detachedServerPort(pidFile)
+		info, ok := readServerPID(stateDir, port)
+		if !ok {
+			continue
+		}
+		if port == config.DefaultPort {
+			port = recordedServerPort(info.URL)
+		}
+		servers = append(servers, detachedServer{
+			Port:      port,
+			PID:       info.PID,
+			URL:       info.URL,
+			StartedAt: info.StartedAt,
+			Alive:     processAlive(info.PID) && verifyServerPIDInfo(info) == nil,
+			PIDFile:   pidFile,
+		})
+	}
+	slices.SortFunc(servers, func(a, b detachedServer) int { return strings.Compare(a.Port, b.Port) })
+	return servers, nil
+}
+
+func detachedServerPort(pidFile string) string {
+	stem := strings.TrimSuffix(filepath.Base(pidFile), ".pid")
+	if stem == serverFileStem("") {
+		return config.DefaultPort
+	}
+	return strings.TrimPrefix(stem, "server-")
+}
+
+func recordedServerPort(rawURL string) string {
+	if parsed, err := url.Parse(rawURL); err == nil && parsed.Port() != "" {
+		return parsed.Port()
+	}
+	return config.DefaultPort
+}
+
+func writeDetachedServers(w io.Writer, servers []detachedServer, jsonOutput bool) error {
+	if len(servers) == 0 {
+		return nil
+	}
+	if jsonOutput {
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(servers)
+	}
+	for _, s := range servers {
+		if _, err := fmt.Fprintf(w, "%s\t%d\t%s\t%s\t%s\n", s.Port, s.PID, s.URL, s.StartedAt, s.status()); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func gracefulStopTimeout(cfg *config.RuntimeConfig) time.Duration {

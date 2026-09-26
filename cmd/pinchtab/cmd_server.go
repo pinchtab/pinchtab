@@ -185,5 +185,7 @@ func init() {
 	serverCmd.AddCommand(serverStopCmd)
 	serverStopCmd.Flags().String("port", "", "Port of the detached server to stop (default: config server.port)")
 	serverCmd.AddCommand(serverRestartCmd)
+	serverCmd.AddCommand(serverListCmd)
+	serverListCmd.Flags().Bool("json", false, "Print the list as JSON")
 	rootCmd.AddCommand(serverCmd)
 }

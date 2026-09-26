@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -605,5 +606,89 @@ func TestStoppingAnotherPortLeavesTheDefaultServerRunning(t *testing.T) {
 	}
 	if _, ok := readServerPID(stateDir, config.DefaultPort); !ok {
 		t.Fatal("stopping another port removed the default server's pid file")
+	}
+}
+
+func TestServerListReportsLiveAndStaleDetachedServers(t *testing.T) {
+	stateDir := t.TempDir()
+	livePID := liveDetachedServerOnDefaultPort(t, stateDir)
+
+	dead := exec.Command("sleep", "30")
+	if err := dead.Start(); err != nil {
+		t.Fatal(err)
+	}
+	_ = dead.Process.Kill()
+	_ = dead.Wait()
+	if err := recordServerPID(stateDir, "18778", dead.Process.Pid, "/bin/pinchtab", []string{"server", backgroundChildFlag, "m2"}, "http://127.0.0.1:18778", "m2"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := recordServerPID(stateDir, "18779", livePID, "/bin/pinchtab", []string{"server", backgroundChildFlag, "other"}, "http://127.0.0.1:18779", "other"); err != nil {
+		t.Fatal(err)
+	}
+
+	servers, err := listDetachedServers(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(servers) != 3 {
+		t.Fatalf("servers = %+v, want the live default, the stale 18778 and the mismatched 18779", servers)
+	}
+	live, stale, mismatched := servers[2], servers[0], servers[1]
+	if mismatched.Port != "18779" || mismatched.Alive {
+		t.Fatalf("a live pid whose command does not carry the record's marker must read as stale, got %+v", mismatched)
+	}
+	if live.Port != config.DefaultPort || live.PID != livePID || !live.Alive || live.URL != "http://127.0.0.1:"+config.DefaultPort || live.StartedAt == "" {
+		t.Fatalf("live entry = %+v", live)
+	}
+	if stale.Port != "18778" || stale.PID != dead.Process.Pid || stale.Alive {
+		t.Fatalf("stale entry = %+v", stale)
+	}
+	for _, port := range []string{config.DefaultPort, "18778", "18779"} {
+		if _, err := os.Stat(serverPIDFilePath(stateDir, port)); err != nil {
+			t.Fatalf("listing removed the pid file for port %s: %v", port, err)
+		}
+	}
+
+	var text strings.Builder
+	if err := writeDetachedServers(&text, servers, false); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(text.String(), "\n"), "\n")
+	if len(lines) != 3 || !strings.HasPrefix(lines[0], "18778\t") || !strings.HasSuffix(lines[0], "\tstale") || !strings.HasSuffix(lines[1], "\tstale") || !strings.HasSuffix(lines[2], "\talive") {
+		t.Fatalf("text output = %q", text.String())
+	}
+
+	var asJSON strings.Builder
+	if err := writeDetachedServers(&asJSON, servers, true); err != nil {
+		t.Fatal(err)
+	}
+	var decoded []detachedServer
+	if err := json.Unmarshal([]byte(asJSON.String()), &decoded); err != nil || !reflect.DeepEqual(decoded, servers) {
+		t.Fatalf("json output = %s (%v)", asJSON.String(), err)
+	}
+}
+
+func TestServerListWithNoDetachedServersPrintsNothing(t *testing.T) {
+	servers, err := listDetachedServers(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, jsonOutput := range []bool{false, true} {
+		var out strings.Builder
+		if err := writeDetachedServers(&out, servers, jsonOutput); err != nil || out.Len() != 0 {
+			t.Fatalf("json=%v output = %q err=%v, want nothing", jsonOutput, out.String(), err)
+		}
+	}
+}
+
+func TestServerListReadsTheDefaultServerPortFromItsRecordedURL(t *testing.T) {
+	stateDir := t.TempDir()
+	if err := recordServerPID(stateDir, config.DefaultPort, 1, "/bin/pinchtab", nil, "http://127.0.0.1:9123", "m3"); err != nil {
+		t.Fatal(err)
+	}
+	servers, err := listDetachedServers(stateDir)
+	if err != nil || len(servers) != 1 || servers[0].Port != "9123" {
+		t.Fatalf("servers = %+v (%v), want port 9123 from the URL", servers, err)
 	}
 }

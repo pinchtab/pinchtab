@@ -110,6 +110,7 @@ value there is data the server rejects, not a typo the CLI can catch.
 | Command | Purpose |
 | --- | --- |
 | `pinchtab server` | Start the full server and dashboard |
+| `pinchtab server list [--json]` | List detached servers recorded in the state dir, one line per pid file (port, pid, URL, started-at, alive or stale); stale records are reported, never removed; prints nothing when none exist |
 | `pinchtab server stop [--port <port>]` | Stop the running server (foreground or background); `--port` picks the server on another port |
 | `pinchtab server restart` | Stop + restart in background (applies config changes) |
 | `pinchtab bridge` | Start the single-instance bridge runtime |
