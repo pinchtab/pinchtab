@@ -822,7 +822,7 @@ Wait body fields:
   - `selector` — CSS / XPath (`xpath:` prefix or leading `//`) / text (`text:` prefix)
   - `text` — substring of `document.body.innerText`
   - `notText` — wait until substring is no longer present
-  - `url` — glob pattern matched against `window.location.href` (`**`, `*`, `?`)
+  - `url` — glob pattern matched against `window.location.href` (`**` and `*` only; a `?` starts the query, which is ignored unless the glob has one; anchored at the end of the URL)
   - `load` — one of:
     - `ready-state` → `document.readyState === 'complete'`
     - `content-loaded` → `document.readyState` in {`interactive`, `complete`}
