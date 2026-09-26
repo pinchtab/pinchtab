@@ -309,7 +309,7 @@ func FocusByNodeID(ctx context.Context, nodeID int64) error {
 	switch outcome.State {
 	case "not_visible":
 		return &ElementStateError{State: ElementNotVisible, Element: outcome.Element,
-			Reason: "is not rendered (hidden by display:none or detached from the page)"}
+			Reason: "is not rendered (hidden by display:none)"}
 	case "not_focusable":
 		return &ElementStateError{State: ElementNotFocusable, Element: outcome.Element,
 			Reason: "cannot take focus: give it a tabindex or focus a control inside it"}

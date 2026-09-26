@@ -48,7 +48,7 @@ func newStaleRefFixtureOn(t *testing.T, page, name string) staleRefFixture {
 	ctx := testbrowser.Context(t)
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	t.Cleanup(cancel)
-	if err := chromedp.Run(ctx, chromedp.Navigate(srv.URL), chromedp.WaitVisible("button", chromedp.ByQuery)); err != nil {
+	if err := chromedp.Run(ctx, chromedp.Navigate(srv.URL), chromedp.WaitReady("body", chromedp.ByQuery)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -62,14 +62,14 @@ func newStaleRefFixtureOn(t *testing.T, page, name string) staleRefFixture {
 	f := staleRefFixture{h: h, ctx: ctx, tabID: tabID}
 	cache := h.Bridge.GetRefCache(tabID)
 	for _, node := range cache.Nodes {
-		if node.Role == "button" && node.Name == name {
+		if node.Name == name {
 			target, _ := cache.Lookup(node.Ref)
 			f.ref, f.node = node.Ref, target.BackendNodeID
 			break
 		}
 	}
 	if f.ref == "" {
-		t.Fatalf("the snapshot has no %s button to go stale", name)
+		t.Fatalf("the snapshot has no %q element to go stale", name)
 	}
 	h.cacheActionIntent(tabID, bridge.ActionRequest{Kind: bridge.ActionClick, Ref: f.ref})
 	return f
@@ -191,4 +191,17 @@ func TestAFailedActionWhoseNameRepeatedIsNotHealedOntoANamesake(t *testing.T) {
 	_, _, _, err := f.h.executeActionResilient(f.ctx, &bridge.ActionRequest{Kind: bridge.ActionClick, Ref: f.ref, NodeID: f.node}, f.h.Config, f.tabID, false)
 
 	f.assertRefusedAsAmbiguous(t, err)
+}
+
+func TestAWriteToARemovedNodeWithoutRecoveryAnswersElementReplaced(t *testing.T) {
+	f := newStaleRefFixtureOn(t, `<input id="agree" type="checkbox" aria-label="Agree">`, "Agree")
+	f.h.Recovery = nil
+	f.run(t, `window.kept = document.getElementById('agree'); window.kept.remove()`)
+
+	_, _, _, err := f.h.executeActionResilient(f.ctx, &bridge.ActionRequest{Kind: bridge.ActionCheck, Ref: f.ref, NodeID: f.node}, f.h.Config, f.tabID, false)
+
+	reply := f.h.classifyActionError(err, bridge.ActionRequest{Kind: bridge.ActionCheck, Ref: f.ref}, f.tabID, nil, false)
+	if reply.status != http.StatusUnprocessableEntity || reply.code != "element_replaced" || !strings.Contains(reply.message, "fresh snapshot") {
+		t.Fatalf("reply = %d %s %q, want 422 element_replaced naming a fresh snapshot", reply.status, reply.code, reply.message)
+	}
 }

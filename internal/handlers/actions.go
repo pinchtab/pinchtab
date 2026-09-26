@@ -141,6 +141,10 @@ func (h *Handlers) classifyActionError(err error, req bridge.ActionRequest, tabI
 	if message, dialog, ok := h.mapDialogBlockingError(err, req.Kind, tabID); ok {
 		return actionErrorReply{status: http.StatusConflict, code: dialogBlockedCode, message: message, details: dialogBlockedDetails(tabID, dialog, true)}
 	}
+	if errors.Is(err, bridgecdpops.ErrNodeDetached) {
+		err = bridgecdpops.RefuseReplacedDocument(err)
+		prefixed = fmt.Sprintf("action %s: %v", req.Kind, err)
+	}
 	switch {
 	case errors.Is(err, ErrTargetNotFound):
 		return refNotFoundFailure(err, rr)
