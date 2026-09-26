@@ -10,6 +10,8 @@ import (
 	"sync"
 
 	"github.com/mark3labs/mcp-go/mcp"
+
+	"github.com/pinchtab/pinchtab/internal/textmatch"
 )
 
 var schemaPropertiesOnce = sync.OnceValue(func() map[string]map[string]string {
@@ -129,7 +131,7 @@ const minRelatedArgNameLength = 3
 
 func argNameDistance(name, candidate string) (int, bool) {
 	a, b := strings.ToLower(name), strings.ToLower(candidate)
-	distance := editDistance(a, b)
+	distance := textmatch.EditDistance(a, b)
 	stem := sharedPrefixLength(a, b)
 	related := stem >= minRelatedArgNameLength && 2*stem >= min(len(a), len(b))
 	return distance, related || distance <= typoTolerance(a)
@@ -145,26 +147,6 @@ func sharedPrefixLength(a, b string) int {
 
 func typoTolerance(name string) int {
 	return min(2, len(name)/3)
-}
-
-func editDistance(a, b string) int {
-	previous := make([]int, len(b)+1)
-	for j := range previous {
-		previous[j] = j
-	}
-	for i := 1; i <= len(a); i++ {
-		current := make([]int, len(b)+1)
-		current[0] = i
-		for j := 1; j <= len(b); j++ {
-			substitution := previous[j-1]
-			if a[i-1] != b[j-1] {
-				substitution++
-			}
-			current[j] = min(previous[j]+1, current[j-1]+1, substitution)
-		}
-		previous = current
-	}
-	return previous[len(b)]
 }
 
 // validateTypedArgs rejects an argument the caller did pass in a shape the

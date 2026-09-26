@@ -25,6 +25,7 @@ import (
 	"github.com/pinchtab/pinchtab/internal/routes"
 	"github.com/pinchtab/pinchtab/internal/selector"
 	"github.com/pinchtab/pinchtab/internal/session"
+	"github.com/pinchtab/pinchtab/internal/textmatch"
 	"github.com/pinchtab/semantic/recovery"
 )
 
@@ -381,7 +382,7 @@ func nearestActionQueryKey(key string) string {
 	best := ""
 	bestDistance := 0
 	for candidate := range actionQueryKeys {
-		distance := editDistance(strings.ToLower(key), strings.ToLower(candidate))
+		distance := textmatch.EditDistance(strings.ToLower(key), strings.ToLower(candidate))
 		if best == "" || distance < bestDistance || (distance == bestDistance && candidate < best) {
 			best, bestDistance = candidate, distance
 		}
@@ -390,26 +391,6 @@ func nearestActionQueryKey(key string) string {
 		return ""
 	}
 	return best
-}
-
-func editDistance(a, b string) int {
-	previous := make([]int, len(b)+1)
-	current := make([]int, len(b)+1)
-	for j := range previous {
-		previous[j] = j
-	}
-	for i := 1; i <= len(a); i++ {
-		current[0] = i
-		for j := 1; j <= len(b); j++ {
-			cost := 1
-			if a[i-1] == b[j-1] {
-				cost = 0
-			}
-			current[j] = min(previous[j]+1, min(current[j-1]+1, previous[j-1]+cost))
-		}
-		previous, current = current, previous
-	}
-	return previous[len(b)]
 }
 
 func decodeActionRequest(w http.ResponseWriter, r *http.Request) (bridge.ActionRequest, bool) {
