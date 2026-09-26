@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -127,9 +126,8 @@ func (h *Handlers) handleNetworkRouteFor(w http.ResponseWriter, r *http.Request,
 		return
 	}
 
-	var req routeRuleRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httpx.Error(w, 400, fmt.Errorf("decode body: %w", err))
+	req, ok := decodeJSONBody[routeRuleRequest](w, r)
+	if !ok {
 		return
 	}
 	if req.Pattern == "" {
@@ -138,10 +136,6 @@ func (h *Handlers) handleNetworkRouteFor(w http.ResponseWriter, r *http.Request,
 	}
 	// Early validation for clean 400s. AddRule re-checks authoritatively so
 	// non-HTTP callers are protected too — these are belt-and-suspenders.
-	if len(req.Body) > bridge.MaxFulfillBodyBytes {
-		httpx.Error(w, 400, fmt.Errorf("body exceeds %d bytes (cap)", bridge.MaxFulfillBodyBytes))
-		return
-	}
 	if req.Status != 0 && (req.Status < 100 || req.Status > 599) {
 		httpx.Error(w, 400, fmt.Errorf("status %d out of HTTP range (100-599)", req.Status))
 		return

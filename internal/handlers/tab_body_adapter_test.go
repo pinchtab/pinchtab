@@ -197,3 +197,63 @@ func TestNoHandlerAnswersADecodeFailureWithALiteral400(t *testing.T) {
 		t.Fatalf("decode failure answered with a literal 400; take the status from httpx.StatusForJSONDecodeError: %v", offenders)
 	}
 }
+
+func decodesAnUncappedRequestBody(fn *ast.FuncDecl) bool {
+	if fn.Body == nil {
+		return false
+	}
+	rawBody, capped := false, false
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		switch fun := call.Fun.(type) {
+		case *ast.SelectorExpr:
+			switch fun.Sel.Name {
+			case "MaxBytesReader":
+				capped = true
+			case "NewDecoder":
+				if len(call.Args) == 1 {
+					if body, ok := call.Args[0].(*ast.SelectorExpr); ok && body.Sel.Name == "Body" {
+						rawBody = true
+					}
+				}
+			}
+		}
+		return true
+	})
+	return rawBody && !capped
+}
+
+func TestNoHandlerDecodesAnUncappedRequestBody(t *testing.T) {
+	for probe, want := range map[string]bool{
+		`package p; func f() { json.NewDecoder(r.Body).Decode(&req) }`:                                             true,
+		`package p; func f() { r.Body = http.MaxBytesReader(w, r.Body, n); json.NewDecoder(r.Body).Decode(&req) }`: false,
+		`package p; func f() { json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodySize)).Decode(&req) }`:        false,
+	} {
+		file, err := parser.ParseFile(token.NewFileSet(), "probe.go", probe, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := decodesAnUncappedRequestBody(file.Decls[0].(*ast.FuncDecl)); got != want {
+			t.Fatalf("the census answers %v for %s, want %v", got, probe, want)
+		}
+	}
+
+	var offenders []string
+	for _, source := range srccensus.Tree(t, ".", handlersSourceFileFloor) {
+		file, err := parser.ParseFile(token.NewFileSet(), source.Name, source.Text, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, decl := range file.Decls {
+			if fn, ok := decl.(*ast.FuncDecl); ok && decodesAnUncappedRequestBody(fn) {
+				offenders = append(offenders, source.Name+":"+fn.Name.Name)
+			}
+		}
+	}
+	if len(offenders) > 0 {
+		t.Fatalf("a request body decoded without http.MaxBytesReader is uncapped; use decodeJSONBody: %v", offenders)
+	}
+}
