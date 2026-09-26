@@ -224,7 +224,7 @@ func (g *downloadGuard) isDisallowed(guid string) bool {
 }
 
 func (g *downloadGuard) removeFile(guid string) {
-	for _, name := range []string{guid, guid + ".crdownload"} {
+	for _, name := range []string{guid + ".crdownload", guid} {
 		if err := os.Remove(filepath.Join(g.dir, name)); err != nil && !os.IsNotExist(err) {
 			slog.Warn("remove disallowed download", "path", filepath.Join(g.dir, name), "error", err)
 		}
