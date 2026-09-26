@@ -11,6 +11,23 @@ import (
 	"github.com/spf13/cobra"
 )
 
+type listedTab struct {
+	ID     string `json:"id"`
+	URL    string `json:"url"`
+	Title  string `json:"title"`
+	Status string `json:"status"`
+}
+
+func decodeTabList(body []byte) ([]listedTab, error) {
+	var resp struct {
+		Tabs []listedTab `json:"tabs"`
+	}
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Tabs, nil
+}
+
 // TabList lists all open tabs.
 func TabList(client *http.Client, base, token string, cmd *cobra.Command) {
 	jsonOutput, _ := cmd.Flags().GetBool("json")
@@ -19,23 +36,18 @@ func TabList(client *http.Client, base, token string, cmd *cobra.Command) {
 		return
 	}
 
-	// Terse: one line per tab: [*]<id>\t<url>\t<title>
 	body := apiclient.DoGetRaw(client, base, token, "/tabs", nil)
-	var tabs []map[string]any
-	if err := json.Unmarshal(body, &tabs); err != nil {
+	tabs, err := decodeTabList(body)
+	if err != nil {
 		fmt.Println(string(body))
 		return
 	}
 	for _, tab := range tabs {
-		id, _ := tab["id"].(string)
-		url, _ := tab["url"].(string)
-		title, _ := tab["title"].(string)
-		active, _ := tab["active"].(bool)
 		prefix := ""
-		if active {
+		if tab.Status == "active" {
 			prefix = "*"
 		}
-		fmt.Printf("%s%s\t%s\t%s\n", prefix, id, url, title)
+		fmt.Printf("%s%s\t%s\t%s\n", prefix, tab.ID, tab.URL, tab.Title)
 	}
 }
 

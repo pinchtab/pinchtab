@@ -8,6 +8,44 @@ import (
 	"github.com/spf13/cobra"
 )
 
+func TestTabListPrintsTerseLinesMarkingActiveTab(t *testing.T) {
+	m := newMockServer()
+	m.response = `{"tabs":[{"id":"tab_1","url":"https://a.example","title":"A","type":"page","status":"paused_handoff","handoffReason":"login"},{"id":"tab_2","url":"https://b.example","title":"B","type":"page","status":"active"}]}`
+	defer m.close()
+
+	cmd := &cobra.Command{}
+	cmd.Flags().Bool("json", false, "")
+
+	out := captureStdout(t, func() {
+		TabList(http.DefaultClient, m.base(), "", cmd)
+	})
+
+	want := "tab_1\thttps://a.example\tA\n*tab_2\thttps://b.example\tB\n"
+	if out != want {
+		t.Fatalf("tabs output = %q, want %q", out, want)
+	}
+	if m.lastPath != "/tabs" {
+		t.Fatalf("expected /tabs, got %s", m.lastPath)
+	}
+}
+
+func TestTabListJSONPrintsBody(t *testing.T) {
+	m := newMockServer()
+	m.response = `{"tabs":[{"id":"tab_1","url":"https://a.example","title":"A","status":"active"}]}`
+	defer m.close()
+
+	cmd := &cobra.Command{}
+	cmd.Flags().Bool("json", true, "")
+
+	out := captureStdout(t, func() {
+		TabList(http.DefaultClient, m.base(), "", cmd)
+	})
+
+	if !strings.Contains(out, `"tabs"`) || strings.Contains(out, "*tab_1") {
+		t.Fatalf("--json output should be the raw body, got %q", out)
+	}
+}
+
 func TestTabCloseUsesCloseEndpoint(t *testing.T) {
 	m := newMockServer()
 	defer m.close()
