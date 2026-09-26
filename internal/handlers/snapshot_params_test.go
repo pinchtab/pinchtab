@@ -519,6 +519,7 @@ const snapshotHandlerFile = "snapshot.go"
 var disclosureHelpers = map[string]bool{
 	"attachIgnoredParams": true,
 	"snapshotFraming":     true,
+	"renderSnapshot":      true,
 }
 
 // The framing helper only counts as a disclosure while it actually makes one, so
@@ -527,6 +528,22 @@ func TestSnapshotFramingIsWhyItCountsAsADisclosure(t *testing.T) {
 	framing := snapshotFraming("compact", "# T | u | 1 nodes", "", []string{"bogusParam"}, false, 0)
 	if !strings.Contains(framing, "bogusParam") {
 		t.Fatalf("snapshotFraming is trusted by disclosureHelpers to disclose ignored params, but %q carries none; drop it from that set or restore the disclosure", framing)
+	}
+}
+
+func TestRenderSnapshotIsWhyItCountsAsADisclosure(t *testing.T) {
+	prev := []bridge.A11yNode{{Ref: "e0", Role: "button", Name: "Old"}}
+	for _, format := range []string{"compact", "text", "yaml", "json"} {
+		for _, diff := range []bool{false, true} {
+			in := snapshotRender{title: "T", url: "https://example.test/", nodes: []bridge.A11yNode{{Ref: "e1", Role: "link", Name: "New"}}, ignored: []string{"bogusParam"}}
+			if diff {
+				in.prev = prev
+			}
+			content, _, _, err := renderSnapshot(format, in)
+			if err != nil || !strings.Contains(string(content), "bogusParam") {
+				t.Errorf("renderSnapshot(%s, diff=%v) = %q, %v; disclosureHelpers trusts it to disclose ignored params", format, diff, content, err)
+			}
+		}
 	}
 }
 
@@ -629,8 +646,8 @@ func TestEveryResponseBranchDisclosesIgnoredParams(t *testing.T) {
 	}
 
 	blocks := successResponseBlocks(handler)
-	if len(blocks) < 7 {
-		t.Fatalf("found %d response branches in HandleSnapshot; there are seven, so the scan is matching the wrong thing — lower this floor only for a branch deliberately removed", len(blocks))
+	if len(blocks) < 2 {
+		t.Fatalf("found %d response branches in HandleSnapshot; there are two, so the scan is matching the wrong thing — lower this floor only for a branch deliberately removed", len(blocks))
 	}
 	for _, block := range blocks {
 		if !disclosesIgnoredParams(block) {
