@@ -2,7 +2,9 @@ package handlers
 
 import (
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -132,5 +134,70 @@ func TestStateEncryptionKeyIsEmptyWhenNeitherSourceIsSet(t *testing.T) {
 	h := &Handlers{Config: &config.RuntimeConfig{}}
 	if got := h.stateEncryptionKey(); got != "" {
 		t.Errorf("stateEncryptionKey() = %q, want empty", got)
+	}
+}
+
+func stateRequests(name string) map[string]*http.Request {
+	load := httptest.NewRequest("POST", "/state/load", strings.NewReader(`{"name":"`+name+`"}`))
+	load.Header.Set("Content-Type", "application/json")
+	return map[string]*http.Request{
+		"show":   httptest.NewRequest("GET", "/state/show?name="+name, nil),
+		"load":   load,
+		"delete": httptest.NewRequest("DELETE", "/state?name="+name, nil),
+	}
+}
+
+func serveState(h *Handlers, verb string, req *http.Request) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	switch verb {
+	case "show":
+		h.HandleStateShow(w, req)
+	case "load":
+		h.HandleStateLoad(w, req)
+	case "delete":
+		h.HandleStateDelete(w, req)
+	}
+	return w
+}
+
+func TestMissingSavedStateIsNotFoundWithTheListHint(t *testing.T) {
+	h := New(&mockBridge{}, &config.RuntimeConfig{AllowStateExport: true, StateDir: t.TempDir()}, nil, nil, nil)
+	for verb, req := range stateRequests("nope") {
+		t.Run(verb, func(t *testing.T) {
+			w := serveState(h, verb, req)
+			if w.Code != http.StatusNotFound {
+				t.Fatalf("status = %d, want 404 body=%s", w.Code, w.Body.String())
+			}
+			var payload struct {
+				Code    string         `json:"code"`
+				Details map[string]any `json:"details"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil {
+				t.Fatalf("decode: %v body=%s", err, w.Body.String())
+			}
+			hint, _ := payload.Details["hint"].(string)
+			if payload.Code != "state_not_found" || !strings.Contains(hint, "pinchtab state list") {
+				t.Fatalf("body = %s, want code state_not_found with the state list hint", w.Body.String())
+			}
+		})
+	}
+}
+
+func TestCorruptSavedStateStillFails(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := state.EnsureSessionsDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(state.ResolvePath(dir, "bad"), []byte("\x00not json, not a sealed box"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := New(&mockBridge{}, &config.RuntimeConfig{AllowStateExport: true, StateDir: dir, StateEncryptionKey: "0123456789abcdef0123456789abcdef"}, nil, nil, nil)
+	for _, verb := range []string{"show", "load"} {
+		t.Run(verb, func(t *testing.T) {
+			w := serveState(h, verb, stateRequests("bad")[verb])
+			if w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), "state_not_found") {
+				t.Fatalf("status = %d body=%s, want 500 without state_not_found", w.Code, w.Body.String())
+			}
+		})
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -328,7 +329,7 @@ func Delete(stateDir, name string) error {
 		}
 	}
 	if !removed {
-		return fmt.Errorf("state file %q not found", name)
+		return fmt.Errorf("state file %q: %w", name, fs.ErrNotExist)
 	}
 	return nil
 }

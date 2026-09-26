@@ -2,7 +2,9 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -51,10 +53,21 @@ func (h *Handlers) HandleStateShow(w http.ResponseWriter, r *http.Request) {
 	path := state.ResolvePath(h.Config.StateDir, name)
 	sf, err := state.Load(path, encryptionKey)
 	if err != nil {
-		httpx.Error(w, 500, fmt.Errorf("load state: %w", err))
+		writeStateError(w, name, "load state", err)
 		return
 	}
 	httpx.JSON(w, 200, h.stateFileInScope(sf))
+}
+
+func writeStateError(w http.ResponseWriter, name, verb string, err error) {
+	if errors.Is(err, fs.ErrNotExist) {
+		httpx.ErrorCode(w, http.StatusNotFound, "state_not_found", fmt.Sprintf("saved state %q not found", name), false, map[string]any{
+			"name": name,
+			"hint": "run `pinchtab state list` to see saved names",
+		})
+		return
+	}
+	httpx.Error(w, 500, fmt.Errorf("%s: %w", verb, err))
 }
 
 // stateEncryptionKey resolves the key the state files are encrypted with. The
@@ -151,7 +164,7 @@ func (h *Handlers) HandleStateDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := state.Delete(h.Config.StateDir, name); err != nil {
-		httpx.Error(w, 500, fmt.Errorf("delete state: %w", err))
+		writeStateError(w, name, "delete state", err)
 		return
 	}
 	slog.Info("state deleted", "name", name, "remoteAddr", r.RemoteAddr)

@@ -115,7 +115,7 @@ func (h *Handlers) HandleStateLoad(w http.ResponseWriter, r *http.Request) {
 	}
 	sf, err := state.Load(path, encryptionKey)
 	if err != nil {
-		httpx.Error(w, 500, fmt.Errorf("load state: %w", err))
+		writeStateError(w, req.Name, "load state", err)
 		return
 	}
 
