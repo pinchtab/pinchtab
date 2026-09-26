@@ -282,8 +282,12 @@ func (o *Orchestrator) startInstanceWithRequest(w http.ResponseWriter, r *http.R
 	httpx.JSON(w, 201, inst)
 }
 
-// writeLaunchError maps launch / fallback errors to 400 (unknown target), 502 (exhaustion), or the legacy classifier.
 func writeLaunchError(w http.ResponseWriter, err error) {
+	var running *InstanceAlreadyRunningError
+	if errors.As(err, &running) {
+		httpx.ErrorCode(w, http.StatusConflict, "instance_already_running", running.Error(), false, running.Details())
+		return
+	}
 	var unknown *UnknownBrowserError
 	if errors.As(err, &unknown) {
 		httpx.Error(w, http.StatusBadRequest, err)

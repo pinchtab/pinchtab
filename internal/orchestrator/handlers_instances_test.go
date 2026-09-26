@@ -894,3 +894,106 @@ func TestHandleStartInstance_KnownBrowser_LegacyConfig_OK(t *testing.T) {
 		t.Fatalf("status = %d, want 201 body=%s", w.Code, w.Body.String())
 	}
 }
+
+func startConflictOrchestrator(t *testing.T) *Orchestrator {
+	t.Helper()
+	old := processAliveFunc
+	processAliveFunc = func(pid int) bool { return pid > 0 }
+	t.Cleanup(func() { processAliveFunc = old })
+	stubPortAvailability(t, func(int) bool { return true })
+	baseDir := t.TempDir()
+	o := NewOrchestratorWithRunner(baseDir, &mockRunner{portAvail: true})
+	pm := profiles.NewProfileManager(baseDir)
+	for _, name := range []string{"work", "play"} {
+		if err := pm.CreateWithMeta(name, profiles.ProfileMeta{}); err != nil {
+			t.Fatalf("CreateWithMeta(%s): %v", name, err)
+		}
+	}
+	o.profiles = pm
+	return o
+}
+
+func postStartInstance(t *testing.T, o *Orchestrator, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/instances/start", strings.NewReader(body))
+	w := httptest.NewRecorder()
+	o.handleStartInstance(w, req)
+	return w
+}
+
+func decodeAlreadyRunning(t *testing.T, w *httptest.ResponseRecorder) map[string]any {
+	t.Helper()
+	if w.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409 body=%s", w.Code, w.Body.String())
+	}
+	var payload struct {
+		Code    string         `json:"code"`
+		Details map[string]any `json:"details"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode body: %v body=%s", err, w.Body.String())
+	}
+	if payload.Code != "instance_already_running" {
+		t.Fatalf("code = %q, want instance_already_running body=%s", payload.Code, w.Body.String())
+	}
+	return payload.Details
+}
+
+func requireDetailsNameInstance(t *testing.T, details map[string]any, inst bridge.Instance) {
+	t.Helper()
+	if details["instanceId"] != inst.ID || details["url"] != inst.URL || details["port"] != inst.Port || details["profile"] != inst.ProfileName {
+		t.Fatalf("details = %v, want instance %s at %s (port %s, profile %q)", details, inst.ID, inst.URL, inst.Port, inst.ProfileName)
+	}
+}
+
+func TestHandleStartInstance_SecondStartOfRunningProfileNamesTheInstance(t *testing.T) {
+	o := startConflictOrchestrator(t)
+	if w := postStartInstance(t, o, `{"profileId":"work"}`); w.Code != http.StatusCreated {
+		t.Fatalf("first start: status = %d body=%s", w.Code, w.Body.String())
+	}
+	listed := o.List()
+	if len(listed) != 1 {
+		t.Fatalf("instances = %d, want 1", len(listed))
+	}
+
+	details := decodeAlreadyRunning(t, postStartInstance(t, o, `{"profileId":"work"}`))
+
+	requireDetailsNameInstance(t, details, listed[0])
+	if details["status"] != listed[0].Status {
+		t.Fatalf("status = %v, want %q", details["status"], listed[0].Status)
+	}
+}
+
+func TestHandleStartByID_SecondStartReturnsTheSameConflict(t *testing.T) {
+	o := startConflictOrchestrator(t)
+	if w := postStartInstance(t, o, `{"profileId":"work"}`); w.Code != http.StatusCreated {
+		t.Fatalf("first start: status = %d body=%s", w.Code, w.Body.String())
+	}
+	req := httptest.NewRequest(http.MethodPost, "/profiles/work/start", strings.NewReader(`{}`))
+	req.SetPathValue("id", "work")
+	w := httptest.NewRecorder()
+
+	o.handleStartByID(w, req)
+
+	requireDetailsNameInstance(t, decodeAlreadyRunning(t, w), o.List()[0])
+}
+
+func TestHandleStartInstance_PortClashNamesTheHoldingInstance(t *testing.T) {
+	o := startConflictOrchestrator(t)
+	if w := postStartInstance(t, o, `{"profileId":"work","port":"9999"}`); w.Code != http.StatusCreated {
+		t.Fatalf("first start: status = %d body=%s", w.Code, w.Body.String())
+	}
+
+	details := decodeAlreadyRunning(t, postStartInstance(t, o, `{"profileId":"play","port":"9999"}`))
+
+	requireDetailsNameInstance(t, details, o.List()[0])
+}
+
+func TestClassifyLaunchErrorLeavesConflictsToTheTypedError(t *testing.T) {
+	if got := classifyLaunchError(fmt.Errorf("profile name cannot contain slashes")); got != http.StatusBadRequest {
+		t.Fatalf("validation = %d, want 400", got)
+	}
+	if got := classifyLaunchError(fmt.Errorf("something already in use")); got != http.StatusInternalServerError {
+		t.Fatalf("untyped conflict wording = %d, want 500", got)
+	}
+}

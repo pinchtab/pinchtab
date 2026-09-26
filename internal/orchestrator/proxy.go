@@ -379,9 +379,6 @@ func classifyLaunchError(err error) int {
 	if strings.Contains(msg, "cannot contain") || strings.Contains(msg, "cannot be empty") {
 		return 400
 	}
-	if strings.Contains(msg, "already") || strings.Contains(msg, "in use") {
-		return 409
-	}
 	return 500
 }
 

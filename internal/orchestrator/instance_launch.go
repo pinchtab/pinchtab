@@ -43,6 +43,29 @@ func (o *Orchestrator) Launch(name, port string, headless bool, extensionPaths [
 	return o.LaunchWithTargetSelection(name, port, headless, "", nil, opts)
 }
 
+type InstanceAlreadyRunningError struct {
+	Instance  bridge.Instance
+	PortClash bool
+}
+
+func (e *InstanceAlreadyRunningError) Error() string {
+	if e.PortClash {
+		return fmt.Sprintf("port %s already in use by instance %s (profile %q)", e.Instance.Port, e.Instance.ID, e.Instance.ProfileName)
+	}
+	return fmt.Sprintf("profile %q already has an active instance %s (%s)", e.Instance.ProfileName, e.Instance.ID, e.Instance.Status)
+}
+
+func (e *InstanceAlreadyRunningError) Details() map[string]any {
+	return map[string]any{
+		"instanceId": e.Instance.ID,
+		"profile":    e.Instance.ProfileName,
+		"port":       e.Instance.Port,
+		"url":        e.Instance.URL,
+		"status":     e.Instance.Status,
+		"hint":       fmt.Sprintf("reuse instance %s at %s, or stop it with DELETE /instances/%s", e.Instance.ID, e.Instance.URL, e.Instance.ID),
+	}
+}
+
 func (o *Orchestrator) LaunchWithOptions(name, port string, headless bool, opts LaunchOptions) (*bridge.Instance, error) {
 	// Validate profile name to prevent path traversal attacks
 	if err := profiles.ValidateProfileName(name); err != nil {
@@ -85,11 +108,11 @@ func (o *Orchestrator) LaunchWithOptions(name, port string, headless bool, opts 
 	for _, inst := range o.instances {
 		if inst.Port == port && instanceIsActive(inst) {
 			o.mu.Unlock()
-			return nil, fmt.Errorf("port %s already in use by instance %q", port, inst.ProfileName)
+			return nil, &InstanceAlreadyRunningError{Instance: inst.Instance, PortClash: true}
 		}
 		if inst.ProfileName == name && instanceIsActive(inst) {
 			o.mu.Unlock()
-			return nil, fmt.Errorf("profile %q already has an active instance (%s)", name, inst.Status)
+			return nil, &InstanceAlreadyRunningError{Instance: inst.Instance}
 		}
 	}
 	portInspection := o.runner.InspectPort(port)
@@ -105,7 +128,7 @@ func (o *Orchestrator) LaunchWithOptions(name, port string, headless bool, opts 
 
 	if inst, ok := o.instances[instanceID]; ok && inst.Status == "running" {
 		o.mu.Unlock()
-		return nil, fmt.Errorf("instance already running for profile %q", name)
+		return nil, &InstanceAlreadyRunningError{Instance: inst.Instance}
 	}
 
 	o.mu.Unlock()
