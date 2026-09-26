@@ -236,6 +236,9 @@ func (h *Handlers) waitConditionFor(mode string, req waitRequest) (*waitConditio
 	condition := &waitCondition{}
 	switch mode {
 	case "selector":
+		if req.State != "" && req.State != "visible" && req.State != "hidden" {
+			return nil, fmt.Errorf("unsupported state: %s (supported: visible, hidden)", req.State)
+		}
 		js, label := buildSelectorJS(req.Selector, req.State)
 		condition.label = label
 		condition.probe = func(ctx context.Context) (bool, error) { return h.probeWaitSelector(ctx, js) }

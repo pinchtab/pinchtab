@@ -327,6 +327,24 @@ func TestHandleWait_InvalidLoadState(t *testing.T) {
 	}
 }
 
+func TestHandleWait_RejectsAnUnknownSelectorState(t *testing.T) {
+	h := New(&mockBridge{}, &config.RuntimeConfig{ActionTimeout: 5e9}, nil, nil, nil)
+	req := httptest.NewRequest("POST", "/wait", bytes.NewReader([]byte(`{"selector":"#a","state":"hiden"}`)))
+	w := httptest.NewRecorder()
+	h.HandleWait(w, req)
+	if w.Code != 400 || !strings.Contains(w.Body.String(), "hiden") || !strings.Contains(w.Body.String(), "visible, hidden") {
+		t.Fatalf("wait --state hiden = %d %s; want 400 naming the value and the supported states", w.Code, w.Body.String())
+	}
+	for _, state := range []string{"visible", "hidden"} {
+		req := httptest.NewRequest("POST", "/wait", bytes.NewReader([]byte(fmt.Sprintf(`{"selector":"#a","state":%q}`, state))))
+		w := httptest.NewRecorder()
+		h.HandleWait(w, req)
+		if w.Code == 400 {
+			t.Fatalf("wait --state %s answered 400: %s", state, w.Body.String())
+		}
+	}
+}
+
 func TestHandleTabWait_MissingTabID(t *testing.T) {
 	h := New(&mockBridge{}, &config.RuntimeConfig{}, nil, nil, nil)
 	req := httptest.NewRequest("POST", "/tabs//wait", bytes.NewReader([]byte(`{"ms":50}`)))
