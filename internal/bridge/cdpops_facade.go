@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"time"
@@ -52,9 +53,12 @@ func ScrollIntoViewAndGetBox(ctx context.Context, nodeID int64) (map[string]any,
 	if err := bridgecdpops.ScrollIntoViewIfNeeded(ctx, nodeID); err != nil {
 		return nil, err
 	}
-	box, ok := ElementBorderBox(ctx, nodeID)
-	if !ok {
+	box, err := ElementBorderBox(ctx, nodeID)
+	if errors.Is(err, ErrNoBoxModel) {
 		return nil, fmt.Errorf("element has no box model (backendNodeId=%d)", nodeID)
+	}
+	if err != nil {
+		return nil, err
 	}
 	return map[string]any{
 		"scrolled": true,

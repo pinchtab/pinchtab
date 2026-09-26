@@ -54,7 +54,7 @@ func (e detachedNodeError) Unwrap() error        { return e.err }
 func (e detachedNodeError) Is(target error) bool { return target == ErrNodeDetached }
 
 // CDP names a detached node only in prose; this is the one place that reads it.
-func markDetachedNode(err error) error {
+func MarkDetachedNode(err error) error {
 	if strings.Contains(err.Error(), "does not belong to the document") {
 		return detachedNodeError{err}
 	}
@@ -70,7 +70,7 @@ func CallFunctionOnNode(ctx context.Context, backendNodeID int64, functionDecl s
 		if err := chromedp.FromContext(ctx).Target.Execute(ctx, "DOM.resolveNode", map[string]any{
 			"backendNodeId": backendNodeID,
 		}, &resolveResult); err != nil {
-			return fmt.Errorf("resolve node: %w", markDetachedNode(err))
+			return fmt.Errorf("resolve node: %w", MarkDetachedNode(err))
 		}
 
 		var resolved struct {
@@ -96,7 +96,7 @@ func CallFunctionOnNode(ctx context.Context, backendNodeID int64, functionDecl s
 
 		var callResult json.RawMessage
 		if err := chromedp.FromContext(ctx).Target.Execute(ctx, "Runtime.callFunctionOn", params, &callResult); err != nil {
-			return fmt.Errorf("call function on node: %w", markDetachedNode(err))
+			return fmt.Errorf("call function on node: %w", MarkDetachedNode(err))
 		}
 
 		var callParsed struct {

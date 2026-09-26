@@ -3,8 +3,11 @@ package observe
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"strings"
 
 	"github.com/chromedp/chromedp"
+	bridgecdpops "github.com/pinchtab/pinchtab/internal/bridge/cdpops"
 )
 
 type ViewportInfo struct {
@@ -78,8 +81,8 @@ func AnnotateBounds(ctx context.Context, nodes []A11yNode, pageCoords bool, vp V
 		if nodes[i].NodeID == 0 {
 			continue
 		}
-		box, ok := ElementBorderBox(ctx, nodes[i].NodeID)
-		if !ok {
+		box, err := ElementBorderBox(ctx, nodes[i].NodeID)
+		if err != nil {
 			continue
 		}
 		visible := IsOnScreen(box, vp)
@@ -92,6 +95,8 @@ func AnnotateBounds(ctx context.Context, nodes []A11yNode, pageCoords bool, vp V
 	}
 	return nil
 }
+
+var ErrNoBoxModel = errors.New("element has no box model")
 
 // ElementBorderBox is the border-box rectangle of a node in viewport-relative
 // CSS coordinates, the space getBoxModel reports and the space /box and
@@ -107,7 +112,11 @@ func AnnotateBounds(ctx context.Context, nodes []A11yNode, pageCoords bool, vp V
 // Overlays drawn from it sat inside the painted border. The content quad has no
 // consumer through this helper: the click sites read box.Content from their own
 // CDP calls in internal/bridge/input_human.go and cdpops/geometry.go.
-func ElementBorderBox(ctx context.Context, backendNodeID int64) (BoundingBox, bool) {
+//
+// ErrNoBoxModel is the not-rendered answer (display:none, a detached subtree);
+// any other error is the CDP or context failure itself, a detached node marked
+// with cdpops.ErrNodeDetached, so a caller classifies with errors.Is.
+func ElementBorderBox(ctx context.Context, backendNodeID int64) (BoundingBox, error) {
 	var result json.RawMessage
 	err := chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
 		return chromedp.FromContext(ctx).Target.Execute(ctx, "DOM.getBoxModel", map[string]any{
@@ -115,7 +124,10 @@ func ElementBorderBox(ctx context.Context, backendNodeID int64) (BoundingBox, bo
 		}, &result)
 	}))
 	if err != nil {
-		return BoundingBox{}, false
+		if strings.Contains(err.Error(), "Could not compute box model") {
+			return BoundingBox{}, ErrNoBoxModel
+		}
+		return BoundingBox{}, bridgecdpops.MarkDetachedNode(err)
 	}
 	var box struct {
 		Model struct {
@@ -123,11 +135,11 @@ func ElementBorderBox(ctx context.Context, backendNodeID int64) (BoundingBox, bo
 		} `json:"model"`
 	}
 	if err := json.Unmarshal(result, &box); err != nil {
-		return BoundingBox{}, false
+		return BoundingBox{}, err
 	}
 	q := box.Model.Border
 	if len(q) < 8 {
-		return BoundingBox{}, false
+		return BoundingBox{}, ErrNoBoxModel
 	}
 	// AABB across the 4 corners — robust against transformed elements.
 	minX, maxX := q[0], q[0]
@@ -146,7 +158,7 @@ func ElementBorderBox(ctx context.Context, backendNodeID int64) (BoundingBox, bo
 			maxY = q[k+1]
 		}
 	}
-	return BoundingBox{X: minX, Y: minY, W: maxX - minX, H: maxY - minY}, true
+	return BoundingBox{X: minX, Y: minY, W: maxX - minX, H: maxY - minY}, nil
 }
 
 // IsOnScreen is the one owner of the on-screen question: positive area AND

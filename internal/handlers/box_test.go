@@ -3,6 +3,9 @@ package handlers
 import (
 	"context"
 	"encoding/base64"
+	"errors"
+	"fmt"
+	bridgecdpops "github.com/pinchtab/pinchtab/internal/bridge/cdpops"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -156,5 +159,20 @@ func TestHandleGetBoxOnAnUnrenderedElementIsNotVisible(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestBoxFailureClassifiesEachMeasurementError(t *testing.T) {
+	notVisible, ok := errors.AsType[*bridgecdpops.ElementStateError](boxFailure("#a", bridge.ErrNoBoxModel))
+	if !ok || notVisible.State != bridgecdpops.ElementNotVisible {
+		t.Fatalf("no box = %v, want not_visible", notVisible)
+	}
+	replaced, ok := errors.AsType[*bridgecdpops.ElementStateError](boxFailure("#a", fmt.Errorf("resolve node: %w", bridgecdpops.ErrNodeDetached)))
+	if !ok || replaced.State != bridgecdpops.ElementReplaced {
+		t.Fatalf("detached node = %v, want element_replaced", replaced)
+	}
+	deadline := boxFailure("#a", context.DeadlineExceeded)
+	if _, isState := errors.AsType[*bridgecdpops.ElementStateError](deadline); isState || selectorFailureStatus(deadline) != http.StatusGatewayTimeout {
+		t.Fatalf("deadline = %v (status %d), want the plain context error answered 504", deadline, selectorFailureStatus(deadline))
 	}
 }

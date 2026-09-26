@@ -65,8 +65,8 @@ func (h *Handlers) elementRendered(ctx context.Context, nodeID int64) (bool, err
 // snapshot cannot drift apart on the on-screen question. nil when the element
 // has no box model or the layout read fails: unknown, not false.
 func elementOnScreen(ctx context.Context, nodeID int64) *bool {
-	box, ok := bridge.ElementBorderBox(ctx, nodeID)
-	if !ok {
+	box, err := bridge.ElementBorderBox(ctx, nodeID)
+	if err != nil {
 		return nil
 	}
 	vp, err := bridge.FetchLayout(ctx)

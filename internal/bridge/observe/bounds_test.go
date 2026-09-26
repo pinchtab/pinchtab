@@ -3,7 +3,9 @@ package observe
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
+	"github.com/chromedp/cdproto/cdp"
 	"testing"
 	"time"
 
@@ -249,8 +251,8 @@ func TestElementBorderBoxIsViewportRelativeWhenScrolled(t *testing.T) {
 		t.Fatalf("fixture did not scroll: %+v", vp)
 	}
 
-	box, ok := ElementBorderBox(f.ctx, f.nodeID)
-	if !ok {
+	box, err := ElementBorderBox(f.ctx, f.nodeID)
+	if err != nil {
 		t.Fatal("ElementBorderBox produced no box for the target")
 	}
 	rect := f.clientRect(t)
@@ -299,5 +301,28 @@ func TestAnnotateBoundsPairsVisibleWithBoundsAcrossUnmeasuredNodes(t *testing.T)
 	// false — the value that used to vanish.
 	if encoded[1]["visible"] != false {
 		t.Errorf("target visible = %v, want a measured false", encoded[1]["visible"])
+	}
+}
+
+func TestElementBorderBoxNamesNoBoxAndReturnsTheContextFailure(t *testing.T) {
+	f := newScrollFixtureFrom(t, `<body><button id="target">target</button><button id="hidden" style="display:none">hidden</button></body>`, 0, 0)
+	var nodes []*cdp.Node
+	if err := chromedp.Run(f.ctx, chromedp.Nodes("#hidden", &nodes, chromedp.ByQuery)); err != nil || len(nodes) != 1 {
+		t.Fatalf("hidden node lookup: %v (%d nodes)", err, len(nodes))
+	}
+	hidden := int64(nodes[0].BackendNodeID)
+
+	if _, err := ElementBorderBox(f.ctx, hidden); !errors.Is(err, ErrNoBoxModel) {
+		t.Fatalf("display:none = %v, want ErrNoBoxModel", err)
+	}
+	if _, err := ElementBorderBox(f.ctx, f.nodeID); err != nil {
+		t.Fatalf("rendered element = %v, want a box", err)
+	}
+
+	cancelled, cancel := context.WithCancel(f.ctx)
+	cancel()
+	_, err := ElementBorderBox(cancelled, hidden)
+	if !errors.Is(err, context.Canceled) || errors.Is(err, ErrNoBoxModel) {
+		t.Fatalf("cancelled context = %v, want the context error and not the no-box sentinel", err)
 	}
 }

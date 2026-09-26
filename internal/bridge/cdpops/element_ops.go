@@ -134,10 +134,10 @@ func notFillableReason(inputType string) string {
 // letting it read as not-found: ref recovery would otherwise write into whichever
 // element of the new document best matches, one the caller never named.
 func FillByNodeID(ctx context.Context, nodeID int64, value string) error {
-	return refuseReplacedDocument(fillByNodeID(ctx, nodeID, value))
+	return RefuseReplacedDocument(fillByNodeID(ctx, nodeID, value))
 }
 
-func refuseReplacedDocument(err error) error {
+func RefuseReplacedDocument(err error) error {
 	if errors.Is(err, ErrNodeDetached) {
 		return &ElementStateError{State: ElementReplaced,
 			Reason: "the element is gone: the page replaced its document (e.g. a rerendered iframe); take a fresh snapshot and use the new ref"}
