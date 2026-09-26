@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/chromedp/chromedp"
+	"github.com/pinchtab/pinchtab/internal/elementstate"
 )
 
 // SelectOption is one <option> of a <select>, as its value attribute and its
@@ -28,67 +29,35 @@ func (e *NoOptionMatchError) Error() string {
 	return fmt.Sprintf("no option matched %q by value or visible text", e.Value)
 }
 
-// ElementState names why an element cannot take the requested action. Its value
-// is the error code the HTTP layer reports.
-type ElementState string
+type ElementState = elementstate.State
 
 const (
-	ElementNotCheckable   ElementState = "not_checkable"
-	ElementNotUncheckable ElementState = "not_uncheckable"
-	ElementNotFillable    ElementState = "not_fillable"
-	ElementNotEditable    ElementState = "not_editable"
-	ElementNotVisible     ElementState = "not_visible"
-	ElementNotFocusable   ElementState = "not_focusable"
-	ElementNotSelect      ElementState = "not_a_select"
-	ElementReplaced       ElementState = "element_replaced"
+	ElementNotCheckable   = elementstate.NotCheckable
+	ElementNotUncheckable = elementstate.NotUncheckable
+	ElementNotFillable    = elementstate.NotFillable
+	ElementNotEditable    = elementstate.NotEditable
+	ElementNotVisible     = elementstate.NotVisible
+	ElementNotFocusable   = elementstate.NotFocusable
+	ElementNotSelect      = elementstate.NotSelect
+	ElementReplaced       = elementstate.Replaced
 )
 
-// ElementStates lists every state above; a client keyed on the wire code reads
-// this list rather than retyping it.
 func ElementStates() []ElementState {
-	return []ElementState{
-		ElementNotCheckable,
-		ElementNotUncheckable,
-		ElementNotFillable,
-		ElementNotEditable,
-		ElementNotVisible,
-		ElementNotFocusable,
-		ElementNotSelect,
-		ElementReplaced,
-	}
+	return elementstate.States()
 }
 
 func IsElementState(code string) bool {
-	for _, state := range ElementStates() {
-		if string(state) == code {
-			return true
-		}
-	}
-	return false
+	return elementstate.IsState(code)
 }
 
-// ElementStateError reports an element that cannot take an action because of
-// what it is or the state it is in, as opposed to a browser or server fault.
-type ElementStateError struct {
-	State   ElementState
-	Element string
-	Reason  string
-}
-
-func (e *ElementStateError) Error() string {
-	if e.Element == "" {
-		return e.Reason
-	}
-	return fmt.Sprintf("<%s> %s", e.Element, e.Reason)
-}
+type ElementStateError = elementstate.Error
 
 // The native value setter bypasses framework-patched setters (e.g. React's value
 // tracker); calling the input setter on a textarea throws with an incompatible
 // receiver. An editable only takes its new content from Input.insertText, so it
 // is left focused with everything selected for the caller to replace.
-const prepareFillJS = `function(v) {
+const prepareFillJS = `function(v, textLike) {
 	var describe = this.tagName.toLowerCase() + (this.id ? '#' + this.id : '');
-	var textLike = ['text', 'search', 'email', 'url', 'tel', 'password', 'number', 'date', 'time', 'datetime-local', 'month', 'week'];
 	var proto = null;
 	if (this instanceof window.HTMLTextAreaElement) {
 		proto = window.HTMLTextAreaElement.prototype;
@@ -120,16 +89,6 @@ const prepareFillJS = `function(v) {
 	return {kind: 'value', element: describe};
 }`
 
-func notFillableReason(inputType string) string {
-	switch inputType {
-	case "":
-		return "is not fillable: use a text-like input, textarea, select or contenteditable element"
-	case "checkbox", "radio":
-		return fmt.Sprintf("is a %s input: use check or uncheck, not fill", inputType)
-	}
-	return fmt.Sprintf("is a %s input, which holds no text: use a text-like input, textarea, select or contenteditable element", inputType)
-}
-
 // FillByNodeID refuses a node whose document the page has replaced rather than
 // letting it read as not-found: ref recovery would otherwise write into whichever
 // element of the new document best matches, one the caller never named.
@@ -159,7 +118,7 @@ func fillByNodeID(ctx context.Context, nodeID int64, value string) error {
 		if err := target.Execute(ctx, "Runtime.callFunctionOn", map[string]any{
 			"functionDeclaration": prepareFillJS,
 			"objectId":            objectID,
-			"arguments":           []map[string]any{{"value": value}},
+			"arguments":           []map[string]any{{"value": value}, {"value": elementstate.TextLikeInputTypes}},
 			"returnByValue":       true,
 		}, &raw); err != nil {
 			return MarkDetachedNode(err)
@@ -178,8 +137,7 @@ func fillByNodeID(ctx context.Context, nodeID int64, value string) error {
 		}
 		switch prepared.Result.Value.Kind {
 		case "none":
-			return &ElementStateError{State: ElementNotFillable, Element: prepared.Result.Value.Element,
-				Reason: notFillableReason(prepared.Result.Value.InputType)}
+			return elementstate.RefuseFill(prepared.Result.Value.Element, prepared.Result.Value.InputType)
 		case "editable":
 			if value == "" {
 				return nil

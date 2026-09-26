@@ -5,11 +5,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
-	"os"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -269,46 +264,6 @@ func TestFillByNodeIDRefusesANodeWhoseIframeWasRerendered(t *testing.T) {
 	}
 }
 
-func TestElementStatesListsEveryDeclaredConstant(t *testing.T) {
-	fileSet := token.NewFileSet()
-	file, err := parser.ParseFile(fileSet, "element_ops.go", nil, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	declared := map[string]bool{}
-	for _, decl := range file.Decls {
-		gen, ok := decl.(*ast.GenDecl)
-		if !ok || gen.Tok != token.CONST {
-			continue
-		}
-		for _, spec := range gen.Specs {
-			value, ok := spec.(*ast.ValueSpec)
-			if !ok || len(value.Values) != 1 {
-				continue
-			}
-			if ident, ok := value.Type.(*ast.Ident); !ok || ident.Name != "ElementState" {
-				continue
-			}
-			if lit, ok := value.Values[0].(*ast.BasicLit); ok {
-				declared[strings.Trim(lit.Value, `"`)] = true
-			}
-		}
-	}
-	if len(declared) == 0 {
-		t.Fatal("found no ElementState constants; the census matched nothing")
-	}
-	listed := map[string]bool{}
-	for _, state := range ElementStates() {
-		listed[string(state)] = true
-	}
-	if !reflect.DeepEqual(declared, listed) {
-		t.Fatalf("ElementStates() = %v, want every declared constant %v", listed, declared)
-	}
-	if !IsElementState("not_focusable") || IsElementState("element_not_found") {
-		t.Fatal("IsElementState must answer for element states only")
-	}
-}
-
 func TestCallFunctionOnNodeMarksARerenderedFrameNodeDetached(t *testing.T) {
 	ctx := browserTab(t)
 	dataURL := "data:text/html;base64," + base64.StdEncoding.EncodeToString([]byte(rerenderedFrameHTML))
@@ -350,23 +305,5 @@ func TestResolveNodeObjectIDMarksARerenderedFrameNodeDetached(t *testing.T) {
 	}
 	if !errors.Is(err, ErrNodeDetached) || !strings.Contains(err.Error(), "does not belong to the document") {
 		t.Fatalf("resolveNodeObjectID(rerendered iframe node) = %v, want ErrNodeDetached keeping the CDP message", err)
-	}
-}
-
-func TestElementStatesAreDocumentedWithTheirRemedy(t *testing.T) {
-	references := map[string]string{
-		"../../../docs/endpoints.md":                 "| `%s` |",
-		"../../../skills/pinchtab/references/api.md": "  - `%s`",
-	}
-	for path, entry := range references {
-		content, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, state := range ElementStates() {
-			if !strings.Contains(string(content), fmt.Sprintf(entry, state)) {
-				t.Errorf("%s has no entry %q for element state %s", path, fmt.Sprintf(entry, state), state)
-			}
-		}
 	}
 }

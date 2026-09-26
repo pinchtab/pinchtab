@@ -15,6 +15,7 @@ import (
 	"github.com/gost-dom/browser/html"
 	gosturl "github.com/gost-dom/browser/url"
 	"github.com/pinchtab/pinchtab/internal/browserops"
+	"github.com/pinchtab/pinchtab/internal/elementstate"
 	"github.com/pinchtab/pinchtab/internal/urls"
 	nethtml "golang.org/x/net/html"
 )
@@ -233,12 +234,71 @@ func (l *Browser) Type(_ context.Context, tabID, ref, text string) error {
 		return fmt.Errorf("ref %q not found (take a snapshot first)", ref)
 	}
 
-	if input, ok := el.(html.HTMLInputElement); ok {
+	return fill(el, text)
+}
+
+func fill(el dom.Element, text string) error {
+	switch strings.ToLower(el.TagName()) {
+	case "input":
+		input, ok := el.(html.HTMLInputElement)
+		if !ok || !elementstate.IsTextLikeInputType(input.Type()) {
+			return elementstate.RefuseFill(describeElement(el), inputType(el))
+		}
 		input.SetValue(text)
 		return nil
+	case "textarea":
+		el.SetTextContent(text)
+		return nil
+	case "select":
+		return selectOption(el, text)
 	}
+	if editable, ok := el.GetAttribute("contenteditable"); ok && !strings.EqualFold(editable, "false") {
+		el.SetTextContent(text)
+		return nil
+	}
+	return elementstate.RefuseFill(describeElement(el), "")
+}
 
-	return el.SetAttribute("value", text)
+func inputType(el dom.Element) string {
+	if t, _ := el.GetAttribute("type"); t != "" {
+		return strings.ToLower(t)
+	}
+	return "text"
+}
+
+func describeElement(el dom.Element) string {
+	if id := el.ID(); id != "" {
+		return strings.ToLower(el.TagName()) + "#" + id
+	}
+	return strings.ToLower(el.TagName())
+}
+
+func selectOption(sel dom.Element, value string) error {
+	options, err := sel.QuerySelectorAll("option")
+	if err != nil {
+		return err
+	}
+	var all []dom.Element
+	var chosen dom.Element
+	for node := range options.All() {
+		option, ok := node.(dom.Element)
+		if !ok {
+			continue
+		}
+		all = append(all, option)
+		optionValue, hasValue := option.GetAttribute("value")
+		text := strings.TrimSpace(option.TextContent())
+		if chosen == nil && ((hasValue && optionValue == value) || text == value) {
+			chosen = option
+		}
+	}
+	if chosen == nil {
+		return fmt.Errorf("no option of %s matches %q", describeElement(sel), value)
+	}
+	for _, option := range all {
+		option.RemoveAttribute("selected")
+	}
+	return chosen.SetAttribute("selected", "")
 }
 
 func (l *Browser) TabURL(tabID string) (string, bool) {
