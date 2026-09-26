@@ -16,7 +16,6 @@ import (
 	"github.com/pinchtab/pinchtab/internal/browsers"
 	"github.com/pinchtab/pinchtab/internal/config"
 	"github.com/pinchtab/pinchtab/internal/httpx"
-	selectorpkg "github.com/pinchtab/pinchtab/internal/selector"
 )
 
 // HandleSnapshot returns the accessibility tree of a tab.
@@ -648,11 +647,7 @@ func (h *Handlers) scopedSnapshotNodes(
 	if rawSelector == "" {
 		return rawNodes, scopeNodeID, nil
 	}
-	if modalOpen {
-		scopeNodeID, err = bridge.ResolveUnifiedSelectorWithinNode(ctx, selectorpkg.Parse(rawSelector), h.Bridge.GetRefCache(tabID), modalNodeID)
-	} else {
-		scopeNodeID, err = h.resolveSelectorNodeID(ctx, tabID, rawSelector)
-	}
+	scopeNodeID, err = h.resolveSelectorNodeIDWithinNode(ctx, tabID, rawSelector, scopeNodeID)
 	if err != nil {
 		return nil, 0, frameScopedSelectorError("selector", err)
 	}

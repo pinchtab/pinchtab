@@ -18,7 +18,6 @@ import (
 	"github.com/pinchtab/pinchtab/internal/config"
 	"github.com/pinchtab/pinchtab/internal/httpx"
 	"github.com/pinchtab/pinchtab/internal/scrape"
-	"github.com/pinchtab/pinchtab/internal/selector"
 	"unicode/utf8"
 )
 
@@ -85,7 +84,9 @@ func (h *Handlers) HandleText(w http.ResponseWriter, r *http.Request) {
 		var text string
 		var extraction textExtraction
 		if selectorParam != "" || refParam != "" {
+			vocabBefore := h.tabVocab(resolvedTabID)
 			text, err = h.extractElementText(tCtx, resolvedTabID, selectorParam, refParam, modalNodeID)
+			h.publishVocabIfReepoched(w, resolvedTabID, vocabBefore)
 		} else if modalOpen {
 			err = h.Bridge.CallFunctionOnNode(tCtx, modalNodeID, elementTextFunction, nil, &text)
 			extraction = textExtraction{Text: text, Mode: extractionRaw, RawLength: utf8.RuneCountInString(text), RawKnown: true}
@@ -527,11 +528,10 @@ func (h *Handlers) evalTextInFrame(ctx context.Context, script, frameID string) 
 const elementTextFunction = `function() { return this.innerText || this.textContent || ''; }`
 
 func (h *Handlers) extractElementText(ctx context.Context, tabID, selectorValue, ref string, scopeBackendNodeID int64) (string, error) {
-	sel := selector.Parse(selectorValue)
 	if ref != "" {
-		sel = selector.Parse("ref:" + ref)
+		selectorValue = "ref:" + ref
 	}
-	nodeID, err := h.resolveTextTarget(ctx, tabID, sel, scopeBackendNodeID)
+	nodeID, err := h.resolveSelectorNodeIDWithinNode(ctx, tabID, selectorValue, scopeBackendNodeID)
 	if err != nil {
 		return "", err
 	}
@@ -540,14 +540,6 @@ func (h *Handlers) extractElementText(ctx context.Context, tabID, selectorValue,
 		return "", err
 	}
 	return text, nil
-}
-
-func (h *Handlers) resolveTextTarget(ctx context.Context, tabID string, sel selector.Selector, scopeBackendNodeID int64) (int64, error) {
-	cache := h.Bridge.GetRefCache(tabID)
-	if scopeBackendNodeID != 0 {
-		return bridge.ResolveUnifiedSelectorWithinNode(ctx, sel, cache, scopeBackendNodeID)
-	}
-	return bridge.ResolveUnifiedSelectorInFrame(ctx, sel, cache, h.selectorFrameID(tabID))
 }
 
 func (h *Handlers) waitForReadyState(ctx context.Context) {

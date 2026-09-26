@@ -131,6 +131,18 @@ func (h *Handlers) resolveSelectorNodeIDInFrame(ctx context.Context, tabID, raw,
 	return bridge.ResolveUnifiedSelectorInFrame(ctx, sel, cache, frameID)
 }
 
+func (h *Handlers) resolveSelectorNodeIDWithinNode(ctx context.Context, tabID, raw string, scopeBackendNodeID int64) (int64, error) {
+	if scopeBackendNodeID == 0 {
+		return h.resolveSelectorNodeID(ctx, tabID, raw)
+	}
+	sel := selector.Parse(raw)
+	req := bridge.ActionRequest{}
+	if _, handled, err := h.resolveSemanticActionTarget(ctx, tabID, h.selectorFrameID(tabID), scopeBackendNodeID, sel, &req); handled {
+		return req.NodeID, err
+	}
+	return bridge.ResolveUnifiedSelectorWithinNode(ctx, sel, h.Bridge.GetRefCache(tabID), scopeBackendNodeID)
+}
+
 func ownerRefForFrame(cache *bridge.RefCache, frameID string) string {
 	if cache == nil || frameID == "" {
 		return ""

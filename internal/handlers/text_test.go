@@ -17,7 +17,9 @@ import (
 	"github.com/chromedp/chromedp"
 	"github.com/pinchtab/pinchtab/internal/bridge"
 	"github.com/pinchtab/pinchtab/internal/config"
+	"github.com/pinchtab/pinchtab/internal/srccensus"
 	"github.com/pinchtab/pinchtab/internal/testbrowser"
+	"github.com/pinchtab/semantic"
 )
 
 func TestHandleText_NoTab(t *testing.T) {
@@ -793,5 +795,78 @@ func TestHandleTextTellsAnEmptyElementFromAMissingOne(t *testing.T) {
 	b.SetFrameScope("tab-text", bridge.FrameScope{FrameID: frameID})
 	if code, text := read(t, "selector=%23inner"); code != http.StatusOK || text != "only in frame" {
 		t.Errorf("frame-scoped read = %d %q, want the frame's element", code, text)
+	}
+}
+
+type namedMatcher struct {
+	semantic.ElementMatcher
+	name  string
+	score float64
+}
+
+func (m namedMatcher) Find(_ context.Context, _ string, elements []semantic.ElementDescriptor, _ semantic.FindOptions) (semantic.FindResult, error) {
+	for _, el := range elements {
+		if el.Name == m.name {
+			return semantic.FindResult{
+				BestRef:   el.Ref,
+				BestScore: m.score,
+				Matches:   []semantic.ElementMatch{{Ref: el.Ref, Score: m.score, Role: el.Role, Name: el.Name}},
+			}, nil
+		}
+	}
+	return semantic.FindResult{}, nil
+}
+
+func newBrowserHandler(t *testing.T, ctx context.Context, tabID string) *Handlers {
+	t.Helper()
+	cfg := &config.RuntimeConfig{ActionTimeout: 5 * time.Second, DefaultBrowser: config.BrowserChrome, StateDir: t.TempDir()}
+	b := bridge.New(context.Background(), ctx, cfg)
+	b.RegisterTab(tabID, ctx)
+	return New(b, cfg, nil, nil, nil)
+}
+
+func TestHandleTextResolvesASemanticSelectorLikeBox(t *testing.T) {
+	ctx := testbrowser.Context(t)
+	ctx, cancelTimeout := context.WithTimeout(ctx, 30*time.Second)
+	t.Cleanup(cancelTimeout)
+	html := `<button id="cancel">Cancel</button><button>Delete account</button>`
+	if err := chromedp.Run(ctx,
+		chromedp.Navigate("data:text/html;base64,"+base64.StdEncoding.EncodeToString([]byte(html))),
+		chromedp.WaitVisible("#cancel", chromedp.ByID)); err != nil {
+		t.Fatal(err)
+	}
+	h := newBrowserHandler(t, ctx, "tab-semantic")
+	read := func() (int, string) {
+		w := httptest.NewRecorder()
+		h.HandleText(w, httptest.NewRequest(http.MethodGet, "/text?tabId=tab-semantic&selector="+url.QueryEscape("find:cancel button"), nil))
+		return w.Code, w.Body.String()
+	}
+
+	h.Matcher = namedMatcher{name: "Cancel", score: 0.9}
+	if code, body := read(); code != http.StatusOK || !strings.Contains(body, `"text":"Cancel"`) {
+		t.Fatalf("high-confidence find = %d %s, want 200 with the button text", code, body)
+	}
+
+	h.Matcher = namedMatcher{name: "Delete account", score: 0.4}
+	box := httptest.NewRecorder()
+	h.HandleGetBox(box, httptest.NewRequest(http.MethodGet, "/box?tabId=tab-semantic&selector="+url.QueryEscape("find:cancel button"), nil))
+	code, body := read()
+	if code != box.Code {
+		t.Fatalf("low-confidence find: text = %d %s, box = %d %s, want the same answer", code, body, box.Code, box.Body.String())
+	}
+	if code == http.StatusNotFound && !strings.Contains(body, CodeElementNotFound) {
+		t.Fatalf("low-confidence find = %d %s, want element_not_found", code, body)
+	}
+}
+
+func TestOnlyTheScopedResolversCallTheBridgeSelectorResolver(t *testing.T) {
+	allowed := map[string]bool{"action_selector_resolution.go": true, "frame.go": true}
+	pkg := srccensus.Load(t, ".", handlersSourceFileFloor)
+	for _, callee := range []string{"bridge.ResolveUnifiedSelectorInFrame", "bridge.ResolveUnifiedSelectorWithinNode"} {
+		for _, site := range pkg.Calls(t, callee) {
+			if !allowed[site.File] {
+				t.Errorf("%s resolves a selector without the semantic step: %s", site.File, site)
+			}
+		}
 	}
 }
