@@ -348,8 +348,6 @@ func configureBrowserFlags() {
 		healthCmd,
 		cacheClearCmd,
 		cacheStatusCmd,
-		cookiesClearCmd,
-		cookiesSetCmd,
 		frameCmd,
 		networkCmd,
 		setViewportCmd,

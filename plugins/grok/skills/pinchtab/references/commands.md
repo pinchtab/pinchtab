@@ -345,6 +345,7 @@ pinchtab cookies clear                          # every cookie in the browser, a
 | `--secure` | `set` | Mark the cookie Secure |
 | `--http-only` | `set` | Mark the cookie HttpOnly |
 | `--tab <id>` | `get`, `set` | Target a specific tab |
+| `--json` | all | Print the full JSON reply (`get` prints it by default; `set`, `delete`, `clear` say `OK` without it) |
 
 `cookies clear` affects **all origins** and cannot be scoped to one tab or one domain (`cookies delete <name>` is the per-cookie verb), and `--tab` is deliberately not offered on it. Nothing in the CLI restores what it removes: re-set what you need with `cookies set`, or reload a saved state with `state load`.
 
@@ -372,6 +373,7 @@ pinchtab storage clear --all              # both stores in one call
 | `--key <key>` | `get`, `delete` | Same as the `<key>` argument; give one or the other, never both |
 | `--all` | `clear` | Clear both stores in one call |
 | `--tab <id>` | all | Target a specific tab |
+| `--json` | all | Print the full JSON reply (every storage verb already does by default; the flag is accepted for parity) |
 
 `storage delete` needs a key: a bare `storage delete` is refused and names `storage clear`, which is the only verb that wipes a store. `storage clear` clears the store `--type` selects — localStorage unless you pass `--type session` — for the tab's origin, and `clear --all` empties both. `--all` is registered on `clear` only; `delete --all` is refused as an unknown flag.
 
@@ -382,6 +384,7 @@ A store on the server, not the page's clipboard: a copy in the page does not rea
 pinchtab clipboard write "text"        # alias: copy
 pinchtab clipboard read
 pinchtab clipboard paste --tab <id>    # focus or click the field first
+pinchtab clipboard read --json         # {"text": ...}; every clipboard verb takes --json for the full reply
 ```
 
 ### `pinchtab memory`

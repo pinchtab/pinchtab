@@ -68,6 +68,7 @@ func init() {
 	cookiesCmd.AddCommand(cookiesGetCmd, cookiesSetCmd, cookiesDeleteCmd, cookiesClearCmd)
 
 	addTabFlag(cookiesGetCmd, cookiesSetCmd, cookiesDeleteCmd)
+	addJSONFlag(cookiesGetCmd, cookiesSetCmd, cookiesDeleteCmd, cookiesClearCmd)
 
 	cookiesDeleteCmd.Flags().String("url", "", "Delete the cookie as seen from this URL (default: the tab's current page)")
 	cookiesDeleteCmd.Flags().String("domain", "", "Delete the cookie set for this domain")

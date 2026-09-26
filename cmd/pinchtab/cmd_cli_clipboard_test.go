@@ -15,7 +15,7 @@ func TestClipboardWritePrintsOnlyItsOwnLine(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	out := captureStdout(t, func() { clipboardWrite(srv.Client(), srv.URL, "", []string{"hello"}) })
+	out := captureStdout(t, func() { clipboardWrite(srv.Client(), srv.URL, "", []string{"hello"}, false) })
 	if strings.TrimSpace(out) != "Clipboard updated" {
 		t.Fatalf("stdout = %q, want only the Clipboard updated line", out)
 	}
@@ -33,7 +33,7 @@ func TestClipboardPastePostsTheTabAndReportsTheDelivery(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	out := captureStdout(t, func() { clipboardPaste(srv.Client(), srv.URL, "", "tab1") })
+	out := captureStdout(t, func() { clipboardPaste(srv.Client(), srv.URL, "", "tab1", false) })
 	if got.method != http.MethodPost || got.path != "/clipboard/paste" || !strings.Contains(got.body, `"tabId":"tab1"`) {
 		t.Fatalf("paste must POST /clipboard/paste with the tab, got %s %s %s", got.method, got.path, got.body)
 	}
