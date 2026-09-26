@@ -828,20 +828,9 @@ func TestHandleUpload_MultipleInputTakesSeveralFilesAndReportsTheAttachedCount(t
 }
 
 func TestHandleUploadReportsTheSentFilesEvenWhenThePageClearsTheInput(t *testing.T) {
-	alloc, cancelAlloc := chromedp.NewExecAllocator(context.Background(), append(
-		chromedp.DefaultExecAllocatorOptions[:],
-		chromedp.ExecPath(testbrowser.Path(t)),
-		chromedp.UserDataDir(testbrowser.ProfileDir(t)),
-		chromedp.Flag("headless", true),
-		chromedp.Flag("no-sandbox", true),
-	)...)
-	ctx, cancelBrowser := chromedp.NewContext(alloc)
+	ctx := testbrowser.Context(t)
 	ctx, cancelTimeout := context.WithTimeout(ctx, 30*time.Second)
-	t.Cleanup(func() {
-		cancelTimeout()
-		cancelBrowser()
-		cancelAlloc()
-	})
+	t.Cleanup(cancelTimeout)
 	page := `<input id="drop" type="file" onchange="document.title = this.files[0].name; this.value = ''">
 <input id="many" type="file" multiple onchange="window.names = Array.from(this.files, f => f.name).join(',')">`
 	if err := chromedp.Run(ctx, chromedp.Navigate("data:text/html;base64,"+base64.StdEncoding.EncodeToString([]byte(page)))); err != nil {

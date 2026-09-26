@@ -78,22 +78,9 @@ func (f orderFixture) settleForOrder() int64 {
 // descriptor still names the submit button.
 func staleSubmitHandlers(t *testing.T, f orderFixture) (*Handlers, context.Context, string) {
 	t.Helper()
-	chromePath := testbrowser.Path(t)
-	profile := testbrowser.ProfileDir(t)
-	alloc, cancelAlloc := chromedp.NewExecAllocator(context.Background(), append(
-		chromedp.DefaultExecAllocatorOptions[:],
-		chromedp.ExecPath(chromePath),
-		chromedp.UserDataDir(profile),
-		chromedp.Flag("headless", true),
-		chromedp.Flag("no-sandbox", true),
-	)...)
-	ctx, cancelBrowser := chromedp.NewContext(alloc)
+	ctx := testbrowser.Context(t)
 	ctx, cancelTimeout := context.WithTimeout(ctx, 30*time.Second)
-	t.Cleanup(func() {
-		cancelTimeout()
-		cancelBrowser()
-		cancelAlloc()
-	})
+	t.Cleanup(cancelTimeout)
 
 	if err := chromedp.Run(ctx,
 		chromedp.Navigate(f.server.URL+"/"),

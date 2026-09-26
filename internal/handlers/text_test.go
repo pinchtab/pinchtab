@@ -718,21 +718,9 @@ func TestHandleTextRefusesAnUnknownFormat(t *testing.T) {
 }
 
 func TestHandleTextTellsAnEmptyElementFromAMissingOne(t *testing.T) {
-	chromePath := testbrowser.Path(t)
-	alloc, cancelAlloc := chromedp.NewExecAllocator(context.Background(), append(
-		chromedp.DefaultExecAllocatorOptions[:],
-		chromedp.ExecPath(chromePath),
-		chromedp.UserDataDir(testbrowser.ProfileDir(t)),
-		chromedp.Flag("headless", true),
-		chromedp.Flag("no-sandbox", true),
-	)...)
-	ctx, cancelBrowser := chromedp.NewContext(alloc)
+	ctx := testbrowser.Context(t)
 	ctx, cancelTimeout := context.WithTimeout(ctx, 30*time.Second)
-	t.Cleanup(func() {
-		cancelTimeout()
-		cancelBrowser()
-		cancelAlloc()
-	})
+	t.Cleanup(cancelTimeout)
 
 	html := `<h1>Title</h1><p id="out"></p>` +
 		`<iframe id="f" srcdoc="<p id='out'>framed</p><p id='inner'>only in frame</p>"></iframe>`

@@ -157,18 +157,7 @@ func TestAFailedMemorySnapshotLeavesNoFile(t *testing.T) {
 
 func browserMemoryHandlers(t *testing.T, cfg *config.RuntimeConfig) *Handlers {
 	t.Helper()
-	alloc, cancelAlloc := chromedp.NewExecAllocator(context.Background(), append(
-		chromedp.DefaultExecAllocatorOptions[:],
-		chromedp.ExecPath(testbrowser.Path(t)),
-		chromedp.UserDataDir(testbrowser.ProfileDir(t)),
-		chromedp.Flag("headless", true),
-		chromedp.Flag("no-sandbox", true),
-	)...)
-	ctx, cancelBrowser := chromedp.NewContext(alloc)
-	t.Cleanup(func() {
-		cancelBrowser()
-		cancelAlloc()
-	})
+	ctx := testbrowser.Context(t)
 	page := `<html><body><script>window.keep = Array.from({length: 40}, () => [1, 2, 3]);</script></body></html>`
 	if err := chromedp.Run(ctx, chromedp.Navigate("data:text/html,"+page)); err != nil {
 		t.Fatal(err)

@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -31,22 +30,9 @@ type sessionTabsFixture struct {
 
 func newSessionTabsFixture(t *testing.T) *sessionTabsFixture {
 	t.Helper()
-	chromePath := testbrowser.Path(t)
-	profile := testbrowser.ProfileDir(t)
-	alloc, cancelAlloc := chromedp.NewExecAllocator(context.Background(), append(
-		chromedp.DefaultExecAllocatorOptions[:],
-		chromedp.ExecPath(chromePath),
-		chromedp.UserDataDir(profile),
-		chromedp.Flag("headless", true),
-		chromedp.Flag("no-sandbox", true),
-	)...)
-	ctx, cancelBrowser := chromedp.NewContext(alloc)
-	ctx, cancelTimeout := context.WithTimeout(ctx, 60*time.Second)
+	ctx, cancelTimeout := context.WithTimeout(testbrowser.Context(t), 60*time.Second)
 	stateDir := t.TempDir()
 	if err := chromedp.Run(ctx, chromedp.Navigate("about:blank")); err != nil {
-		cancelTimeout()
-		cancelBrowser()
-		cancelAlloc()
 		t.Fatal(err)
 	}
 	cfg := &config.RuntimeConfig{ActionTimeout: 5 * time.Second, DefaultBrowser: config.BrowserChrome, StateDir: stateDir}
@@ -54,9 +40,6 @@ func newSessionTabsFixture(t *testing.T) *sessionTabsFixture {
 	t.Cleanup(func() {
 		b.Cleanup()
 		cancelTimeout()
-		cancelBrowser()
-		cancelAlloc()
-		_ = os.RemoveAll(profile)
 	})
 	b.RegisterTab("seed", ctx)
 	return &sessionTabsFixture{t: t, b: b, h: New(b, cfg, nil, nil, nil)}
