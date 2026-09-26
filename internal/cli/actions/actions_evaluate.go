@@ -28,7 +28,7 @@ func Evaluate(client *http.Client, base, token string, args []string, cmd *cobra
 		return
 	}
 
-	result := apiclient.DoPostQuiet(client, base, token, path, body)
+	result := apiclient.DoPost(client, base, token, path, body, apiclient.Quiet())
 	printEvalResult(result)
 	// A Promise returned without --await-promise prints {} on stdout; the hint on
 	// stderr keeps stdout parseable while telling the caller why it was empty.

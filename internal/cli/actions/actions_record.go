@@ -50,7 +50,7 @@ func RecordStart(client *http.Client, base, token string, cmd *cobra.Command, ar
 		body["tabId"] = tab
 	}
 
-	apiclient.DoPostQuiet(client, base, token, "/record/start", body)
+	apiclient.DoPost(client, base, token, "/record/start", body, apiclient.Quiet())
 
 	writeRecordingState(outFile)
 	fmt.Println(cli.StyleStdout(cli.SuccessStyle, fmt.Sprintf("Recording started → %s (%s, %d fps)", outFile, format, fps)))

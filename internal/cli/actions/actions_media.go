@@ -28,7 +28,7 @@ func SetMedia(client *http.Client, base, token string, cmd *cobra.Command, args 
 		path = "/tabs/" + tab + "/emulation/media"
 	}
 
-	result := apiclient.DoPostQuiet(client, base, token, path, body)
+	result := apiclient.DoPost(client, base, token, path, body, apiclient.Quiet())
 	if result == nil {
 		fmt.Fprintln(os.Stderr, "ERROR: set media failed")
 		os.Exit(2)

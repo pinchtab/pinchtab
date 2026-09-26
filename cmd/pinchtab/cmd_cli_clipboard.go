@@ -77,9 +77,9 @@ func clipboardRead(client *http.Client, base, token string) {
 }
 
 func clipboardWrite(client *http.Client, base, token string, args []string) {
-	result := apiclient.DoPostQuiet(client, base, token, "/clipboard/write", map[string]any{
+	result := apiclient.DoPost(client, base, token, "/clipboard/write", map[string]any{
 		"text": joinArgs(args),
-	})
+	}, apiclient.Quiet())
 
 	if result != nil {
 		fmt.Println("Clipboard updated")

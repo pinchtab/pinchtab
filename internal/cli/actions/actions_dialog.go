@@ -26,6 +26,6 @@ func Dialog(client *http.Client, base, token string, action string, text string,
 		return
 	}
 
-	apiclient.DoPostQuiet(client, base, token, path, body)
+	apiclient.DoPost(client, base, token, path, body, apiclient.Quiet())
 	output.Success()
 }

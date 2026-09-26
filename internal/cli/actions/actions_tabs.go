@@ -59,7 +59,7 @@ func TabClose(client *http.Client, base, token string, tabID string, cmd *cobra.
 		return
 	}
 
-	apiclient.DoPostQuiet(client, base, token, "/close", map[string]any{"tabId": tabID})
+	apiclient.DoPost(client, base, token, "/close", map[string]any{"tabId": tabID}, apiclient.Quiet())
 	output.Success()
 }
 
@@ -83,10 +83,11 @@ func TabFocus(client *http.Client, base, token string, tabID string, cmd *cobra.
 		return resolvedTabID
 	}
 
-	result := apiclient.DoPostQuiet(client, base, token, "/tab", map[string]any{
+	result := apiclient.DoPost(client, base, token, "/tab", map[string]any{
 		"action": "focus",
 		"tabId":  resolvedTabID,
-	})
+	}, apiclient.Quiet())
+
 	if tid, ok := result["tabId"].(string); ok && tid != "" {
 		output.Value(tid)
 		return tid
@@ -109,7 +110,7 @@ func TabHandoff(client *http.Client, base, token, tabID, reason string, timeoutM
 		apiclient.DoPost(client, base, token, fmt.Sprintf("/tabs/%s/handoff", tabID), body)
 		return
 	}
-	apiclient.DoPostQuiet(client, base, token, fmt.Sprintf("/tabs/%s/handoff", tabID), body)
+	apiclient.DoPost(client, base, token, fmt.Sprintf("/tabs/%s/handoff", tabID), body, apiclient.Quiet())
 	output.Value("paused")
 	if reason != "" {
 		output.Hint(fmt.Sprintf("reason: %s", reason))
@@ -127,7 +128,7 @@ func TabResume(client *http.Client, base, token, tabID, status string, cmd *cobr
 		apiclient.DoPost(client, base, token, fmt.Sprintf("/tabs/%s/resume", tabID), body)
 		return
 	}
-	apiclient.DoPostQuiet(client, base, token, fmt.Sprintf("/tabs/%s/resume", tabID), body)
+	apiclient.DoPost(client, base, token, fmt.Sprintf("/tabs/%s/resume", tabID), body, apiclient.Quiet())
 	output.Value("resumed")
 }
 

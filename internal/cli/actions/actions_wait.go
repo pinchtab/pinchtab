@@ -86,7 +86,7 @@ func Wait(client *http.Client, base, token string, args []string, cmd *cobra.Com
 		path = "/tabs/" + tabID + "/wait"
 	}
 
-	result := apiclient.DoPostQuiet(client, base, token, path, body)
+	result := apiclient.DoPost(client, base, token, path, body, apiclient.Quiet())
 
 	jsonOutput, _ := cmd.Flags().GetBool("json")
 	if jsonOutput {

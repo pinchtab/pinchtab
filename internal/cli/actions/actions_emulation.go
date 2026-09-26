@@ -45,7 +45,7 @@ func SetViewport(client *http.Client, base, token string, cmd *cobra.Command, ar
 		path = "/tabs/" + tab + "/emulation/viewport"
 	}
 
-	result := apiclient.DoPostQuiet(client, base, token, path, body)
+	result := apiclient.DoPost(client, base, token, path, body, apiclient.Quiet())
 	if result == nil {
 		fmt.Fprintln(os.Stderr, "ERROR: set viewport failed")
 		os.Exit(2)

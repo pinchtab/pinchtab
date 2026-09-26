@@ -51,7 +51,7 @@ func historyNav(client *http.Client, base, token, action string, cmd *cobra.Comm
 		return
 	}
 
-	result := apiclient.DoPostQuiet(client, base, token, path, nil)
+	result := apiclient.DoPost(client, base, token, path, nil, apiclient.Quiet())
 	if landed := landedURL(result); landed != "" {
 		output.Value(landed)
 	} else {
@@ -244,11 +244,11 @@ func navigationHTTPClient(client *http.Client, timeoutSeconds float64) *http.Cli
 // postNavigate returns the decoded response and whether the tab-scoped request
 // 404'd and was retried unscoped, which is the case the caller has to report.
 func postNavigate(client *http.Client, base, token string, req navigateRequest, printResponse bool) (map[string]any, bool) {
-	statusCode, respBody, result := apiclient.DoPostQuietWithStatus(client, base, token, req.path, req.body)
+	statusCode, respBody, result := apiclient.DoPostWithStatus(client, base, token, req.path, req.body)
 	usedFallback := false
 	if statusCode == http.StatusNotFound && req.fallbackOnNotFound {
 		usedFallback = true
-		statusCode, respBody, result = apiclient.DoPostQuietWithStatus(client, base, token, "/navigate", req.body)
+		statusCode, respBody, result = apiclient.DoPostWithStatus(client, base, token, "/navigate", req.body)
 	}
 	if statusCode >= 400 {
 		if tabID := keptTabID(respBody); tabID != "" {

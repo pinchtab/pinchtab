@@ -10,7 +10,7 @@ import (
 
 // CacheClear clears the browser's HTTP disk cache.
 func CacheClear(client *http.Client, base, token string, cmd *cobra.Command) {
-	result := requireMap(apiclient.DoPostQuiet(client, base, token, "/cache/clear", nil), 2, "ERROR: cache: clear failed")
+	result := requireMap(apiclient.DoPost(client, base, token, "/cache/clear", nil, apiclient.Quiet()), 2, "ERROR: cache: clear failed")
 
 	jsonOut, _ := cmd.Flags().GetBool("json")
 	if jsonOut {

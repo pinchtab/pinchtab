@@ -61,7 +61,7 @@ func NetworkRoute(client *http.Client, base, token string, cmd *cobra.Command, p
 	}
 
 	path := networkRoutePath(cmd)
-	result := requireMap(apiclient.DoPostQuiet(client, base, token, path, req), 1, "Failed to install route")
+	result := requireMap(apiclient.DoPost(client, base, token, path, req, apiclient.Quiet()), 1, "Failed to install route")
 
 	jsonOutput, _ := cmd.Flags().GetBool("json")
 	if jsonOutput {

@@ -139,7 +139,7 @@ func postActionWithHeaders(client *http.Client, base, token string, cmd *cobra.C
 		return
 	}
 
-	result := apiclient.DoPostQuiet(client, base, token, path, body, opts...)
+	result := apiclient.DoPost(client, base, token, path, body, append(opts, apiclient.Quiet())...)
 	kind, _ := body["kind"].(string)
 	printActionResult(kind, result)
 

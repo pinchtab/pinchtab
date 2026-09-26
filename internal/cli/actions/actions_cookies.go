@@ -57,7 +57,7 @@ func CookiesSet(client *http.Client, base, token string, cmd *cobra.Command, nam
 		body["url"] = target
 	}
 
-	result := requireMap(apiclient.DoPostQuiet(client, base, token, "/cookies", body), 1, "Failed to set cookie")
+	result := requireMap(apiclient.DoPost(client, base, token, "/cookies", body, apiclient.Quiet()), 1, "Failed to set cookie")
 	if !cookieWriteConfirmed(result) {
 		fmt.Fprintf(os.Stderr, "ERROR: cookies: %q was not set (%v)\n", name, jsonLine(result))
 		os.Exit(2)

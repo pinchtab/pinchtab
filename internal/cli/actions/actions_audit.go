@@ -403,17 +403,17 @@ func exportAuditPDF(client *http.Client, base, token, dir string, report audit.A
 // GET /pdf.
 func serverPDFPrinter(client *http.Client, base, token string) auditreport.PDFPrinter {
 	return func(html []byte) ([]byte, error) {
-		status, _, tab := apiclient.DoPostQuietWithStatus(client, base, token, "/tab", map[string]any{"action": "new"})
+		status, _, tab := apiclient.DoPostWithStatus(client, base, token, "/tab", map[string]any{"action": "new"})
 		tabID, _ := tab["tabId"].(string)
 		if status >= 400 || tabID == "" {
 			return nil, fmt.Errorf("create print tab: HTTP %d", status)
 		}
 		defer func() {
-			_, _, _ = apiclient.DoPostQuietWithStatus(client, base, token, "/close", map[string]any{"tabId": tabID})
+			_, _, _ = apiclient.DoPostWithStatus(client, base, token, "/close", map[string]any{"tabId": tabID})
 		}()
 
 		doc, _ := json.Marshal(string(html))
-		status, body, _ := apiclient.DoPostQuietWithStatus(client, base, token, "/evaluate", map[string]any{
+		status, body, _ := apiclient.DoPostWithStatus(client, base, token, "/evaluate", map[string]any{
 			"tabId":      tabID,
 			"expression": fmt.Sprintf("document.open(); document.write(%s); document.close(); true", doc),
 		})

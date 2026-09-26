@@ -121,7 +121,7 @@ func init() {
 					apiclient.DoPost(rt.client, rt.base, rt.token, "/sessions", body)
 					return
 				}
-				statusCode, rawBody, _ := apiclient.DoPostQuietWithStatus(rt.client, rt.base, rt.token, "/sessions", body)
+				statusCode, rawBody, _ := apiclient.DoPostWithStatus(rt.client, rt.base, rt.token, "/sessions", body)
 				if statusCode >= 400 {
 					exitSessionUnavailable(rawBody)
 					apiclient.ExitWithAPIError(statusCode, rawBody)

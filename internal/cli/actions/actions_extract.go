@@ -50,7 +50,7 @@ func Extract(client *http.Client, base, token string, cmd *cobra.Command) {
 		apiclient.DoPost(client, base, token, path, body, capture)
 		return
 	}
-	result := apiclient.DoPostQuiet(client, base, token, path, body, capture)
+	result := apiclient.DoPost(client, base, token, path, body, capture, apiclient.Quiet())
 	output.JSON(result["data"])
 	if withFields || explain {
 		fields, _ := result["fields"].(map[string]any)

@@ -190,20 +190,13 @@ func DoPost(client *http.Client, base, token, path string, body map[string]any, 
 	return render(r, execute(client, token, r))
 }
 
-// DoPostQuiet is like DoPost but does not print the response body. Callers are
-// responsible for rendering whatever output is appropriate (e.g. a single
-// field for machine-friendly piping).
-func DoPostQuiet(client *http.Client, base, token, path string, body map[string]any, opts ...RequestOption) map[string]any {
-	return DoPost(client, base, token, path, body, prepend(Quiet(), opts)...)
-}
-
 // DoPostRaw sends a POST and returns the raw response body without printing.
 // Exits on HTTP errors.
 func DoPostRaw(client *http.Client, base, token, path string, body map[string]any, opts ...RequestOption) []byte {
 	return execute(client, token, newRequest(http.MethodPost, base, path, prepend(WithBody(body), opts)...))
 }
 
-func DoPostQuietWithStatus(client *http.Client, base, token, path string, body map[string]any, opts ...RequestOption) (int, []byte, map[string]any) {
+func DoPostWithStatus(client *http.Client, base, token, path string, body map[string]any, opts ...RequestOption) (int, []byte, map[string]any) {
 	status, respBody := mustRequest(client, token, newRequest(http.MethodPost, base, path, prepend(WithBody(body), opts)...))
 	var result map[string]any
 	if status < http.StatusBadRequest {
