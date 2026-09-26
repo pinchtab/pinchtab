@@ -647,3 +647,18 @@ func TestWaitOnAFalsyFnTimesOutWithoutALastError(t *testing.T) {
 		}
 	}
 }
+
+func TestHandleWait_RejectsAStateOutsideASelectorWait(t *testing.T) {
+	h := New(&mockBridge{}, &config.RuntimeConfig{ActionTimeout: 5e9}, nil, nil, nil)
+	for _, body := range []string{
+		`{"text":"Link","state":"hidden"}`,
+		`{"url":"*/done","state":"visible"}`,
+		`{"ms":10,"state":"hidden"}`,
+	} {
+		w := httptest.NewRecorder()
+		h.HandleWait(w, httptest.NewRequest("POST", "/wait", bytes.NewReader([]byte(body))))
+		if w.Code != 400 || !strings.Contains(w.Body.String(), "state applies only to a selector wait") {
+			t.Fatalf("%s = %d %s; want 400 naming state as selector-only", body, w.Code, w.Body.String())
+		}
+	}
+}

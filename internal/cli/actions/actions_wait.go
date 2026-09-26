@@ -68,15 +68,15 @@ func Wait(client *http.Client, base, token string, args []string, cmd *cobra.Com
 			body["ms"] = ms
 		} else {
 			body["selector"] = args[0]
-			if stateFlag != "" {
-				body["state"] = stateFlag
-			}
 		}
 	default:
 		fmt.Println("Usage: pinchtab wait <selector|ms> [--text|--not-text|--url|--load|--fn] [--timeout-ms ms] [--tab id]")
 		return
 	}
 
+	if stateFlag != "" {
+		body["state"] = stateFlag
+	}
 	if timeoutMs > 0 {
 		body["timeout"] = timeoutMs
 	}

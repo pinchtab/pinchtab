@@ -244,3 +244,37 @@ func TestWaitArgs_RefusesMoreThanOneCondition(t *testing.T) {
 		})
 	}
 }
+
+func TestWaitForwardsStateInEveryMode(t *testing.T) {
+	var lastBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		lastBody = nil
+		_ = json.Unmarshal(b, &lastBody)
+		_ = json.NewEncoder(w).Encode(map[string]any{"waited": true})
+	}))
+	defer srv.Close()
+
+	for _, tc := range []struct {
+		name  string
+		args  []string
+		flags map[string]string
+	}{
+		{"selector", []string{"#x"}, map[string]string{"state": "hidden"}},
+		{"text", nil, map[string]string{"text": "Link", "state": "hidden"}},
+		{"url", nil, map[string]string{"url": "*/done", "state": "visible"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := newWaitCmd()
+			for name, value := range tc.flags {
+				if err := cmd.Flags().Set(name, value); err != nil {
+					t.Fatal(err)
+				}
+			}
+			Wait(srv.Client(), srv.URL, "", tc.args, cmd)
+			if lastBody["state"] != tc.flags["state"] {
+				t.Fatalf("sent %v, want state %q forwarded for the server to judge", lastBody, tc.flags["state"])
+			}
+		})
+	}
+}

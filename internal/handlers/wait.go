@@ -151,6 +151,10 @@ func (h *Handlers) handleWaitCore(w http.ResponseWriter, r *http.Request, req wa
 		return
 	}
 	mode := conditions[0]
+	if err := validateWaitState(mode, req.State); err != nil {
+		httpx.Error(w, 400, err)
+		return
+	}
 
 	h.recordActivity(r, activity.Update{Action: "wait." + mode, TabID: req.TabID})
 	if mode == "fn" && !h.evaluateEnabled() {
@@ -232,13 +236,22 @@ type waitCondition struct {
 	lastError string
 }
 
+func validateWaitState(mode, state string) error {
+	switch {
+	case state == "":
+		return nil
+	case mode != "selector":
+		return fmt.Errorf("state applies only to a selector wait, not %s; use notText to wait for text to disappear", mode)
+	case state != "visible" && state != "hidden":
+		return fmt.Errorf("unsupported state: %s (supported: visible, hidden)", state)
+	}
+	return nil
+}
+
 func (h *Handlers) waitConditionFor(mode string, req waitRequest) (*waitCondition, error) {
 	condition := &waitCondition{}
 	switch mode {
 	case "selector":
-		if req.State != "" && req.State != "visible" && req.State != "hidden" {
-			return nil, fmt.Errorf("unsupported state: %s (supported: visible, hidden)", req.State)
-		}
 		js, label := buildSelectorJS(req.Selector, req.State)
 		condition.label = label
 		condition.probe = func(ctx context.Context) (bool, error) { return h.probeWaitSelector(ctx, js) }
