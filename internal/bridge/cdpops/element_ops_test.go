@@ -12,6 +12,7 @@ import (
 
 const fillFixtureHTML = `<!doctype html><html><body>
 <input id="in" value="old">
+<input id="ro" readonly value="old">
 <textarea id="ta">old</textarea>
 <select id="sel"><option value="a">A</option><option value="b">B</option></select>
 <div id="ed" contenteditable="true">old <b>bold</b></div>
@@ -44,6 +45,7 @@ func TestFillByNodeIDReplacesTheValueOfEachFillableKind(t *testing.T) {
 		value    string
 	}{
 		{"#in", "new"},
+		{"#ro", "new"},
 		{"#ta", "new"},
 		{"#sel", "b"},
 		{"#ed", "new"},

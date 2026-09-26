@@ -183,14 +183,6 @@ func availableOptionsHint(options []bridgecdpops.SelectOption) string {
 	return "available options: " + strings.Join(rendered, ", ")
 }
 
-// actionFailureIsRetryable answers the only question the flag promises: could repeating the
-// IDENTICAL request plausibly succeed. It used to be !submitClick, which says whether the
-// caller declared a submit and nothing about the failure, so every unresolvable ref and
-// every unsatisfiable body was advertised as worth retrying. A permanently unsatisfiable
-// failure never is, and a dispatch that may already have landed must not be repeated
-// whatever the error was.
-// Retryable keeps its meaning of "could repeating the same request succeed?": an
-// element's kind never changes, but a disabled or hidden element can become usable.
 func elementStateFailure(err *bridgecdpops.ElementStateError, message string, req bridge.ActionRequest) actionErrorReply {
 	details := map[string]any{}
 	if err.Element != "" {
@@ -200,7 +192,7 @@ func elementStateFailure(err *bridgecdpops.ElementStateError, message string, re
 	switch err.State {
 	case bridgecdpops.ElementNotEditable:
 		retryable = true
-		details["hint"] = "The element is disabled or read-only. Wait until the page enables it, then retry."
+		details["hint"] = "The element is disabled. Wait until the page enables it, then retry."
 	case bridgecdpops.ElementNotVisible:
 		retryable = true
 		details["hint"] = fmt.Sprintf("The element is not rendered. Wait for it to appear (pinchtab wait %s), then retry.", waitTarget(req))

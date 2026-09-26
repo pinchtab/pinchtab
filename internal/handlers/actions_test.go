@@ -1446,7 +1446,7 @@ func TestClassifyActionErrorGivesEveryBranchItsWireShape(t *testing.T) {
 		{name: "not checkable", err: &bridgecdpops.ElementStateError{State: bridgecdpops.ElementNotCheckable}, req: bridge.ActionRequest{Kind: "check"},
 			wantStatus: 422, wantCode: "not_checkable"},
 		{name: "not editable", err: &bridgecdpops.ElementStateError{State: bridgecdpops.ElementNotEditable, Element: "input#dis"}, req: bridge.ActionRequest{Kind: "fill"},
-			wantStatus: 422, wantCode: "not_editable", wantRetry: true, wantDetails: map[string]any{"element": "input#dis", "hint": "The element is disabled or read-only. Wait until the page enables it, then retry."}},
+			wantStatus: 422, wantCode: "not_editable", wantRetry: true, wantDetails: map[string]any{"element": "input#dis", "hint": "The element is disabled. Wait until the page enables it, then retry."}},
 		{name: "not visible", err: &bridgecdpops.ElementStateError{State: bridgecdpops.ElementNotVisible}, req: bridge.ActionRequest{Kind: "click", Selector: "#hb"},
 			wantStatus: 422, wantCode: "not_visible", wantRetry: true, wantDetails: map[string]any{"hint": `The element is not rendered. Wait for it to appear (pinchtab wait "#hb"), then retry.`}},
 		{name: "generic", err: fmt.Errorf("element detached"), req: bridge.ActionRequest{Kind: "click"},

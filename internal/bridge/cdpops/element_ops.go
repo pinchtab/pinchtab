@@ -65,7 +65,7 @@ const prepareFillJS = `function(v) {
 	} else if (this instanceof window.HTMLInputElement) {
 		proto = window.HTMLInputElement.prototype;
 	}
-	if (this.disabled || (proto && this.readOnly)) {
+	if (this.disabled) {
 		return {kind: 'disabled', element: describe};
 	}
 	if (!proto && this.isContentEditable) {
@@ -122,7 +122,7 @@ func FillByNodeID(ctx context.Context, nodeID int64, value string) error {
 				Reason: "is not fillable: use an input, textarea, select or contenteditable element"}
 		case "disabled":
 			return &ElementStateError{State: ElementNotEditable, Element: prepared.Result.Value.Element,
-				Reason: "is disabled or read-only"}
+				Reason: "is disabled"}
 		case "editable":
 			if value == "" {
 				return nil
