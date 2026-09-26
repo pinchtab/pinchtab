@@ -80,9 +80,7 @@ func (o *Orchestrator) handleStopByInstanceID(w http.ResponseWriter, r *http.Req
 func (o *Orchestrator) handleRestartByInstanceID(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 
-	o.mu.RLock()
-	inst, ok := o.instances[id]
-	o.mu.RUnlock()
+	inst, ok := o.instanceSnapshot(id)
 	if !ok {
 		httpx.Error(w, 404, fmt.Errorf("instance %q not found", id))
 		return
@@ -103,20 +101,14 @@ func (o *Orchestrator) handleRestartByInstanceID(w http.ResponseWriter, r *http.
 func (o *Orchestrator) handleStartByInstanceID(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 
-	o.mu.RLock()
-	inst, ok := o.instances[id]
+	inst, ok := o.instanceSnapshot(id)
 	if !ok {
-		o.mu.RUnlock()
 		httpx.Error(w, 404, fmt.Errorf("instance %q not found", id))
 		return
 	}
 	active := instanceIsActive(inst)
-	port := inst.Port
-	profileName := inst.ProfileName
-	headless := inst.Headless
-	o.mu.RUnlock()
 
-	if inst.Attached && inst.AttachType != "bridge" {
+	if inst.Attached && (inst.AttachType != "bridge" || !active) {
 		httpx.Error(w, 409, fmt.Errorf("attached instance %q cannot be started by the orchestrator", id))
 		return
 	}
@@ -131,12 +123,8 @@ func (o *Orchestrator) handleStartByInstanceID(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	if inst.Attached {
-		httpx.Error(w, 409, fmt.Errorf("attached instance %q cannot be started by the orchestrator", id))
-		return
-	}
-
-	started, err := o.LaunchWithOptions(profileName, port, headless, LaunchOptions{
+	profileName := inst.ProfileName
+	started, err := o.LaunchWithOptions(profileName, inst.Port, inst.Headless, LaunchOptions{
 		SecurityPolicy: inst.requestedSecurityPolicy,
 	})
 	if err != nil {
@@ -331,10 +319,7 @@ func validateStartInstanceSecurityPolicy(policy *bridge.SecurityPolicy) error {
 func (o *Orchestrator) handleInstanceTabs(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 
-	o.mu.RLock()
-	inst, ok := o.instances[id]
-	o.mu.RUnlock()
-
+	inst, ok := o.instanceSnapshot(id)
 	if !ok {
 		httpx.Error(w, 404, fmt.Errorf("instance %q not found", id))
 		return

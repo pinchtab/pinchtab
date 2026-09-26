@@ -8,6 +8,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/pinchtab/pinchtab/internal/bridge"
@@ -996,4 +997,53 @@ func TestClassifyLaunchErrorLeavesConflictsToTheTypedError(t *testing.T) {
 	if got := classifyLaunchError(fmt.Errorf("something already in use")); got != http.StatusInternalServerError {
 		t.Fatalf("untyped conflict wording = %d, want 500", got)
 	}
+}
+
+func TestInstanceHandlersDecideOnALockedCopyWhileStopRuns(t *testing.T) {
+	backend, port := startLocalHTTPServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer backend.Close()
+
+	o := NewOrchestrator(t.TempDir())
+	o.client = backend.Client()
+	const id = "inst_race"
+	publish := func() {
+		o.mu.Lock()
+		o.instances[id] = &InstanceInternal{
+			Instance: bridge.Instance{ID: id, Status: "running", Port: port},
+			URL:      "http://localhost:" + port,
+		}
+		o.mu.Unlock()
+	}
+
+	stopped := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		defer close(stopped)
+		for range 30 {
+			publish()
+			_ = o.Stop(id)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-stopped:
+				return
+			default:
+			}
+			restart := httptest.NewRequest(http.MethodPost, "/instances/"+id+"/restart", nil)
+			restart.SetPathValue("id", id)
+			o.handleRestartByInstanceID(httptest.NewRecorder(), restart)
+
+			proxied := httptest.NewRequest(http.MethodGet, "/instances/"+id+"/health", nil)
+			proxied.SetPathValue("id", id)
+			o.proxyToInstance(httptest.NewRecorder(), proxied)
+		}
+	}()
+	wg.Wait()
 }
