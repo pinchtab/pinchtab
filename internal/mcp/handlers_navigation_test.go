@@ -378,6 +378,8 @@ func TestHandleGetTextForwardsSelectorAndRef(t *testing.T) {
 	}{
 		{"selector", "h1"},
 		{"ref", "e5"},
+		{"element", "e7"},
+		{"target", "#main"},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
 			srv := mockPinchTab()
@@ -394,8 +396,8 @@ func TestHandleGetTextForwardsSelectorAndRef(t *testing.T) {
 			if err := json.Unmarshal([]byte(resultText(t, r)), &resp); err != nil {
 				t.Fatalf("decode: %v", err)
 			}
-			if resp.Path != "/text" || resp.Query.Get(tc.key) != tc.value {
-				t.Fatalf("query = %v on %s, want %s=%s on /text", resp.Query, resp.Path, tc.key, tc.value)
+			if resp.Path != "/text" || resp.Query.Get("selector") != tc.value {
+				t.Fatalf("query = %v on %s, want selector=%s on /text", resp.Query, resp.Path, tc.value)
 			}
 		})
 	}
@@ -416,6 +418,31 @@ func TestHandleGetTextNamesSelectorMatchingNothing(t *testing.T) {
 	text := resultText(t, r)
 	if !strings.Contains(text, `"#missing"`) || !strings.Contains(text, "element_not_found") {
 		t.Fatalf("error should name the selector and carry the body, got %s", text)
+	}
+}
+
+func TestHandleGetTextRefusesWrongTypedSelectorAlias(t *testing.T) {
+	srv := mockPinchTab()
+	defer srv.Close()
+
+	r := callTool(t, "pinchtab_get_text", map[string]any{"ref": 5}, srv)
+	if !r.IsError || !strings.Contains(resultText(t, r), "'ref' must be a string") {
+		t.Fatalf("expected a wrong-type refusal, got %s", resultText(t, r))
+	}
+}
+
+func TestHandleGetTextLeavesOtherNotFoundToRemedy(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":"tab not found","code":"tab_not_found"}`))
+	}))
+	defer srv.Close()
+
+	r := callTool(t, "pinchtab_get_text", map[string]any{"selector": "h1", "tabId": "gone"}, srv)
+	text := resultText(t, r)
+	if !r.IsError || strings.Contains(text, "matched no element") {
+		t.Fatalf("a tab 404 must not be blamed on the selector, got %s", text)
 	}
 }
 
