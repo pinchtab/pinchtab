@@ -16,9 +16,9 @@ import (
 // @Endpoint POST /dialog
 func (h *Handlers) HandleDialog(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		TabID  string `json:"tabId"`
-		Action string `json:"action"` // "accept" or "dismiss"
-		Text   string `json:"text"`   // optional prompt text
+		TabID  string  `json:"tabId"`
+		Action string  `json:"action"`
+		Text   *string `json:"text"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodySize)).Decode(&req); err != nil {
 		httpx.Error(w, 400, fmt.Errorf("decode: %w", err))
@@ -49,7 +49,7 @@ func (h *Handlers) HandleTabDialog(w http.ResponseWriter, r *http.Request) {
 	h.withPathTabIDBody(w, r, h.HandleDialog)
 }
 
-func (h *Handlers) handleDialogAction(w http.ResponseWriter, r *http.Request, ctx context.Context, tabID string, accept bool, promptText string) {
+func (h *Handlers) handleDialogAction(w http.ResponseWriter, r *http.Request, ctx context.Context, tabID string, accept bool, promptText *string) {
 	action := "dialog.dismiss"
 	if accept {
 		action = "dialog.accept"

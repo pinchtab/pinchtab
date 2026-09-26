@@ -38,7 +38,7 @@ func TestHandlePendingDialog_NoPending_FallbackHandlesDialog(t *testing.T) {
 		return nil
 	}
 
-	result, err := HandlePendingDialog(context.Background(), "tab1", dm, true, "hello")
+	result, err := HandlePendingDialog(context.Background(), "tab1", dm, true, new("hello"))
 	if err != nil {
 		t.Fatalf("HandlePendingDialog() error = %v", err)
 	}
@@ -59,7 +59,7 @@ func TestHandlePendingDialog_NoPending_NoDialogOpen(t *testing.T) {
 		return fmt.Errorf("No dialog is showing")
 	}
 
-	_, err := HandlePendingDialog(context.Background(), "tab1", dm, true, "")
+	_, err := HandlePendingDialog(context.Background(), "tab1", dm, true, nil)
 	if err == nil {
 		t.Fatal("expected error for no open dialog")
 	}
@@ -79,7 +79,7 @@ func TestHandlePendingDialog_Pending_NoDialogOpenTreatedHandled(t *testing.T) {
 		return fmt.Errorf("No dialog is showing")
 	}
 
-	result, err := HandlePendingDialog(context.Background(), "tab1", dm, true, "")
+	result, err := HandlePendingDialog(context.Background(), "tab1", dm, true, nil)
 	if err != nil {
 		t.Fatalf("HandlePendingDialog() error = %v", err)
 	}
@@ -105,7 +105,7 @@ func TestHandlePendingDialog_Pending_ErrorRequeues(t *testing.T) {
 		return fmt.Errorf("transport broken")
 	}
 
-	_, err := HandlePendingDialog(context.Background(), "tab1", dm, false, "")
+	_, err := HandlePendingDialog(context.Background(), "tab1", dm, false, nil)
 	if err == nil {
 		t.Fatal("expected error from dialog handler")
 	}
@@ -116,5 +116,37 @@ func TestHandlePendingDialog_Pending_ErrorRequeues(t *testing.T) {
 	}
 	if pending.Type != "confirm" {
 		t.Fatalf("pending.Type = %q, want confirm", pending.Type)
+	}
+}
+
+func TestHandlePendingDialog_AcceptSubmitsTheDefaultOnlyWhenTextIsAbsent(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		promptText *string
+		want       string
+	}{
+		{name: "absent text submits the default", promptText: nil, want: "def"},
+		{name: "given text is submitted", promptText: new("Ada"), want: "Ada"},
+		{name: "empty text stays empty", promptText: new(""), want: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dm := NewDialogManager()
+			dm.SetPending("tab1", &DialogState{Type: "prompt", Message: "name?", DefaultPrompt: "def"})
+			orig := handleDialogAction
+			t.Cleanup(func() { handleDialogAction = orig })
+
+			var submitted string
+			handleDialogAction = func(ctx context.Context, accept bool, promptText string) error {
+				submitted = promptText
+				return nil
+			}
+
+			if _, err := HandlePendingDialog(context.Background(), "tab1", dm, true, tc.promptText); err != nil {
+				t.Fatalf("HandlePendingDialog() error = %v", err)
+			}
+			if submitted != tc.want {
+				t.Errorf("submitted %q, want %q", submitted, tc.want)
+			}
+		})
 	}
 }

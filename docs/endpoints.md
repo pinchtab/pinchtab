@@ -878,7 +878,7 @@ tab's rules.
 Dialog body fields:
 
 - `action`: `accept` or `dismiss`
-- `text`: optional prompt text
+- `text`: optional prompt text; when absent, accept submits the prompt's default value, and `""` submits an empty string
 - `tabId`: optional on `/dialog`
 
 Console and error routes use query parameters:
