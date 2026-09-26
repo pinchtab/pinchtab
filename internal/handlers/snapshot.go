@@ -303,6 +303,18 @@ func (h *Handlers) HandleSnapshot(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	prev := h.Bridge.GetRefCache(resolvedTabID)
+	var prevNodes []bridge.A11yNode
+	if doDiff && prev != nil {
+		prevNodes = prev.Nodes
+	}
+	var removed []bridge.A11yNode
+	if prevNodes != nil {
+		_, _, removed = bridge.DiffSnapshot(prevNodes, flat)
+	}
+	compactDiff := prevNodes != nil && format == "compact" && output != "file"
+	removedLine := snapshotRemovedLine(removed, -1)
+
 	truncated := false
 	if maxTokens > 0 {
 		// The budget has to cover the reply, not just the part of it made of nodes.
@@ -317,13 +329,11 @@ func (h *Handlers) HandleSnapshot(w http.ResponseWriter, r *http.Request) {
 		// in the header is the pre-truncation one for the same reason — it has at
 		// least as many digits as the count that will be printed.
 		nodeBudget := h.snapshotNodeBudget(format, output, title, url, len(flat), scopeInfo, scopedEmptyHint, controls.Ignored, maxTokens)
-		flat, truncated = bridge.TruncateToTokens(flat, nodeBudget, format)
-	}
-
-	prev := h.Bridge.GetRefCache(resolvedTabID)
-	var prevNodes []bridge.A11yNode
-	if doDiff && prev != nil {
-		prevNodes = prev.Nodes
+		if compactDiff {
+			flat, truncated, removedLine = fitCompactDiff(prevNodes, flat, removed, nodeBudget)
+		} else {
+			flat, truncated = bridge.TruncateToTokens(flat, nodeBudget, format)
+		}
 	}
 
 	cache := bridge.EpochRefs(prev, flat)
@@ -369,7 +379,7 @@ func (h *Handlers) HandleSnapshot(w http.ResponseWriter, r *http.Request) {
 				"count":     len(flat),
 			})
 			if doDiff && prevNodes != nil {
-				added, changed, removed := bridge.DiffSnapshot(prevNodes, flat)
+				added, changed, _ := bridge.DiffSnapshot(prevNodes, flat)
 				data["diff"] = true
 				data["added"] = added
 				data["changed"] = changed
@@ -397,7 +407,7 @@ func (h *Handlers) HandleSnapshot(w http.ResponseWriter, r *http.Request) {
 				"count":     len(flat),
 			})
 			if doDiff && prevNodes != nil {
-				added, changed, removed := bridge.DiffSnapshot(prevNodes, flat)
+				added, changed, _ := bridge.DiffSnapshot(prevNodes, flat)
 				data["diff"] = true
 				data["added"] = added
 				data["changed"] = changed
@@ -460,16 +470,15 @@ func (h *Handlers) HandleSnapshot(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if doDiff && prevNodes != nil {
-		added, changed, removed := bridge.DiffSnapshot(prevNodes, flat)
+		added, changed, _ := bridge.DiffSnapshot(prevNodes, flat)
 
-		// Compact diff format: show all nodes with [+]/[~] markers
-		if format == "compact" {
+		if compactDiff {
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			w.WriteHeader(200)
-			diffHeader := fmt.Sprintf("%s | +%d ~%d -%d",
-				snapshotCompactHeader(title, url, len(flat), scopeInfo), len(added), len(changed), len(removed))
+			diffHeader := snapshotCompactHeader(title, url, len(flat), scopeInfo) +
+				compactDiffCounts(len(added), len(changed), len(removed))
 			_, _ = w.Write([]byte(snapshotFraming(format, diffHeader, "", controls.Ignored, truncated, maxTokens)))
-			content := bridge.FormatSnapshotCompactDiff(flat, added, changed, removed)
+			content := bridge.FormatSnapshotCompactDiff(flat, added, changed) + removedLine
 			if wrapContent {
 				content = h.IDPIGuard.WrapContent(content, url)
 			}
@@ -576,6 +585,56 @@ func snapshotCompactHeader(title, url string, count int, scope *frameDisclosure)
 		parts = append(parts, marker)
 	}
 	return strings.Join(append(parts, fmt.Sprintf("%d nodes", count)), " | ")
+}
+
+func compactDiffCounts(added, changed, removed int) string {
+	return fmt.Sprintf(" | +%d ~%d -%d", added, changed, removed)
+}
+
+// snapshotRemovedLine lists removed refs within maxBytes, ending in an "…and N more"
+// tail once the next ref would not fit; a negative maxBytes lists them all.
+func snapshotRemovedLine(removed []bridge.A11yNode, maxBytes int) string {
+	if len(removed) == 0 {
+		return ""
+	}
+	moreTail := func(n int) string { return fmt.Sprintf(" …and %d more", n) }
+	var b strings.Builder
+	b.WriteString("# removed:")
+	for i, n := range removed {
+		need := b.Len() + len(" ") + len(n.Ref) + len("\n")
+		if rest := len(removed) - i - 1; rest > 0 {
+			need += len(moreTail(rest))
+		}
+		if maxBytes >= 0 && need > maxBytes {
+			b.WriteString(moreTail(len(removed) - i))
+			break
+		}
+		b.WriteByte(' ')
+		b.WriteString(n.Ref)
+	}
+	b.WriteByte('\n')
+	return b.String()
+}
+
+// fitCompactDiff fits a compact diff reply to nodeBudget. The removed line may take
+// half of it, the header counts are priced at their untruncated values, and every
+// kept node carrying a [+] or [~] marker is charged a token for it. The marker
+// charge depends on which nodes survive, so the fit repeats until the kept set
+// carries no more markers than were paid for.
+func fitCompactDiff(prev, nodes, removed []bridge.A11yNode, nodeBudget int) ([]bridge.A11yNode, bool, string) {
+	added, changed, _ := bridge.DiffSnapshot(prev, nodes)
+	removedLine := snapshotRemovedLine(removed, nodeBudget/2*4)
+	budget := nodeBudget - estimateSnapshotTokens(len(compactDiffCounts(len(added), len(changed), len(removed)))+len(removedLine))
+	markersPaid := 0
+	for {
+		kept, truncated := bridge.TruncateToTokens(nodes, max(budget-markersPaid, 0), "compact")
+		keptAdded, keptChanged, _ := bridge.DiffSnapshot(prev, kept)
+		if markers := len(keptAdded) + len(keptChanged); markers > markersPaid {
+			markersPaid = markers
+			continue
+		}
+		return kept, truncated, removedLine
+	}
 }
 
 func snapshotTextHeader(title, url string, count int, scope *frameDisclosure) string {

@@ -1,8 +1,14 @@
 package handlers
 
 import (
+	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/pinchtab/pinchtab/internal/bridge"
 	"github.com/pinchtab/pinchtab/internal/config"
@@ -149,5 +155,70 @@ func TestNodeBudgetIsNotChargedFramingTheReplyDoesNotCarry(t *testing.T) {
 	}
 	if got := h.snapshotNodeBudget("compact", "", title, url, 80, nil, "", nil, 100); got >= 100 {
 		t.Errorf("compact: node budget %d, want the framing reserved out of 100", got)
+	}
+}
+
+type diffBudgetBridge struct {
+	*mockBridge
+	title, url    string
+	current, prev []bridge.A11yNode
+}
+
+func (b *diffBudgetBridge) Snapshot(context.Context, string, string, bridge.ContentParams) (*bridge.SnapshotResult, error) {
+	return &bridge.SnapshotResult{Nodes: slices.Clone(b.current), URL: b.url, Title: b.title}, nil
+}
+
+func (b *diffBudgetBridge) GetRefCache(string) *bridge.RefCache {
+	return &bridge.RefCache{Nodes: b.prev}
+}
+
+// A compact diff adds header counts, a [+] or [~] marker per changed node and a
+// "# removed:" line to the plain compact reply; after a navigation that dropped
+// forty refs a 100-token budget came back well over 100. Removals are diffed
+// against the untruncated tree, so a node the budget cut is still on the page and
+// must not be reported as removed.
+func TestCompactDiffReplyStaysWithinMaxTokens(t *testing.T) {
+	for _, budget := range []int{100, 300, 600} {
+		t.Run(fmt.Sprint(budget), func(t *testing.T) { requireCompactDiffWithinBudget(t, budget) })
+	}
+}
+
+func requireCompactDiffWithinBudget(t *testing.T, budget int) {
+	footer := bridge.A11yNode{Ref: "e999", Role: "generic", Name: "Footer sitemap", NodeID: 999, Hidden: true}
+	stub := &diffBudgetBridge{
+		mockBridge: &mockBridge{},
+		title:      "Enterprise Platform Pricing, Plans and Frequently Asked Questions",
+		url:        "https://example.com/a-fairly-long-marketing-path/with-nested-segments/",
+		current:    append(framingProbeNodes(80), footer),
+		prev:       []bridge.A11yNode{footer},
+	}
+	for i := range 40 {
+		stub.prev = append(stub.prev, bridge.A11yNode{Ref: fmt.Sprintf("e%d", 500+i), Role: "link", Name: fmt.Sprintf("Old item %d", i), NodeID: int64(500 + i)})
+	}
+	h := New(stub, &config.RuntimeConfig{
+		ActionTimeout:     5 * time.Second,
+		DefaultBrowser:    config.BrowserGhostChrome,
+		BrowsersAvailable: []string{config.BrowserGhostChrome},
+		StateDir:          t.TempDir(),
+	}, nil, nil, nil)
+
+	w := httptest.NewRecorder()
+	h.HandleSnapshot(w, httptest.NewRequest("GET", fmt.Sprintf("/snapshot?tabId=tab1&format=compact&diff=true&maxTokens=%d", budget), nil))
+	body := w.Body.String()
+	if w.Code != http.StatusOK || !strings.Contains(body, "# removed:") {
+		t.Fatalf("status %d, no compact diff reply:\n%s", w.Code, body)
+	}
+
+	if total := estimateSnapshotTokens(len(body)); total > budget {
+		t.Errorf("compact diff reply is ~%d tokens against a budget of %d:\n%s", total, budget, body)
+	}
+	if strings.Contains(body, footer.Name) {
+		t.Fatalf("footer survived the budget; the fixture no longer exercises a budget-cut node:\n%s", body)
+	}
+	if strings.Contains(body, footer.Ref) {
+		t.Errorf("budget-cut node %s listed as removed:\n%s", footer.Ref, body)
+	}
+	if budget == 100 && !strings.Contains(body, "more\n") {
+		t.Errorf("removed line lists every ref; forty refs do not fit half of a %d-token budget:\n%s", budget, body)
 	}
 }

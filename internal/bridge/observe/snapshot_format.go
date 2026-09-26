@@ -112,9 +112,9 @@ func FormatSnapshotCompact(nodes []A11yNode) string {
 }
 
 // FormatSnapshotCompactDiff outputs all current nodes in compact format with
-// change markers: [+] for added, [~] for changed. Removed refs are listed at
-// the end as [- ref]. This gives agents the full valid ref set plus change info.
-func FormatSnapshotCompactDiff(nodes []A11yNode, added, changed, removed []A11yNode) string {
+// change markers: [+] for added, [~] for changed. This gives agents the full
+// valid ref set plus change info.
+func FormatSnapshotCompactDiff(nodes []A11yNode, added, changed []A11yNode) string {
 	addedRefs := make(map[string]bool, len(added))
 	for _, n := range added {
 		addedRefs[n.Ref] = true
@@ -124,8 +124,7 @@ func FormatSnapshotCompactDiff(nodes []A11yNode, added, changed, removed []A11yN
 		changedRefs[n.Ref] = true
 	}
 
-	var b strings.Builder
-	b.WriteString(formatNodes(nodes, compactNodeStyle, func(n A11yNode) string {
+	return formatNodes(nodes, compactNodeStyle, func(n A11yNode) string {
 		switch {
 		case addedRefs[n.Ref]:
 			return " [+]"
@@ -134,18 +133,7 @@ func FormatSnapshotCompactDiff(nodes []A11yNode, added, changed, removed []A11yN
 		default:
 			return ""
 		}
-	}))
-
-	if len(removed) > 0 {
-		b.WriteString("# removed:")
-		for _, n := range removed {
-			b.WriteByte(' ')
-			b.WriteString(n.Ref)
-		}
-		b.WriteByte('\n')
-	}
-
-	return b.String()
+	})
 }
 
 // estimateTokens is the one place bytes become tokens. Four bytes per token is the

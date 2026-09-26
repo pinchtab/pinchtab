@@ -106,8 +106,8 @@ func FormatSnapshotCompact(nodes []A11yNode) string {
 	return bridgeobserve.FormatSnapshotCompact(nodes)
 }
 
-func FormatSnapshotCompactDiff(nodes, added, changed, removed []A11yNode) string {
-	return bridgeobserve.FormatSnapshotCompactDiff(nodes, added, changed, removed)
+func FormatSnapshotCompactDiff(nodes, added, changed []A11yNode) string {
+	return bridgeobserve.FormatSnapshotCompactDiff(nodes, added, changed)
 }
 
 func TruncateToTokens(nodes []A11yNode, maxTokens int, format string) ([]A11yNode, bool) {
