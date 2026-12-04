@@ -217,6 +217,7 @@ func (o *Orchestrator) AttachWithOptions(name, cdpURL string, opts AttachOptions
 	}
 	if err := waitForChildBridgeHealthyFunc(o, internal, healthTimeout); err != nil {
 		tail := tailChildLog(logBuf, 20)
+		tail = strings.ReplaceAll(tail, cdpURL, internalurls.RedactForLog(cdpURL))
 		slog.Warn("CDP attach bridge did not become healthy in time; tearing down child bridge", "id", instanceID, "err", err, "childLogTail", tail)
 		if stopErr := o.Stop(instanceID); stopErr != nil {
 			slog.Warn("failed to tear down unhealthy CDP attach bridge", "id", instanceID, "err", stopErr)

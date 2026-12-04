@@ -98,7 +98,12 @@ func (o *Orchestrator) emitEvent(eventType string, inst *bridge.Instance) {
 	handlers := make([]EventHandler, len(o.eventHandlers))
 	copy(handlers, o.eventHandlers)
 	o.mu.RUnlock()
-	evt := InstanceEvent{Type: eventType, Instance: inst}
+	publicInst := inst
+	if inst != nil {
+		sanitized := redactInstanceCredentials(*inst)
+		publicInst = &sanitized
+	}
+	evt := InstanceEvent{Type: eventType, Instance: publicInst}
 	for _, handler := range handlers {
 		handler(evt)
 	}

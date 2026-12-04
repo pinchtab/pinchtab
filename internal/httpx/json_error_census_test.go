@@ -73,7 +73,7 @@ func TestNoHandWrittenJSONErrorEscapesTheReasonRecorder(t *testing.T) {
 // directions: an entry matching nothing fails too, so a moved site loses its licence
 // instead of keeping it silently.
 var variableStatusExemptions = map[string]string{
-	"internal/orchestrator/handlers_instances.go | httpx.JSON(w, status, inst)": "auditAndRespondAttach is a success responder — both call sites pass 200 or 201, and an attach that fails is written by httpx.Error long before it is reached",
+	"internal/orchestrator/handlers_instances.go | httpx.JSON(w, status, &publicInst)": "auditAndRespondAttach is a success responder — both call sites pass 200 or 201, and an attach that fails is written by httpx.Error long before it is reached",
 }
 
 // statusOf resolves the literal or net/http constant a call answers with. An unrecognised

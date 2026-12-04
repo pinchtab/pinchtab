@@ -66,6 +66,7 @@ provider defaults to `chrome`; use `cloak` for a CloakBrowser endpoint
 Accepted `cdpUrl` shapes:
 
 - browser-level WebSocket URL: `ws://host:port/devtools/browser/<id>`
+- provider-issued browser-level WebSocket URL with a custom path, such as `wss://provider.example/connect/<id>?token=...`
 - HTTP DevTools origin: `http://host:port` (resolved through `/json/version`)
 - HTTP `/json/version` URL
 
@@ -172,6 +173,25 @@ Notes:
 - the server validates the URL against `security.attach.allowHosts` and `security.attach.allowSchemes` (a rejected URL answers `403`)
 - `port` and `url` belong to the child bridge PinchTab spawned from the instance port range, not to Chrome
 
+### Attach a hosted persistent browser
+
+Some hosted providers issue a browser-level `wss://` link with a custom path and a credential in the query string. Add the provider host to `security.attach.allowHosts` and keep `wss` in `security.attach.allowSchemes`.
+
+For example, create a browser and CDP link with Cloudbrowser:
+
+```bash
+export CLOUDBROWSER_BROWSER_ID="$(cloudbrowser create -name pinchtab -output json | jq -r .browserId)"
+export CLOUDBROWSER_CDP_URL="$(cloudbrowser links create "$CLOUDBROWSER_BROWSER_ID" -audience cdp -permission control -output url)"
+
+curl -X POST http://localhost:9867/instances/attach \
+  -H "Authorization: Bearer $(pinchtab config token --stdout)" \
+  -H "Content-Type: application/json" \
+  -d "$(jq -nc --arg cdpUrl "$CLOUDBROWSER_CDP_URL" \
+    '{name:"cloudbrowser",cdpUrl:$cdpUrl,browser:"chrome"}')"
+```
+
+The browser remains owned by Cloudbrowser. Stopping the attached PinchTab instance stops only its bridge. Pause, resume, and delete the browser with the provider. See the [Cloudbrowser connection guide](https://cloudbrowser.tv/docs/connections).
+
 ---
 
 ## Step 5: confirm it is registered
@@ -186,7 +206,7 @@ An attached instance appears in the normal instance list with:
 
 - `attached: true`
 - `attachType: "cdp-bridge"`
-- `cdpUrl: ...`
+- `cdpUrl: ...` without query-string credentials
 - `status: "running"`
 
 ---

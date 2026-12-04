@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"github.com/chromedp/cdproto/target"
+	"github.com/chromedp/chromedp"
 	bridgeruntime "github.com/pinchtab/pinchtab/internal/bridge/runtime"
 	"github.com/pinchtab/pinchtab/internal/config"
 	internalurls "github.com/pinchtab/pinchtab/internal/urls"
@@ -42,6 +43,17 @@ func (b *Bridge) ensureRemoteCDPLocked(cfg *config.RuntimeConfig) error {
 }
 
 func (b *Bridge) ensureAtLeastOnePageTarget(browserCtx context.Context) error {
+	// chromedp allocates the remote browser and attaches its first page
+	// target lazily on the first Run. Browser-level helpers otherwise see a
+	// context with an allocator but no Browser executor.
+	if chromedp.FromContext(browserCtx).Target == nil {
+		if err := chromedp.Run(browserCtx, chromedp.ActionFunc(func(context.Context) error {
+			return nil
+		})); err != nil {
+			return fmt.Errorf("initialize remote browser context: %w", err)
+		}
+	}
+
 	// Target.getTargets is browser-level; issuing it on browserCtx's own CDP
 	// session ties it to whichever tab chromedp adopted from the remote browser.
 	execCtx, err := browserExecutorContext(browserCtx)

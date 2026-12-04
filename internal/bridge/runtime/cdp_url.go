@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	internalurls "github.com/pinchtab/pinchtab/internal/urls"
 )
 
 const cdpVersionBodyLimit = 64 * 1024
@@ -48,8 +50,10 @@ func NormalizeCDPURLWithAllowedHosts(raw string, allowedHosts []string) (string,
 	return NormalizeCDPURLWithAllowlist(raw, allowedHosts, defaultCDPAllowSchemes)
 }
 
-// NormalizeCDPURLWithAllowlist resolves and pins the endpoint host while
-// enforcing the caller's attach host and input-scheme allowlists.
+// NormalizeCDPURLWithAllowlist validates the endpoint host while enforcing the
+// caller's attach host and input-scheme allowlists. Plain WS URLs are pinned to
+// the resolved IP; WSS URLs retain the hostname so TLS SNI and certificate
+// verification still work.
 func NormalizeCDPURLWithAllowlist(raw string, allowedHosts, allowedSchemes []string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -76,12 +80,18 @@ func NormalizeCDPURLWithAllowlist(raw string, allowedHosts, allowedSchemes []str
 		if strings.Contains(parsed.Path, "/devtools/page/") {
 			return "", fmt.Errorf("page-level CDP URLs are not supported; use a browser-level URL (ws://host:port/devtools/browser/<id>)")
 		}
-		if !strings.Contains(parsed.Path, "/devtools/browser/") {
-			return "", fmt.Errorf("expected browser-level CDP path (/devtools/browser/<id>) in %q", trimmed)
+		if parsed.Path == "" || parsed.Path == "/" {
+			return "", fmt.Errorf("expected a browser-level WebSocket path in %q", internalurls.RedactForLog(trimmed))
 		}
 		pinned, err := validateAndResolveCDPHost(parsed, allowedHosts)
 		if err != nil {
 			return "", err
+		}
+		// A WSS connection must retain the allowlisted hostname for TLS SNI
+		// and certificate verification. Replacing it with the resolved IP
+		// makes even a valid public certificate fail the handshake.
+		if scheme == "wss" {
+			return parsed.String(), nil
 		}
 		parsed.Host = urlHostForAddr(pinned, parsed.Port())
 		return parsed.String(), nil
@@ -138,8 +148,19 @@ func probeCDPVersionParsed(ctx context.Context, parsed *url.URL, allowedHosts, a
 		if strings.Contains(parsed.Path, "/devtools/page/") {
 			return CDPVersionProbe{}, netip.Addr{}, fmt.Errorf("page-level CDP URLs are not supported; use a browser-level URL (ws://host:port/devtools/browser/<id>)")
 		}
+		if parsed.Path == "" || parsed.Path == "/" {
+			return CDPVersionProbe{}, netip.Addr{}, fmt.Errorf("expected a browser-level WebSocket path in %q", internalurls.RedactForLog(parsed.String()))
+		}
 		if !strings.Contains(parsed.Path, "/devtools/browser/") {
-			return CDPVersionProbe{}, netip.Addr{}, fmt.Errorf("expected browser-level CDP path (/devtools/browser/<id>) in %q", parsed.String())
+			pinned, err := validateAndResolveCDPHostWithContext(ctx, parsed, allowedHosts)
+			if err != nil {
+				return CDPVersionProbe{}, netip.Addr{}, err
+			}
+			pinnedURL := *parsed
+			if scheme == "ws" {
+				pinnedURL.Host = urlHostForAddr(pinned, parsed.Port())
+			}
+			return CDPVersionProbe{WebSocketDebuggerURL: pinnedURL.String()}, pinned, nil
 		}
 		httpScheme = "http"
 		if strings.ToLower(parsed.Scheme) == "wss" {
