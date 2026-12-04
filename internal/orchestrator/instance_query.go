@@ -13,6 +13,7 @@ import (
 	"github.com/pinchtab/pinchtab/internal/api/types"
 	"github.com/pinchtab/pinchtab/internal/bridge"
 	"github.com/pinchtab/pinchtab/internal/config"
+	internalurls "github.com/pinchtab/pinchtab/internal/urls"
 )
 
 // effectiveInstanceStatus reconciles a stored instance Status with whether the
@@ -50,11 +51,19 @@ func (o *Orchestrator) instanceViewLocked(inst *InstanceInternal) bridge.Instanc
 	view := inst.Instance
 	view.Status = effectiveInstanceStatus(view.Status, instanceIsActive(inst))
 	view.Responsiveness = bridge.NormalizeResponsiveness(view.Responsiveness)
+	view = redactInstanceCredentials(view)
 	if crashes, ok := o.crashes[inst.ID]; ok && crashes.Total > 0 {
 		summary := crashes
 		view.Crashes = &summary
 	}
 	return view
+}
+
+func redactInstanceCredentials(inst bridge.Instance) bridge.Instance {
+	if inst.CdpURL != "" {
+		inst.CdpURL = internalurls.RedactForLog(inst.CdpURL)
+	}
+	return inst
 }
 
 func (o *Orchestrator) DefaultInstance() (bridge.Instance, bool) {

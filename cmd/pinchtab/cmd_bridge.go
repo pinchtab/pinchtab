@@ -7,6 +7,7 @@ import (
 
 	"github.com/pinchtab/pinchtab/internal/config"
 	"github.com/pinchtab/pinchtab/internal/server"
+	internalurls "github.com/pinchtab/pinchtab/internal/urls"
 	"github.com/spf13/cobra"
 )
 
@@ -73,31 +74,35 @@ Examples:
 
 func validateBridgeCDPURL(raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
+	displayURL := internalurls.RedactForLog(trimmed)
+	if displayURL == "" {
+		displayURL = "<invalid URL>"
+	}
 	parsed, err := url.Parse(trimmed)
 	if err != nil {
-		return "", fmt.Errorf("invalid --cdp-attach %q: %w", raw, err)
+		return "", fmt.Errorf("invalid --cdp-attach %q: %w", displayURL, err)
 	}
 	if parsed.Scheme == "" {
-		return "", fmt.Errorf("invalid --cdp-attach %q: missing scheme", raw)
+		return "", fmt.Errorf("invalid --cdp-attach %q: missing scheme", displayURL)
 	}
 	if parsed.Host == "" {
-		return "", fmt.Errorf("invalid --cdp-attach %q: missing host", raw)
+		return "", fmt.Errorf("invalid --cdp-attach %q: missing host", displayURL)
 	}
 
 	switch strings.ToLower(parsed.Scheme) {
 	case "ws", "wss":
 		if strings.Contains(parsed.Path, "/devtools/page/") {
-			return "", fmt.Errorf("invalid --cdp-attach %q: page-level CDP URLs are not supported; use a browser-level URL", raw)
+			return "", fmt.Errorf("invalid --cdp-attach %q: page-level CDP URLs are not supported; use a browser-level URL", displayURL)
 		}
-		if !strings.Contains(parsed.Path, "/devtools/browser/") {
-			return "", fmt.Errorf("invalid --cdp-attach %q: expected browser-level path /devtools/browser/<id>", raw)
+		if parsed.Path == "" || parsed.Path == "/" {
+			return "", fmt.Errorf("invalid --cdp-attach %q: expected a browser-level WebSocket path", displayURL)
 		}
 	case "http", "https":
 		if parsed.Path != "" && parsed.Path != "/" && !strings.HasSuffix(parsed.Path, "/json/version") {
-			return "", fmt.Errorf("invalid --cdp-attach %q: HTTP URL must be the DevTools origin or /json/version", raw)
+			return "", fmt.Errorf("invalid --cdp-attach %q: HTTP URL must be the DevTools origin or /json/version", displayURL)
 		}
 	default:
-		return "", fmt.Errorf("invalid --cdp-attach %q: expected ws, wss, http, or https", raw)
+		return "", fmt.Errorf("invalid --cdp-attach %q: expected ws, wss, http, or https", displayURL)
 	}
 	return trimmed, nil
 }

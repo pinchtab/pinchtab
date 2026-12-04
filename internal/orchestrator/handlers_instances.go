@@ -484,7 +484,8 @@ func defaultAttachName(name, prefix string) string {
 // auditAndRespondAttach audit-logs the attach and writes the instance JSON.
 func auditAndRespondAttach(w http.ResponseWriter, r *http.Request, inst *bridge.Instance, status int, auditAction, attachType string) {
 	authn.AuditLog(r, auditAction, "instanceId", inst.ID, "instanceName", inst.ProfileName, "attachType", attachType)
-	httpx.JSON(w, status, inst)
+	publicInst := redactInstanceCredentials(*inst)
+	httpx.JSON(w, status, &publicInst)
 }
 
 // The baseURL MUST have been validated by validateAttachURL before calling this.

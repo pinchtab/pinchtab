@@ -82,9 +82,85 @@ func TestNormalizeCDPURL_RejectsDisallowedAttachScheme(t *testing.T) {
 	}
 }
 
-func TestNormalizeCDPURL_RejectsWsWithoutBrowserPath(t *testing.T) {
-	if _, err := NormalizeCDPURL("ws://127.0.0.1:9222/something/else"); err == nil {
-		t.Fatalf("expected error for missing /devtools/browser/")
+func TestNormalizeCDPURL_AllowsHostedBrowserPath(t *testing.T) {
+	in := "ws://127.0.0.1:9222/connect/browser-id?token=secret"
+	got, err := NormalizeCDPURL(in)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got != in {
+		t.Fatalf("got %q, want %q", got, in)
+	}
+}
+
+func TestNormalizeCDPURL_PreservesSecureHostnameForTLS(t *testing.T) {
+	stubCDPResolver(t, func(_ context.Context, _, host string) ([]net.IP, error) {
+		if host == "browsers.example" {
+			return []net.IP{net.ParseIP("192.0.2.10")}, nil
+		}
+		return nil, fmt.Errorf("unexpected host %q", host)
+	})
+
+	in := "wss://browsers.example/connect/browser-id?token=secret"
+	got, err := NormalizeCDPURLWithAllowlist(in, []string{"browsers.example"}, []string{"wss"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got != in {
+		t.Fatalf("got %q, want original TLS hostname %q", got, in)
+	}
+}
+
+func TestRedactCDPErrorHidesQueryToken(t *testing.T) {
+	cdpURL := "wss://browsers.example/connect/browser-id?token=secret"
+	err := fmt.Errorf("could not dial %q: TLS handshake failed", cdpURL)
+	got := redactCDPError(err, cdpURL)
+	if strings.Contains(got, "secret") || strings.Contains(got, "token=") {
+		t.Fatalf("redacted error still contains credentials: %q", got)
+	}
+	if !strings.Contains(got, cdpURL[:strings.Index(cdpURL, "?")]) {
+		t.Fatalf("redacted error lost the endpoint path: %q", got)
+	}
+}
+
+func TestNormalizeCDPURL_RejectsBareWebSocketRoot(t *testing.T) {
+	if _, err := NormalizeCDPURL("ws://127.0.0.1:9222"); err == nil {
+		t.Fatalf("expected error for a bare WebSocket root")
+	}
+}
+
+func TestProbeCDPVersionAllowsHostedBrowserPathWithoutHTTPDiscovery(t *testing.T) {
+	in := "ws://127.0.0.1:9222/connect/browser-id?token=secret"
+	got, err := ProbeCDPVersion(context.Background(), in, nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got.VersionURL != "" {
+		t.Fatalf("VersionURL = %q, want no HTTP discovery URL", got.VersionURL)
+	}
+	if got.WebSocketDebuggerURL != in {
+		t.Fatalf("WebSocketDebuggerURL = %q, want %q", got.WebSocketDebuggerURL, in)
+	}
+}
+
+func TestProbeCDPVersionPreservesSecureHostedPathForTLS(t *testing.T) {
+	stubCDPResolver(t, func(_ context.Context, _, host string) ([]net.IP, error) {
+		if host == "browsers.example" {
+			return []net.IP{net.ParseIP("192.0.2.10")}, nil
+		}
+		return nil, fmt.Errorf("unexpected host %q", host)
+	})
+
+	in := "wss://browsers.example/connect/browser-id?token=secret"
+	got, err := ProbeCDPVersion(context.Background(), in, []string{"browsers.example"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got.VersionURL != "" {
+		t.Fatalf("VersionURL = %q, want no HTTP discovery URL", got.VersionURL)
+	}
+	if got.WebSocketDebuggerURL != in {
+		t.Fatalf("WebSocketDebuggerURL = %q, want original TLS hostname %q", got.WebSocketDebuggerURL, in)
 	}
 }
 

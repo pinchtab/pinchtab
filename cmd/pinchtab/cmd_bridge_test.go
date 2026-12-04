@@ -21,6 +21,7 @@ func TestValidateBridgeCDPURL(t *testing.T) {
 		wantErr bool
 	}{
 		{name: "browser websocket", raw: "ws://127.0.0.1:9222/devtools/browser/abc"},
+		{name: "hosted browser websocket", raw: "wss://browser.example.test/connect/abc?token=secret"},
 		{name: "http origin", raw: "http://127.0.0.1:9222"},
 		{name: "json version", raw: "https://cdp.example/json/version"},
 		{name: "page websocket rejected", raw: "ws://127.0.0.1:9222/devtools/page/abc", wantErr: true},
@@ -40,6 +41,16 @@ func TestValidateBridgeCDPURL(t *testing.T) {
 				t.Fatalf("unexpected error: %v", err)
 			}
 		})
+	}
+}
+
+func TestValidateBridgeCDPURLErrorsRedactCredentials(t *testing.T) {
+	_, err := validateBridgeCDPURL("wss://browser.example.test/devtools/page/abc?token=secret")
+	if err == nil {
+		t.Fatal("expected page-level URL error")
+	}
+	if strings.Contains(err.Error(), "secret") {
+		t.Fatalf("validation error exposed the credential: %v", err)
 	}
 }
 

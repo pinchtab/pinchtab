@@ -241,7 +241,7 @@ What this does:
 - registers the instance with `attached=true`, `attachType="cdp-bridge"`,
   and the routable `url` set to the **HTTP bridge URL** (not the raw `ws://`
   CDP URL)
-- preserves the original `cdpUrl` as metadata in the API response
+- returns the original `cdpUrl` as metadata with query-string credentials removed
 - routes `/tabs`, `/snapshot`, `/action`, `/screenshot`, etc. through the
   child bridge
 

@@ -554,6 +554,27 @@ func TestOrchestrator_Attach_PreservesCdpURLMetadata(t *testing.T) {
 	}
 }
 
+func TestOrchestrator_ListRedactsCdpURLCredentials(t *testing.T) {
+	stubAttachBridgeHealthy(t)
+	runner := &mockRunner{portAvail: true, newCmd: newBlockingMockCmdFactory(t)}
+	o := NewOrchestratorWithRunner(t.TempDir(), runner)
+	allowAttachForTest(o, []string{"wss"}, []string{"browsers.example"})
+	o.attachHealthCheckTimeout = 30 * time.Millisecond
+
+	cdpURL := "wss://browsers.example/connect/browser-id?token=secret"
+	if _, err := o.Attach("cloudbrowser", cdpURL); err != nil {
+		t.Fatalf("Attach failed: %v", err)
+	}
+
+	list := o.List()
+	if len(list) != 1 {
+		t.Fatalf("expected 1 instance in list, got %d", len(list))
+	}
+	if got := list[0].CdpURL; got != "wss://browsers.example/connect/browser-id" {
+		t.Fatalf("CdpURL = %q, want credential-free endpoint", got)
+	}
+}
+
 func TestOrchestrator_Attach_DuplicateName(t *testing.T) {
 	stubAttachBridgeHealthy(t)
 	old := processAliveFunc

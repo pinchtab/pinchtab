@@ -23,7 +23,7 @@ func newRemoteCDPContexts(ctx context.Context, normalizedURL string) (
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	allocCtx, allocCancel = chromedp.NewRemoteAllocator(ctx, normalizedURL)
+	allocCtx, allocCancel = chromedp.NewRemoteAllocator(ctx, normalizedURL, chromedp.NoModifyURL)
 	browserCtx, browserCancel = chromedp.NewContext(allocCtx)
 	return
 }
