@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/pinchtab/pinchtab/internal/activity"
+	"github.com/pinchtab/pinchtab/internal/bridge"
 	"github.com/pinchtab/pinchtab/internal/httpx"
 )
 
@@ -72,7 +73,15 @@ func (h *Handlers) setGeolocation(w http.ResponseWriter, r *http.Request, req ge
 	tCtx, tCancel := context.WithTimeout(ctx, 5*time.Second)
 	defer tCancel()
 
-	if err := h.Bridge.SetGeolocation(tCtx, req.Latitude, req.Longitude, req.Accuracy); err != nil {
+	var err error
+	if req.TabID == "" {
+		err = h.Bridge.SetInstanceEmulation(tCtx, bridge.InstanceEmulation{Geolocation: &bridge.Geolocation{
+			Latitude: req.Latitude, Longitude: req.Longitude, Accuracy: req.Accuracy,
+		}})
+	} else {
+		err = h.Bridge.SetGeolocation(tCtx, req.Latitude, req.Longitude, req.Accuracy)
+	}
+	if err != nil {
 		httpx.Error(w, 500, fmt.Errorf("CDP geolocation override: %w", err))
 		return
 	}

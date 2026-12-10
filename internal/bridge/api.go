@@ -110,6 +110,9 @@ type BridgeAPI interface {
 	SetViewport(ctx context.Context, params ViewportParams) error
 	SetGeolocation(ctx context.Context, lat, lng, accuracy float64) error
 	SetEmulatedMedia(ctx context.Context, feature, value string) error
+	// SetInstanceEmulation applies emulation requested without a tab to the
+	// tab in ctx and to every tab the instance opens afterwards.
+	SetInstanceEmulation(ctx context.Context, change InstanceEmulation) error
 
 	SetNetworkConditions(ctx context.Context, params NetworkConditions) error
 	SetExtraHTTPHeaders(ctx context.Context, headers map[string]string) error

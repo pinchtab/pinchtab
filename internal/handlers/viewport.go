@@ -64,12 +64,19 @@ func (h *Handlers) setViewport(w http.ResponseWriter, r *http.Request, req viewp
 	tCtx, tCancel := context.WithTimeout(ctx, 5*time.Second)
 	defer tCancel()
 
-	if err := h.Bridge.SetViewport(tCtx, bridge.ViewportParams{
+	params := bridge.ViewportParams{
 		Width:             int64(req.Width),
 		Height:            int64(req.Height),
 		DeviceScaleFactor: req.DeviceScaleFactor,
 		Mobile:            req.Mobile,
-	}); err != nil {
+	}
+	var err error
+	if req.TabID == "" {
+		err = h.Bridge.SetInstanceEmulation(tCtx, bridge.InstanceEmulation{Viewport: &params})
+	} else {
+		err = h.Bridge.SetViewport(tCtx, params)
+	}
+	if err != nil {
 		httpx.Error(w, 500, fmt.Errorf("CDP viewport override: %w", err))
 		return
 	}

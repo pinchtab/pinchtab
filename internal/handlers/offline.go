@@ -63,12 +63,19 @@ func (h *Handlers) setOffline(w http.ResponseWriter, r *http.Request, req offlin
 	tCtx, tCancel := context.WithTimeout(ctx, 5*time.Second)
 	defer tCancel()
 
-	if err := h.Bridge.SetNetworkConditions(tCtx, bridge.NetworkConditions{
+	conditions := bridge.NetworkConditions{
 		Offline:            req.Offline,
 		Latency:            req.Latency,
 		DownloadThroughput: req.DownloadThroughput,
 		UploadThroughput:   req.UploadThroughput,
-	}); err != nil {
+	}
+	var err error
+	if req.TabID == "" {
+		err = h.Bridge.SetInstanceEmulation(tCtx, bridge.InstanceEmulation{Network: &conditions})
+	} else {
+		err = h.Bridge.SetNetworkConditions(tCtx, conditions)
+	}
+	if err != nil {
 		httpx.Error(w, 500, fmt.Errorf("CDP network offline emulation: %w", err))
 		return
 	}

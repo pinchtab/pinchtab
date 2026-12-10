@@ -160,6 +160,9 @@ func (b *Bridge) tabSetup(ctx context.Context, tabID string) error {
 			slog.Warn("no-animations injection failed", "err", err)
 		}
 	}
+	if err := b.applyInstanceEmulation(ctx); err != nil {
+		return fmt.Errorf("instance emulation: %w", err)
+	}
 
 	// Anti-CDP detection: in full stealth, disable Runtime event dispatching after
 	// setup. chromedp enables Runtime during target init; detectors (DataDome's
