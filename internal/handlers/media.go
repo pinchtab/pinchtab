@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/pinchtab/pinchtab/internal/activity"
+	"github.com/pinchtab/pinchtab/internal/bridge"
 	"github.com/pinchtab/pinchtab/internal/httpx"
 )
 
@@ -61,7 +62,13 @@ func (h *Handlers) setMedia(w http.ResponseWriter, r *http.Request, req mediaReq
 	tCtx, tCancel := context.WithTimeout(ctx, 5*time.Second)
 	defer tCancel()
 
-	if err := h.Bridge.SetEmulatedMedia(tCtx, req.Feature, req.Value); err != nil {
+	var err error
+	if req.TabID == "" {
+		err = h.Bridge.SetInstanceEmulation(tCtx, bridge.InstanceEmulation{Media: map[string]string{req.Feature: req.Value}})
+	} else {
+		err = h.Bridge.SetEmulatedMedia(tCtx, req.Feature, req.Value)
+	}
+	if err != nil {
 		httpx.Error(w, 500, fmt.Errorf("CDP set emulated media: %w", err))
 		return
 	}

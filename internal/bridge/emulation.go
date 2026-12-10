@@ -27,9 +27,5 @@ func (b *Bridge) SetGeolocation(ctx context.Context, lat, lng, accuracy float64)
 }
 
 func (b *Bridge) SetEmulatedMedia(ctx context.Context, feature, value string) error {
-	return chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
-		return emulation.SetEmulatedMedia().
-			WithFeatures([]*emulation.MediaFeature{{Name: feature, Value: value}}).
-			Do(ctx)
-	}))
+	return b.setMediaFeatures(ctx, map[string]string{feature: value})
 }

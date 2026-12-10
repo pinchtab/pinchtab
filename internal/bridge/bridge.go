@@ -48,6 +48,11 @@ type Bridge struct {
 	tabRemovedHooksMu       sync.Mutex
 	externalTabRemovedHooks []func(string)
 
+	// instanceEmulation is emulation set without naming a tab; tabSetup
+	// replays it onto every new tab (instance_emulation.go).
+	instanceEmulationMu sync.Mutex
+	instanceEmulation   InstanceEmulation
+
 	fingerprintMu        sync.RWMutex
 	fingerprintOverlays  map[string]bool
 	workerStealthTargets sync.Map

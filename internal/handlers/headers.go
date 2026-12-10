@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/pinchtab/pinchtab/internal/activity"
+	"github.com/pinchtab/pinchtab/internal/bridge"
 	"github.com/pinchtab/pinchtab/internal/httpx"
 )
 
@@ -56,7 +57,13 @@ func (h *Handlers) setHeaders(w http.ResponseWriter, r *http.Request, req header
 	tCtx, tCancel := context.WithTimeout(ctx, 5*time.Second)
 	defer tCancel()
 
-	if err := h.Bridge.SetExtraHTTPHeaders(tCtx, req.Headers); err != nil {
+	var err error
+	if req.TabID == "" {
+		err = h.Bridge.SetInstanceEmulation(tCtx, bridge.InstanceEmulation{Headers: req.Headers})
+	} else {
+		err = h.Bridge.SetExtraHTTPHeaders(tCtx, req.Headers)
+	}
+	if err != nil {
 		httpx.Error(w, 500, fmt.Errorf("CDP set extra HTTP headers: %w", err))
 		return
 	}

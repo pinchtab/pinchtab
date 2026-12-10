@@ -42,6 +42,7 @@ type mockBridge struct {
 	closedTabs        []string
 	runningBrowser    string
 	createTabFn       func(string) (string, context.Context, context.CancelFunc, error)
+	instanceEmulation []bridge.InstanceEmulation
 
 	staticFirstNavigate bool
 	staticEscalate      *bridge.StaticEscalateError
@@ -282,6 +283,11 @@ func (m *mockBridge) SetNetworkConditions(ctx context.Context, params bridge.Net
 }
 
 func (m *mockBridge) SetExtraHTTPHeaders(ctx context.Context, headers map[string]string) error {
+	return nil
+}
+
+func (m *mockBridge) SetInstanceEmulation(ctx context.Context, change bridge.InstanceEmulation) error {
+	m.instanceEmulation = append(m.instanceEmulation, change)
 	return nil
 }
 

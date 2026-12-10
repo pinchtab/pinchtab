@@ -585,6 +585,10 @@ func (m *MockBridge) SetExtraHTTPHeaders(ctx context.Context, headers map[string
 	return nil
 }
 
+func (m *MockBridge) SetInstanceEmulation(ctx context.Context, change bridge.InstanceEmulation) error {
+	return nil
+}
+
 func (m *MockBridge) GetCookies(ctx context.Context, urls []string) ([]bridge.CookieData, error) {
 	return nil, nil
 }
