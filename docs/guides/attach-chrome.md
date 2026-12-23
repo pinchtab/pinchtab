@@ -225,6 +225,38 @@ Use attach when:
 
 ---
 
+## Roar (CEF browser)
+
+Roar is a CEF browser for macOS. Its debugging endpoint is always on at
+`127.0.0.1:9222` and never writes `DevToolsActivePort`. Every launch records
+the browser websocket URL in the newest `*.cdp.json` under
+`~/Library/Application Support/Roar/agent-mcp/` (the `wsEndpoint` field, and
+the browser id changes with every launch). Use that value as the attach URL:
+
+```bash
+pinchtab bridge --cdp-attach ws://127.0.0.1:9222/devtools/browser/<id>
+```
+
+What works and what does not, verified live on 2026-12-23:
+
+- The URL shape is accepted: browser-level `ws://` attach is the documented
+  form of `--cdp-attach`, and the bridge normalizes it to an origin for the
+  connectivity check.
+- The connectivity check fetches `http://127.0.0.1:9222/json/version` with no
+  headers, and Roar answers `403 Roar CDP token required`, so the attach stops
+  there with: `remote CDP connectivity check failed: fetch
+  http://127.0.0.1:9222/json/version: HTTP 403`.
+- The websocket handshake has the same gap: the bridge dials with
+  `chromedp.NewRemoteAllocator` and sends no headers
+  (`internal/bridge/runtime/init_remote.go`).
+
+Two ways to close the gap: send the `X-Roar-Token` header (the token sits in
+the same `*.cdp.json`, in `wsHeaders`) on the probe and on the handshake, or
+let Roar exempt loopback clients from the token. Until one of them lands,
+Roar attach is documented here but not green.
+
+---
+
 ## Security
 
 Attach widens the trust boundary, so keep it locked down.

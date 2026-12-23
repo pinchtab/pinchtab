@@ -141,7 +141,7 @@ Typical use cases include:
 - distributed browsing tasks
 - development tooling
 
-You can connect to multiple PinchTab servers, or attach to Chrome instances running in remote debug mode.
+You can connect to multiple PinchTab servers, or attach to Chrome instances running in remote debug mode. A CEF browser such as Roar attaches the same way; see the Roar section of [docs/guides/attach-chrome.md](docs/guides/attach-chrome.md).
 
 ## Process Model
 
