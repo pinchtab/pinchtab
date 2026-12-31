@@ -91,6 +91,8 @@ Every push to `main` runs the three extended suites without consulting the map, 
 
 Smoke is the expensive lane — it builds images — so it runs nightly on the `schedule` trigger in `.github/workflows/ci-smoke.yml` rather than per merge, on top of the pull requests whose diff the map escalates to `smoke`.
 
+The Go suite runs on Windows only on demand and before a release. Start it by hand from the `CI / Windows` workflow (`.github/workflows/ci-windows.yml`), or with `gh workflow run ci-windows.yml --ref <branch>`; do that when a change touches process handling, paths or file locking.
+
 | Lane | Trigger | Suites |
 | --- | --- | --- |
 | pull request | `pull_request` on `main` | the three basic suites, plus whatever the escalation map claims |

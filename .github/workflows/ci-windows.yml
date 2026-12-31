@@ -1,0 +1,15 @@
+name: CI / Windows
+
+# Manual only: the Windows suite is too slow for every pull request, and
+# release.yml runs the same job before publishing.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    uses: ./.github/workflows/reusable-windows.yml
+    with:
+      ref: ${{ github.sha }}
