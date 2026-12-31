@@ -51,6 +51,7 @@ func TestErrorsToolReturnsSuccessCarryingTheErrorText(t *testing.T) {
 	defer cancelTimeout()
 	cfg := &config.RuntimeConfig{ActionTimeout: 10 * time.Second, DefaultBrowser: config.BrowserChrome, StateDir: t.TempDir()}
 	b := bridge.New(context.Background(), browserCtx, cfg)
+	defer b.Cleanup()
 	tabID, _, _, err := b.CreateTab(page.URL)
 	if err != nil {
 		t.Fatalf("create tab with throwing page: %v", err)
