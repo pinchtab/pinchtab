@@ -2,6 +2,7 @@ package autorestart
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -78,15 +79,24 @@ func holdProfileWithAPinchtabProcess(t *testing.T, profileDir string) int {
 	if runtime.GOOS == "windows" {
 		t.Skip("needs a unix process table")
 	}
-	owner := filepath.Join(t.TempDir(), "pinchtab-owner")
-	if err := os.Symlink("/bin/sleep", owner); err != nil {
+	self, err := os.Executable()
+	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(owner, "60")
+	owner := filepath.Join(t.TempDir(), "pinchtab-owner")
+	if err := os.Symlink(self, owner); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(owner, "-test.run=^TestProfileOwnerHelper$") // #nosec G204 -- re-executes this test binary with fixed arguments.
+	cmd.Env = append(os.Environ(), "PINCHTAB_PROFILE_OWNER_HELPER=1")
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = cmd.Process.Kill(); _, _ = cmd.Process.Wait() })
+	t.Cleanup(func() { _ = stdin.Close(); _ = cmd.Wait() })
 	if err := os.MkdirAll(profileDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -94,6 +104,13 @@ func holdProfileWithAPinchtabProcess(t *testing.T, profileDir string) int {
 		t.Fatal(err)
 	}
 	return cmd.Process.Pid
+}
+
+func TestProfileOwnerHelper(t *testing.T) {
+	if os.Getenv("PINCHTAB_PROFILE_OWNER_HELPER") == "" {
+		t.Skip("helper process for holdProfileWithAPinchtabProcess")
+	}
+	_, _ = io.ReadAll(os.Stdin)
 }
 
 func TestProxiedRequestAnswersPromptlyWithTheProfileOwnerRemedy(t *testing.T) {
