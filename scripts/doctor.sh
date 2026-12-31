@@ -85,10 +85,10 @@ if command -v go &>/dev/null; then
   GO_MAJOR=$(echo "$GO_VERSION" | cut -d. -f1)
   GO_MINOR=$(echo "$GO_VERSION" | cut -d. -f2)
 
-  if [ "$GO_MAJOR" -ge 1 ] && [ "$GO_MINOR" -ge 25 ]; then
+  if [ "$GO_MAJOR" -ge 1 ] && [ "$GO_MINOR" -ge 26 ]; then
     ok "Go $GO_VERSION"
   else
-    fail "Go $GO_VERSION — requires 1.25+"
+    fail "Go $GO_VERSION — requires 1.26+"
     if $HAS_BREW && confirm "Install latest Go via brew?"; then
       brew install go && ok "Go installed" && CRITICAL=$((CRITICAL - 1))
     else
