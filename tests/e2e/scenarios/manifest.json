@@ -271,6 +271,21 @@
         "sessions"
       ]
     },
+    "infra/network-extended.sh": {
+      "services": [
+        "pinchtab",
+        "pinchtab-full",
+        "fixtures"
+      ],
+      "ready": [
+        "E2E_SERVER",
+        "E2E_FULL_SERVER"
+      ],
+      "tags": [
+        "network",
+        "export"
+      ]
+    },
     "infra/autosolver-smoke.sh": {
       "services": [
         "pinchtab",

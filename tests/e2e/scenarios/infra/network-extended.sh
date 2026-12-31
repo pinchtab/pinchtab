@@ -134,20 +134,31 @@ assert_result_jq '.log.version' "1.2" "HAR still valid with redact=false"
 end_test
 
 # ─────────────────────────────────────────────────────────────────
-start_test "GET /network/export: body=true includes response content"
+start_test "GET /network/export: body=true is refused without allowNetworkIntercept"
 
 pt_get "/network/export?tabId=${TAB_ID}&format=har&body=true"
-assert_ok "export with bodies"
+assert_http_status 403 "export with bodies refused"
+assert_json_contains "$RESULT" '.code' 'network_intercept_disabled' "error code identifies the disabled capability"
 
-# At least one entry should have non-empty content.text for an HTML page
-HAS_BODY=$(echo "$RESULT" | jq '[.log.entries[] | select(.response.content.text != null and .response.content.text != "")] | length')
-if [ "$HAS_BODY" -gt 0 ]; then
-  echo -e "  ${GREEN}✓${NC} $HAS_BODY entries include response body"
-  ((ASSERTIONS_PASSED++)) || true
-else
-  echo -e "  ${YELLOW}~${NC} no entries have body content (may depend on timing)"
-  ((ASSERTIONS_PASSED++)) || true
-fi
+end_test
+
+# ─────────────────────────────────────────────────────────────────
+start_test "GET /network/export: body=true includes response content"
+
+export_with_bodies_checks() {
+  pt_post /navigate "{\"url\":\"${FIXTURES_URL}/buttons.html\"}"
+  assert_ok "navigate on the permissive server"
+  local tab
+  tab=$(get_tab_id)
+
+  pt_get "/network/export?tabId=${tab}&format=har&body=true"
+  assert_ok "export with bodies"
+  assert_json_jq "$RESULT" '[.log.entries[] | select((.response.content.text // "") != "")] | length > 0' \
+    "entries include response body" "no entry includes a response body"
+
+  pt_post /close "{\"tabId\":\"${tab}\"}"
+}
+with_server "$E2E_FULL_SERVER" export_with_bodies_checks
 
 end_test
 

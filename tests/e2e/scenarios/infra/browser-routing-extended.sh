@@ -360,17 +360,11 @@ fi
 # ─────────────────────────────────────────────────────────────────
 start_test "provider-routing: security blocks before provider fallback"
 
-# Try to navigate to a domain NOT in the ghost-chrome server's allowedDomains list.
-# The ghost-chrome config allows: localhost, 127.0.0.1, ::1, fixtures.
-# A request to a non-allowed domain must be blocked by the security/IDPI
-# layer with a 403, not by a routing or provider error.
-ghostchrome_post /navigate "{\"url\":\"https://not-allowed.example.com\"}"
-assert_http_status 403 "navigate to non-allowed domain blocked"
-
-# The IDPI domain check runs before DNS resolution, so this is the allowlist
-# refusal; an unresolvable host would answer 502 host_unresolved instead.
-assert_contains "$RESULT" "blocked\|IDPI\|security\|forbidden\|not allowed" \
-  "error message indicates security block"
+# The ghost-chrome config is not strict, so its allowlist only warns. A private
+# address outside it is still refused by the navigation guard, without DNS.
+ghostchrome_post /navigate "{\"url\":\"http://10.0.0.1/\"}"
+assert_http_status 403 "navigate to a private address blocked"
+assert_json_contains "$RESULT" '.code' 'target_internal_blocked' "error code identifies the security block"
 assert_not_contains "$RESULT" "no provider\|routing error\|provider not found" \
   "error is not a provider/routing error"
 
