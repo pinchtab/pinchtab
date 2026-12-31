@@ -8,7 +8,7 @@ export PATH="$HOME/go/bin:$PATH"
 # Check if gosec is installed
 if ! command -v gosec &> /dev/null; then
     echo "Installing gosec..."
-    go install github.com/securego/gosec/v2/cmd/gosec@latest
+    go install github.com/securego/gosec/v2/cmd/gosec@v2.31.0
 fi
 
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
