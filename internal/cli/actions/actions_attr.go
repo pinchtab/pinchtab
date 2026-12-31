@@ -41,8 +41,8 @@ func Attr(client *http.Client, base, token string, cmd *cobra.Command, args []st
 		return
 	}
 	if result.Value == nil {
-		output.Value("null")
-	} else {
-		output.Value(*result.Value)
+		output.Error("attr", "attribute "+name+" not present", output.ExitNotFound)
+		return
 	}
+	output.Value(*result.Value)
 }

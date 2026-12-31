@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/pinchtab/pinchtab/internal/activity"
+	"github.com/pinchtab/pinchtab/internal/bridge"
 	"github.com/pinchtab/pinchtab/internal/httpx"
 )
 
@@ -45,11 +46,11 @@ func (h *Handlers) HandleTabSetMedia(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handlers) setMedia(w http.ResponseWriter, r *http.Request, req mediaRequest) {
 	if req.Feature == "" {
-		httpx.Error(w, 400, fmt.Errorf("missing required field: feature"))
+		respondMissingParameter(w, missingParameter("feature"))
 		return
 	}
-	if req.Value == "" {
-		httpx.Error(w, 400, fmt.Errorf("missing required field: value"))
+	if err := bridge.ValidateMediaFeature(req.Feature, req.Value); err != nil {
+		httpx.Error(w, 400, err)
 		return
 	}
 

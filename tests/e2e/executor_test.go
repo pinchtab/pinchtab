@@ -15,6 +15,11 @@ import (
 // coordinates.
 func runProbeSuite(t *testing.T, scenarios map[string]string, order ...string) (string, int) {
 	t.Helper()
+	return runFilteredProbeSuite(t, "", scenarios, order...)
+}
+
+func runFilteredProbeSuite(t *testing.T, filter string, scenarios map[string]string, order ...string) (string, int) {
+	t.Helper()
 
 	dir := t.TempDir()
 	for name, body := range scenarios {
@@ -35,7 +40,7 @@ func runProbeSuite(t *testing.T, scenarios map[string]string, order ...string) (
 		"E2E_REQUIRED_COMMANDS=echo",
 		"E2E_READY_TARGETS=PROBE_TARGET_DELIBERATELY_UNSET",
 		"E2E_SUMMARY_TITLE=probe",
-		"E2E_TEST_FILTER=",
+		"E2E_TEST_FILTER="+filter,
 		"E2E_LOGS=hide",
 	)
 	out, err := cmd.CombinedOutput()
@@ -98,14 +103,54 @@ func TestScenarioVerdictSurvivesEveryWayAFileCanEnd(t *testing.T) {
 			body:     passingScenario + "\ngrep -q nothing-here /dev/null\n",
 			wantFail: false,
 		},
+		{
+			name:     "syntax error stops the file partway",
+			body:     passingScenario + "\nstart_test \"probe planted\"\nif true; then\npass_assert \"x\"\n",
+			wantFail: true,
+		},
+		{
+			name:     "test started without end_test",
+			body:     passingScenario + "\nstart_test \"probe unclosed\"\npass_assert \"ok\"\n",
+			wantFail: true,
+		},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			out, code := runProbeSuite(t, map[string]string{"probe.sh": tc.body}, "probe.sh")
-			if failed := code != 0; failed != tc.wantFail {
-				t.Errorf("suite exit = %d (failed=%v), want failed=%v; a scenario's recorded failures must decide its verdict\n%s",
-					code, failed, tc.wantFail, out)
-			}
-		})
+		for _, filter := range []string{"", "probe"} {
+			t.Run(tc.name+"/filter="+filter, func(t *testing.T) {
+				out, code := runFilteredProbeSuite(t, filter, map[string]string{"probe.sh": tc.body}, "probe.sh")
+				if failed := code != 0; failed != tc.wantFail {
+					t.Errorf("suite exit = %d (failed=%v), want failed=%v; a scenario's recorded failures must decide its verdict\n%s",
+						code, failed, tc.wantFail, out)
+				}
+				if tc.wantFail && !strings.Contains(out, "probe") {
+					t.Errorf("a failing file must be named in the output\n%s", out)
+				}
+				if strings.Contains(out, "no matching test") {
+					t.Errorf("a file whose tests match the filter was reported as matching nothing\n%s", out)
+				}
+			})
+		}
+	}
+}
+
+func TestAFileThatDoesNotParseIsNamedAsFailed(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the executor under test is a bash script")
+	}
+	body := passingScenario + "\nstart_test \"probe planted\"\nif true; then\npass_assert \"x\"\n"
+	out, code := runProbeSuite(t, map[string]string{"broken.sh": body}, "broken.sh")
+	if code == 0 || !hasResultLine(out, "failed", "broken.sh") {
+		t.Fatalf("exit %d; want non-zero with a failed result naming broken.sh\n%s", code, out)
+	}
+}
+
+func TestATestStoppedBeforeEndTestIsReportedFailed(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the executor under test is a bash script")
+	}
+	body := "\nstart_test \"probe unclosed\"\npass_assert \"ok\"\nexit 0\n"
+	out, code := runProbeSuite(t, map[string]string{"probe.sh": body}, "probe.sh")
+	if code == 0 || !hasResultLine(out, "failed", "probe unclosed") {
+		t.Fatalf("exit %d; want non-zero with a failed result for the unclosed test\n%s", code, out)
 	}
 }
 

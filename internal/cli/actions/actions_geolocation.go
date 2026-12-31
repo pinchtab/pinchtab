@@ -45,7 +45,7 @@ func SetGeolocation(client *http.Client, base, token string, cmd *cobra.Command,
 		path = "/tabs/" + tab + "/emulation/geolocation"
 	}
 
-	result := apiclient.DoPostQuiet(client, base, token, path, body)
+	result := apiclient.DoPost(client, base, token, path, body, apiclient.Quiet())
 	if result == nil {
 		fmt.Fprintln(os.Stderr, "ERROR: set geo failed")
 		os.Exit(2)

@@ -371,6 +371,81 @@ func TestHandleGetText(t *testing.T) {
 	}
 }
 
+func TestHandleGetTextForwardsSelectorAndRef(t *testing.T) {
+	for _, tc := range []struct {
+		key   string
+		value string
+	}{
+		{"selector", "h1"},
+		{"ref", "e5"},
+		{"element", "e7"},
+		{"target", "#main"},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			srv := mockPinchTab()
+			defer srv.Close()
+
+			r := callTool(t, "pinchtab_get_text", map[string]any{tc.key: tc.value}, srv)
+			if r.IsError {
+				t.Fatalf("unexpected error: %s", resultText(t, r))
+			}
+			var resp struct {
+				Path  string     `json:"path"`
+				Query url.Values `json:"query"`
+			}
+			if err := json.Unmarshal([]byte(resultText(t, r)), &resp); err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			if resp.Path != "/text" || resp.Query.Get("selector") != tc.value {
+				t.Fatalf("query = %v on %s, want selector=%s on /text", resp.Query, resp.Path, tc.value)
+			}
+		})
+	}
+}
+
+func TestHandleGetTextNamesSelectorMatchingNothing(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":"selector matched no element","code":"element_not_found"}`))
+	}))
+	defer srv.Close()
+
+	r := callTool(t, "pinchtab_get_text", map[string]any{"selector": "#missing"}, srv)
+	if !r.IsError {
+		t.Fatalf("expected a tool error, got %s", resultText(t, r))
+	}
+	text := resultText(t, r)
+	if !strings.Contains(text, `"#missing"`) || !strings.Contains(text, "element_not_found") {
+		t.Fatalf("error should name the selector and carry the body, got %s", text)
+	}
+}
+
+func TestHandleGetTextRefusesWrongTypedSelectorAlias(t *testing.T) {
+	srv := mockPinchTab()
+	defer srv.Close()
+
+	r := callTool(t, "pinchtab_get_text", map[string]any{"ref": 5}, srv)
+	if !r.IsError || !strings.Contains(resultText(t, r), "'ref' must be a string") {
+		t.Fatalf("expected a wrong-type refusal, got %s", resultText(t, r))
+	}
+}
+
+func TestHandleGetTextLeavesOtherNotFoundToRemedy(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":"tab not found","code":"tab_not_found"}`))
+	}))
+	defer srv.Close()
+
+	r := callTool(t, "pinchtab_get_text", map[string]any{"selector": "h1", "tabId": "gone"}, srv)
+	text := resultText(t, r)
+	if !r.IsError || strings.Contains(text, "matched no element") {
+		t.Fatalf("a tab 404 must not be blamed on the selector, got %s", text)
+	}
+}
+
 func TestHandleGetTextModeMarkdown(t *testing.T) {
 	srv := mockPinchTab()
 	defer srv.Close()
@@ -1060,5 +1135,48 @@ func TestHandleNavigateNewTabOpensATab(t *testing.T) {
 	_ = callTool(t, "pinchtab_navigate", map[string]any{"url": "https://example.com/c"}, srv)
 	if reuse := countTabs(); reuse != countAfterNewTab {
 		t.Fatalf("a plain navigate changed the tab count: %d -> %d", countAfterNewTab, reuse)
+	}
+}
+
+// The server says when a move had nowhere to go; the tool must hand that through
+// rather than reducing the reply to the landed URL.
+func TestHistoryToolsPassThroughNavigatedAndHint(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"tabId":"ABC123","url":"https://example.com/a","navigated":false,"hint":"no earlier history entry"}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	for _, tool := range []string{"pinchtab_back", "pinchtab_forward"} {
+		t.Run(tool, func(t *testing.T) {
+			result := callTool(t, tool, map[string]any{}, srv)
+			if result.IsError {
+				t.Fatalf("%s failed: %s", tool, resultText(t, result))
+			}
+			text := resultText(t, result)
+			for _, want := range []string{`"navigated":false`, "no earlier history entry"} {
+				if !strings.Contains(text, want) {
+					t.Errorf("result %q does not carry %q", text, want)
+				}
+			}
+		})
+	}
+}
+
+// The document status is the agent's only tell that it landed on an error page,
+// so the navigate tool must hand it through untouched.
+func TestNavigatePassesThroughTheDocumentStatus(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"tabId":"ABC123","url":"https://example.com/missing","title":"Not Found","status":404}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	result := callTool(t, "pinchtab_navigate", map[string]any{"url": "https://example.com/missing"}, srv)
+	if result.IsError {
+		t.Fatalf("navigate failed: %s", resultText(t, result))
+	}
+	if text := resultText(t, result); !strings.Contains(text, `"status":404`) {
+		t.Errorf("result %q does not carry the document status", text)
 	}
 }

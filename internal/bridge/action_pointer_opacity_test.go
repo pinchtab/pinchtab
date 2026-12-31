@@ -40,17 +40,7 @@ const opacityFixtureHTML = `<!doctype html><html><body>
 </body></html>`
 
 func TestPointerRefusesAnElementHiddenByAnAncestorsOpacity(t *testing.T) {
-	chromePath := testbrowser.Path(t)
-	alloc, cancelAlloc := chromedp.NewExecAllocator(context.Background(), append(
-		chromedp.DefaultExecAllocatorOptions[:],
-		chromedp.ExecPath(chromePath),
-		chromedp.Flag("headless", true),
-		chromedp.Flag("no-sandbox", true),
-	)...)
-	defer cancelAlloc()
-	ctx, cancel := chromedp.NewContext(alloc)
-	defer cancel()
-	ctx, cancelTimeout := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancelTimeout := context.WithTimeout(testbrowser.Context(t), 30*time.Second)
 	defer cancelTimeout()
 
 	dataURL := "data:text/html;base64," + base64.StdEncoding.EncodeToString([]byte(opacityFixtureHTML))

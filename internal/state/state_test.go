@@ -2,6 +2,7 @@ package state
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,7 +33,8 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 		},
 	}
 
-	path, err := Save(dir, sf, "")
+	pathResult, err := Save(dir, sf, "")
+	path := pathResult.Path
 	if err != nil {
 		t.Fatalf("Save: %v", err)
 	}
@@ -80,7 +82,8 @@ func TestSaveLoadEncrypted(t *testing.T) {
 		},
 	}
 
-	path, err := Save(dir, sf, key)
+	pathResult, err := Save(dir, sf, key)
+	path := pathResult.Path
 	if err != nil {
 		t.Fatalf("Save encrypted: %v", err)
 	}
@@ -117,7 +120,8 @@ func TestSaveLoadEncryptedFlagPersisted(t *testing.T) {
 	key := "round-trip-key"
 
 	sf := &StateFile{Name: "enc-flag", SavedAt: time.Now().Truncate(time.Second), Storage: map[string]OriginStorage{}}
-	path, err := Save(dir, sf, key)
+	pathResult, err := Save(dir, sf, key)
+	path := pathResult.Path
 	if err != nil {
 		t.Fatalf("Save encrypted: %v", err)
 	}
@@ -135,7 +139,8 @@ func TestSaveLoadEncryptedFlagPersisted(t *testing.T) {
 
 	// Plaintext: Encrypted must round-trip as false.
 	plain := &StateFile{Name: "plain-flag", SavedAt: time.Now().Truncate(time.Second), Storage: map[string]OriginStorage{}}
-	ppath, err := Save(dir, plain, "")
+	ppathResult, err := Save(dir, plain, "")
+	ppath := ppathResult.Path
 	if err != nil {
 		t.Fatalf("Save plaintext: %v", err)
 	}
@@ -383,7 +388,8 @@ func TestEmptyStorage(t *testing.T) {
 		Metadata: map[string]interface{}{},
 	}
 
-	path, err := Save(dir, sf, "")
+	pathResult, err := Save(dir, sf, "")
+	path := pathResult.Path
 	if err != nil {
 		t.Fatalf("Save: %v", err)
 	}
@@ -401,35 +407,33 @@ func TestEmptyStorage(t *testing.T) {
 	}
 }
 
-func TestResolvePathTraversal(t *testing.T) {
+func TestNamesAreValidatedNotRewritten(t *testing.T) {
 	dir := t.TempDir()
-
-	// These names should all resolve safely within the sessions dir.
-	safe := []string{"simple", "with-dashes", "session_2024"}
-	for _, name := range safe {
-		p := ResolvePath(dir, name)
-		if p == "" {
-			t.Errorf("ResolvePath(%q) rejected a safe name", name)
+	for _, name := range []string{"simple", "with-dashes", "session_2024", "with spaces", "a_b"} {
+		if _, err := ResolvePath(dir, name); err != nil {
+			t.Errorf("ResolvePath(%q) rejected a stored name: %v", name, err)
 		}
 	}
 
-	// These names are path traversal attempts — must return "".
-	traversal := []string{
-		"../etc/passwd",
-		"..\\windows\\system32",
-		"../../secret",
-		"/etc/passwd",
+	if _, err := Save(dir, &StateFile{Name: "login"}, ""); err != nil {
+		t.Fatalf("Save(login) = %v", err)
 	}
-	for _, name := range traversal {
-		p := ResolvePath(dir, name)
-		if p == "" {
-			// Good: traversal rejected.
-			continue
+	for _, name := range []string{"team/login", "../../escape", "a:b", "..\\windows\\system32", "/etc/passwd", ".hidden", "."} {
+		if _, err := Save(dir, &StateFile{Name: name}, ""); !errors.Is(err, ErrInvalidName) {
+			t.Errorf("Save(%q) err = %v, want ErrInvalidName", name, err)
 		}
-		// If non-empty, check it's actually inside the sessions dir.
-		sessDir := SessionsDir(dir)
-		if len(p) <= len(sessDir) {
-			t.Errorf("ResolvePath(%q) = %q escaped sessions dir %q", name, p, sessDir)
+		if _, err := ResolvePath(dir, name); !errors.Is(err, ErrInvalidName) {
+			t.Errorf("ResolvePath(%q) err = %v, want ErrInvalidName", name, err)
 		}
+		if err := Delete(dir, name); !errors.Is(err, ErrInvalidName) {
+			t.Errorf("Delete(%q) err = %v, want ErrInvalidName", name, err)
+		}
+	}
+	entries, err := List(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name != "login" {
+		t.Errorf("states on disk = %+v, want only login", entries)
 	}
 }

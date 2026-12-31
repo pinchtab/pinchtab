@@ -94,28 +94,23 @@ func axeRunSnippet(config, selector string) string {
 })()`, target, config)
 }
 
-// fillAxeRefs maps each offending node's deepest CSS target to a snapshot ref, so
-// an agent can actuate a failing element directly. A node whose target does not
-// resolve to a snapshot ref (a cross-origin iframe, a node not in the tree) is
-// left without one rather than guessed.
-// fillAxeRefs returns the vocabulary token of the ref cache the audit published,
-// so the handler can set the X-PinchTab-Vocab header and body field as /snapshot
-// and /capture do — the audit mints a fresh token whenever it re-epochs the tab
-// (first read, or any read after a navigation), and a client that never learns it
-// would echo a stale one and be refused 409 on the ref the audit just handed out.
+// fillAxeRefs maps each offending node's deepest CSS target to a snapshot ref and
+// returns the vocab token the audit published. A target that does not resolve to
+// a ref (a cross-origin iframe, a node not in the tree) is left without one
+// rather than guessed. Only a single-hop target names a top-frame element the
+// top document's querySelector can resolve; a multi-hop target sits inside an
+// iframe, so resolving its last selector against the top document would map it
+// to the wrong element.
 func (h *Handlers) fillAxeRefs(tCtx context.Context, tabID string, report *audit.AxeReport) string {
-	backendToRef, vocab := h.snapshotBackendRefs(tCtx, tabID)
-	if len(backendToRef) == 0 {
-		return vocab
+	cache, err := h.publishAuditRefs(tCtx, tabID)
+	if err != nil {
+		return ""
 	}
+	backendToRef := backendRefs(cache)
 	fill := func(violations []audit.AxeViolation) {
 		for i := range violations {
 			for j := range violations[i].Nodes {
 				node := &violations[i].Nodes[j]
-				// Only a single-hop target names a top-frame element the top
-				// document's querySelector can resolve. A multi-hop target is
-				// inside an iframe; resolving its last selector against the top
-				// document would map it to the wrong element, so leave it unref'd.
 				if len(node.Target) != 1 {
 					continue
 				}
@@ -131,32 +126,17 @@ func (h *Handlers) fillAxeRefs(tCtx context.Context, tabID string, report *audit
 	}
 	fill(report.Violations)
 	fill(report.IncompleteViolations)
-	return vocab
+	return cache.DomEpoch
 }
 
-// snapshotBackendRefs builds a full-tree snapshot, stores it as the tab's ref
-// cache (as /snapshot and /find do), and returns backend node id → ref from that
-// cache. Storing the cache is what makes an axe node's ref actionable: /action
-// resolves a ref against the tab's cache, so the ref would 404 if the audit
-// computed it without publishing the snapshot it came from. A full tree (not the
-// interactive filter) is used so non-interactive violation targets — images,
-// low-contrast text — still map to a ref.
-func (h *Handlers) snapshotBackendRefs(tCtx context.Context, tabID string) (map[int64]string, string) {
-	rawNodes, err := bridge.FetchAXTree(tCtx)
-	if err != nil {
-		return nil, ""
-	}
-	flat, _ := bridge.BuildSnapshot(rawNodes, "", -1)
-	cache := bridge.EpochRefs(h.Bridge.GetRefCache(tabID), flat)
-	h.Bridge.SetRefCache(tabID, cache)
-
+func backendRefs(cache *bridge.RefCache) map[int64]string {
 	refs := make(map[int64]string, len(cache.Nodes))
 	for _, n := range cache.Nodes {
 		if n.NodeID != 0 && n.Ref != "" {
 			refs[n.NodeID] = n.Ref
 		}
 	}
-	return refs, cache.DomEpoch
+	return refs
 }
 
 // splitCSVParam splits a comma list query value into trimmed, non-empty items.

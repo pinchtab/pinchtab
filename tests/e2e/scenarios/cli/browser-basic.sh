@@ -62,13 +62,11 @@ end_test
 # ─────────────────────────────────────────────────────────────────
 start_test "pinchtab nav (bare hostname normalizes to https)"
 
-# Bare hostnames are now normalized to https:// - Chrome shows error page but nav succeeds
 pt nav "not-a-valid-url"
-if echo "$PT_OUT" | grep -q "chrome-error"; then
-  echo -e "  ${GREEN}✓${NC} Normalized to https://not-a-valid-url (Chrome error page)"
-  ((ASSERTIONS_PASSED++)) || true
+if [ "$PT_CODE" -ne 0 ]; then
+  pass_assert "https://not-a-valid-url cannot be loaded and nav exits $PT_CODE"
 else
-  echo -e "  ${YELLOW}⚠${NC} Unexpected result: $PT_OUT"
+  fail_assert "nav to an unresolvable host exited $PT_CODE: $PT_OUT $PT_ERR"
 fi
 
 end_test

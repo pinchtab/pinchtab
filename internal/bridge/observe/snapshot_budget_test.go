@@ -5,11 +5,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/pinchtab/pinchtab/internal/srccensus"
-	"gopkg.in/yaml.v3"
 )
 
 // minObserveSourceFiles is the vacuity floor: the package already has more non-test
@@ -62,7 +63,7 @@ func renderedTokens(t *testing.T, nodes []A11yNode, format string) int {
 	case "text":
 		return estimateTokens(len(FormatSnapshotText(nodes)))
 	case "yaml":
-		out, err := yaml.Marshal(nodes)
+		out, err := MarshalYAML(nodes)
 		if err != nil {
 			t.Fatalf("marshal yaml: %v", err)
 		}
@@ -98,7 +99,7 @@ func TestTruncateToTokensDeliversTheBudgetItWasAsked(t *testing.T) {
 	for _, format := range []string{"compact", "text", "json", "yaml"} {
 		for _, budget := range []int{100, 300, 1000} {
 			t.Run(fmt.Sprintf("%s/%d", format, budget), func(t *testing.T) {
-				kept, truncated := TruncateToTokens(nodes, budget, format)
+				kept, truncated := truncateKeepingAncestors(t, nodes, budget, format)
 				actual := renderedTokens(t, kept, format)
 
 				if actual > budget {
@@ -116,14 +117,17 @@ func TestTruncateToTokensDeliversTheBudgetItWasAsked(t *testing.T) {
 					for _, n := range kept {
 						keptRefs[n.Ref] = true
 					}
-					cost := nodeCost(format)
-					for _, n := range nodes {
+					for i, n := range nodes {
 						if keptRefs[n.Ref] {
 							continue
 						}
-						if withNode := renderedTokens(t, append(append([]A11yNode{}, kept...), n), format); withNode <= budget {
-							t.Errorf("%s budget=%d kept %d/%d nodes (~%d tokens) but dropped %s:%s, which costs ~%d tokens and would have fit in ~%d: the caller was short-changed",
-								format, budget, len(kept), len(nodes), actual, n.Ref, n.Role, estimateTokens(cost(n)), withNode)
+						chain := []A11yNode{n}
+						for a := enclosingIndex(nodes, i); a >= 0 && !keptRefs[nodes[a].Ref]; a = enclosingIndex(nodes, a) {
+							chain = append(chain, nodes[a])
+						}
+						if withNode := renderedTokens(t, append(append([]A11yNode{}, kept...), chain...), format); withNode <= budget {
+							t.Errorf("%s budget=%d kept %d/%d nodes (~%d tokens) but dropped %s:%s, which with its %d missing ancestors would have fit in ~%d: the caller was short-changed",
+								format, budget, len(kept), len(nodes), actual, n.Ref, n.Role, len(chain)-1, withNode)
 							break
 						}
 					}
@@ -142,7 +146,7 @@ func TestBudgetDeliveryBandIsWorthDocumenting(t *testing.T) {
 	worst := 100
 	for _, format := range []string{"compact", "text", "json", "yaml"} {
 		for _, budget := range []int{100, 300, 1000} {
-			kept, truncated := TruncateToTokens(nodes, budget, format)
+			kept, truncated := truncateKeepingAncestors(t, nodes, budget, format)
 			got := renderedTokens(t, kept, format) * 100 / budget
 			if !truncated {
 				// Everything fit, so the budget was never the constraint and the
@@ -243,7 +247,7 @@ func renderedBytes(t *testing.T, nodes []A11yNode, format string) int {
 	case "text":
 		return len(FormatSnapshotText(nodes))
 	case "yaml":
-		out, err := yaml.Marshal(nodes)
+		out, err := MarshalYAML(nodes)
 		if err != nil {
 			t.Fatalf("marshal yaml: %v", err)
 		}
@@ -351,7 +355,7 @@ func TestBudgetKeepsWhatTheAgentCanActOn(t *testing.T) {
 	for _, format := range []string{"compact", "text", "json", "yaml"} {
 		for _, budget := range []int{120, 200, 300} {
 			t.Run(fmt.Sprintf("%s/%d", format, budget), func(t *testing.T) {
-				kept, truncated := TruncateToTokens(nodes, budget, format)
+				kept, truncated := truncateKeepingAncestors(t, nodes, budget, format)
 				if !truncated {
 					t.Fatalf("budget=%d did not constrain a %d-node page; the test proves nothing", budget, len(nodes))
 				}
@@ -388,7 +392,7 @@ func TestBudgetKeepsWhatTheAgentCanActOn(t *testing.T) {
 // still reason about what sits above what.
 func TestBudgetKeepsDocumentOrder(t *testing.T) {
 	nodes := pageShapedNodes(40)
-	kept, truncated := TruncateToTokens(nodes, 200, "compact")
+	kept, truncated := truncateKeepingAncestors(t, nodes, 200, "compact")
 	if !truncated {
 		t.Fatal("expected the budget to constrain this page")
 	}
@@ -410,7 +414,7 @@ func TestBudgetKeepsDocumentOrder(t *testing.T) {
 // that were going to be dropped anyway.
 func TestBudgetLeavesAnUnconstrainedSnapshotAlone(t *testing.T) {
 	nodes := pageShapedNodes(5)
-	kept, truncated := TruncateToTokens(nodes, 100000, "compact")
+	kept, truncated := truncateKeepingAncestors(t, nodes, 100000, "compact")
 	if truncated {
 		t.Fatal("reported truncation for a snapshot that fit")
 	}
@@ -421,5 +425,391 @@ func TestBudgetLeavesAnUnconstrainedSnapshotAlone(t *testing.T) {
 		if kept[i].Ref != nodes[i].Ref {
 			t.Fatalf("node %d changed from %s to %s", i, nodes[i].Ref, kept[i].Ref)
 		}
+	}
+}
+
+// A collapsed mega-menu or off-canvas nav is a run of hidden links and buttons. They
+// carry interactive roles but nothing can be clicked, so under a tight budget they must
+// never displace the visible controls and headings the agent can actually use.
+func TestBudgetRanksHiddenNodesLast(t *testing.T) {
+	var nodes []A11yNode
+	for i := 0; i < 20; i++ {
+		nodes = append(nodes, A11yNode{Ref: fmt.Sprintf("e%d", i+1), Role: "link", Name: fmt.Sprintf("Menu item %d", i+1), Hidden: true})
+	}
+	nodes = append(nodes,
+		A11yNode{Ref: "e21", Role: "heading", Name: "Checkout"},
+		A11yNode{Ref: "e22", Role: "button", Name: "Place order"},
+	)
+
+	cost := nodeCost("compact")
+	budget := estimateTokens(cost(nodes[20]) + cost(nodes[21]))
+	kept, truncated := truncateKeepingAncestors(t, nodes, budget, "compact")
+	if !truncated {
+		t.Fatal("expected the budget to constrain this page")
+	}
+
+	visible := map[string]bool{}
+	for _, n := range kept {
+		if n.Hidden {
+			t.Errorf("kept hidden %s %q ahead of visible nodes", n.Role, n.Name)
+		}
+		visible[n.Role] = true
+	}
+	for _, role := range []string{"button", "heading"} {
+		if !visible[role] {
+			t.Errorf("visible %s was dropped while the budget fit it", role)
+		}
+	}
+}
+
+func TestBudgetSpendsLeftoverOnHiddenNodes(t *testing.T) {
+	nodes := []A11yNode{
+		{Ref: "e1", Role: "link", Name: "Menu item 1", Hidden: true},
+		{Ref: "e2", Role: "heading", Name: "Checkout"},
+		{Ref: "e3", Role: "button", Name: "Place order"},
+		{Ref: "e4", Role: "link", Name: "Menu item 2", Hidden: true},
+		{Ref: "e5", Role: "link", Name: "Menu item 3", Hidden: true},
+	}
+
+	cost := nodeCost("compact")
+	budget := estimateTokens(cost(nodes[0]) + cost(nodes[1]) + cost(nodes[2]))
+	kept, truncated := truncateKeepingAncestors(t, nodes, budget, "compact")
+	if !truncated {
+		t.Fatal("expected the budget to constrain this page")
+	}
+
+	var refs []string
+	for _, n := range kept {
+		refs = append(refs, n.Ref)
+	}
+	if got := strings.Join(refs, ","); got != "e1,e2,e3" {
+		t.Fatalf("kept %s, want the visible nodes plus the hidden link the leftover budget fits, in document order", got)
+	}
+}
+
+func enclosingIndex(nodes []A11yNode, i int) int {
+	for j := i - 1; j >= 0; j-- {
+		if nodes[j].Ref == nodes[i].Parent {
+			return j
+		}
+	}
+	return -1
+}
+
+func truncateKeepingAncestors(t *testing.T, nodes []A11yNode, maxTokens int, format string) ([]A11yNode, bool) {
+	t.Helper()
+	kept, truncated := TruncateToTokens(nodes, maxTokens, format)
+	keptRefs := make(map[string]bool, len(kept))
+	for _, n := range kept {
+		keptRefs[n.Ref] = true
+	}
+	for i, n := range nodes {
+		if !keptRefs[n.Ref] {
+			continue
+		}
+		if a := enclosingIndex(nodes, i); a >= 0 && !keptRefs[nodes[a].Ref] {
+			t.Errorf("%s budget=%d kept %s:%s %q without its enclosing %s:%s %q",
+				format, maxTokens, n.Ref, n.Role, n.Name, nodes[a].Ref, nodes[a].Role, nodes[a].Name)
+		}
+	}
+	return kept, truncated
+}
+
+func textLines(nodes []A11yNode) []string {
+	return strings.Split(strings.TrimRight(FormatSnapshotText(nodes), "\n"), "\n")
+}
+
+func indentOf(line string) int {
+	return len(line) - len(strings.TrimLeft(line, " \t"))
+}
+
+func TestBudgetKeepsTheDialogAboveItsButton(t *testing.T) {
+	nodes := []A11yNode{
+		{Ref: "e1", Role: "paragraph", Name: "Projects"},
+		{Ref: "e2", Role: "button", Name: "OK"},
+		{Ref: "e3", Role: "dialog", Name: "Delete project"},
+		{Ref: "e4", Role: "paragraph", Name: "Are you sure? This cannot be undone once the project is gone.", Depth: 1, Parent: "e3"},
+		{Ref: "e5", Role: "button", Name: "OK", Depth: 1, Parent: "e3"},
+	}
+	cost := nodeCost("text")
+	budget := estimateTokens(cost(nodes[1]) + cost(nodes[2]) + cost(nodes[4]))
+	kept, truncated := truncateKeepingAncestors(t, nodes, budget, "text")
+	if !truncated {
+		t.Fatal("expected the budget to constrain this page")
+	}
+
+	lines := textLines(kept)
+	for i, line := range lines {
+		if !strings.HasPrefix(strings.TrimSpace(line), "e5") {
+			continue
+		}
+		if i == 0 || !strings.HasPrefix(strings.TrimSpace(lines[i-1]), "e3") {
+			t.Fatalf("the dialog's OK is not directly under its dialog:\n%s", strings.Join(lines, "\n"))
+		}
+		if indentOf(line) <= indentOf(lines[i-1]) {
+			t.Fatalf("the dialog's OK is not indented under the dialog:\n%s", strings.Join(lines, "\n"))
+		}
+		return
+	}
+	t.Fatalf("the dialog's OK was dropped though it fit:\n%s", strings.Join(lines, "\n"))
+}
+
+func TestBudgetKeepsEachCellUnderItsOwnRow(t *testing.T) {
+	nodes := []A11yNode{
+		{Ref: "p0", Role: "paragraph", Name: "Recent orders"},
+		{Ref: "t", Role: "table", Name: "Orders"},
+	}
+	for r := 0; r < 3; r++ {
+		nodes = append(nodes,
+			A11yNode{Ref: fmt.Sprintf("r%d", r), Role: "row", Depth: 1, Parent: "t"},
+			A11yNode{Ref: fmt.Sprintf("r%dc0", r), Role: "cell", Name: fmt.Sprintf("Order %d", r), Depth: 2, Parent: fmt.Sprintf("r%d", r)},
+			A11yNode{Ref: fmt.Sprintf("r%dc1", r), Role: "cell", Name: "Shipped", Depth: 2, Parent: fmt.Sprintf("r%d", r)},
+		)
+	}
+	nodes = append(nodes, A11yNode{Ref: "p1", Role: "paragraph", Name: strings.Repeat("Footnote on shipping times and returns. ", 8)})
+
+	cost := nodeCost("text")
+	total := 0
+	for _, n := range nodes[1 : len(nodes)-1] {
+		total += cost(n)
+	}
+	kept, truncated := truncateKeepingAncestors(t, nodes, estimateTokens(total), "text")
+	if !truncated {
+		t.Fatal("expected the budget to constrain this page")
+	}
+
+	row := ""
+	cells := 0
+	for _, line := range textLines(kept) {
+		ref := strings.Fields(line)[0]
+		switch {
+		case strings.HasPrefix(ref, "r") && !strings.Contains(ref, "c"):
+			row = ref
+		case strings.Contains(ref, "c"):
+			cells++
+			if !strings.HasPrefix(ref, row+"c") {
+				t.Errorf("cell %s is rendered under row %q", ref, row)
+			}
+		}
+	}
+	if cells != 6 {
+		t.Fatalf("kept %d of 6 cells though they all fit with their rows", cells)
+	}
+}
+
+// rawTree builds BuildSnapshot input from parent->children edges; "generic" nodes
+// are the wrappers BuildSnapshot skips while still counting them towards Depth.
+func rawTree(roles map[string]string, children map[string][]string) []RawAXNode {
+	var nodes []RawAXNode
+	var walk func(id string)
+	walk = func(id string) {
+		role, name := roles[id], ""
+		if before, after, ok := strings.Cut(role, " "); ok {
+			role, name = before, after
+		}
+		n := RawAXNode{
+			NodeID:   id,
+			Role:     &RawAXValue{Value: json.RawMessage(strconv.Quote(role))},
+			ChildIDs: children[id],
+		}
+		if name != "" {
+			n.Name = &RawAXValue{Value: json.RawMessage(strconv.Quote(name))}
+		}
+		nodes = append(nodes, n)
+		for _, c := range children[id] {
+			walk(c)
+		}
+	}
+	walk("root")
+	return nodes
+}
+
+func byRole(nodes []A11yNode, role string) A11yNode {
+	for _, n := range nodes {
+		if n.Role == role {
+			return n
+		}
+	}
+	return A11yNode{}
+}
+
+func keptRoles(nodes []A11yNode) []string {
+	roles := make([]string, 0, len(nodes))
+	for _, n := range nodes {
+		roles = append(roles, n.Role)
+	}
+	return roles
+}
+
+func TestBudgetKeepsAControlUnderItsRealAncestorNotThePrecedingProse(t *testing.T) {
+	nodes, _ := BuildSnapshot(rawTree(map[string]string{
+		"root": "RootWebArea Shop", "w1": "generic", "w2": "generic", "p": "paragraph",
+		"prose": "StaticText " + strings.Repeat("Terms and conditions apply to every order. ", 4),
+		"g1":    "generic", "g2": "generic", "g3": "generic", "g4": "generic", "g5": "generic",
+		"buy": "button Buy",
+	}, map[string][]string{
+		"root": {"w1", "g1"}, "w1": {"w2"}, "w2": {"p"}, "p": {"prose"},
+		"g1": {"g2"}, "g2": {"g3"}, "g3": {"g4"}, "g4": {"g5"}, "g5": {"buy"},
+	}), "", -1)
+	if byRole(nodes, "button").Depth != 6 || byRole(nodes, "StaticText").Depth != 4 {
+		t.Fatalf("fixture lost its shape: %v", nodes)
+	}
+
+	cost := nodeCost("text")
+	budget := estimateTokens(cost(byRole(nodes, "RootWebArea")) + cost(byRole(nodes, "button")))
+	kept, _ := truncateKeepingAncestors(t, nodes, budget, "text")
+	if got := keptRoles(kept); strings.Join(got, ",") != "RootWebArea,button" {
+		t.Fatalf("kept %v, want the root and the Buy button it actually sits under", got)
+	}
+}
+
+func TestBudgetKeepsABodyButtonOutOfThePrecedingDialog(t *testing.T) {
+	nodes, _ := BuildSnapshot(rawTree(map[string]string{
+		"root": "RootWebArea Projects", "dialog": "dialog Delete project", "dok": "button OK",
+		"g1": "generic", "g2": "generic", "g3": "generic", "bok": "button OK",
+	}, map[string][]string{
+		"root": {"dialog", "g1"}, "dialog": {"dok"}, "g1": {"g2"}, "g2": {"g3"}, "g3": {"bok"},
+	}), "", -1)
+	body := nodes[len(nodes)-1]
+	if body.Ref != "e3" || body.Depth != 4 {
+		t.Fatalf("fixture lost its shape: %v", nodes)
+	}
+
+	cost := nodeCost("text")
+	budget := estimateTokens(cost(nodes[0]) + cost(body))
+	kept, _ := truncateKeepingAncestors(t, nodes, budget, "text")
+	got := make([]string, 0, len(kept))
+	for _, n := range kept {
+		got = append(got, n.Ref)
+	}
+	if strings.Join(got, ",") != "e0,e3" {
+		t.Fatalf("kept %v, want the root and the body OK, not the dialog it merely follows", got)
+	}
+}
+
+func selectionBeforeLazyCosting(nodes []A11yNode, maxTokens int, format string) ([]A11yNode, bool) {
+	cost := nodeCost(format)
+	costs := make([]int, len(nodes))
+	total := 0
+	for i, n := range nodes {
+		costs[i] = cost(n)
+		total += costs[i]
+	}
+	if estimateTokens(total) <= maxTokens {
+		return nodes, false
+	}
+	parents := parentIndexes(nodes)
+	keep := make([]bool, len(nodes))
+	bytesUsed := 0
+	for tier := tierActionable; tier <= tierHidden; tier++ {
+		for i, n := range nodes {
+			if keep[i] || budgetTier(n) != tier {
+				continue
+			}
+			chainCost := 0
+			for p := i; p >= 0 && !keep[p]; p = parents[p] {
+				chainCost += costs[p]
+			}
+			if estimateTokens(bytesUsed+chainCost) > maxTokens {
+				continue
+			}
+			for p := i; p >= 0 && !keep[p]; p = parents[p] {
+				keep[p] = true
+			}
+			bytesUsed += chainCost
+		}
+	}
+	kept := make([]A11yNode, 0, len(nodes))
+	for i, n := range nodes {
+		if keep[i] {
+			kept = append(kept, n)
+		}
+	}
+	return kept, true
+}
+
+func mixedTierNodes(count int) []A11yNode {
+	roles := []string{"dialog", "button", "heading", "paragraph", "textbox", "row", "cell", "generic", "link", "img"}
+	nodes := make([]A11yNode, 0, count)
+	container := ""
+	for i := 0; i < count; i++ {
+		role := roles[(i*7)%len(roles)]
+		n := A11yNode{
+			Ref:    "e" + strconv.Itoa(i),
+			Role:   role,
+			Name:   strings.Repeat("word ", 1+(i*13)%29),
+			Hidden: i%11 == 0,
+		}
+		if container != "" && i%3 != 0 {
+			n.Parent, n.Depth = container, 1
+		}
+		if role == "dialog" || role == "row" || role == "generic" {
+			container = n.Ref
+			n.Parent, n.Depth = "", 0
+		}
+		nodes = append(nodes, n)
+	}
+	return nodes
+}
+
+func TestLazyCostingSelectsWhatFullCostingSelected(t *testing.T) {
+	fixtures := map[string][]A11yNode{
+		"mixed tiers":  mixedTierNodes(400),
+		"page shaped":  pageShapedNodes(60),
+		"probe":        budgetProbeNodes(200),
+		"single chain": mixedTierNodes(3),
+	}
+	for name, nodes := range fixtures {
+		for _, format := range []string{"compact", "text", "json", "yaml"} {
+			whole := 0
+			for _, n := range nodes {
+				whole += nodeCost(format)(n)
+			}
+			fits := estimateTokens(whole)
+			for _, budget := range []int{0, 5, 40, 120, 200, 300, 1000, 1 << 20, fits - 1, fits} {
+				t.Run(fmt.Sprintf("%s/%s/%d", name, format, budget), func(t *testing.T) {
+					want, wantTruncated := selectionBeforeLazyCosting(nodes, budget, format)
+					got, gotTruncated := TruncateToTokens(nodes, budget, format)
+					if gotTruncated != wantTruncated || !slices.EqualFunc(got, want, func(a, b A11yNode) bool { return a.Ref == b.Ref }) {
+						t.Fatalf("truncated=%v kept %v, want truncated=%v kept %v", gotTruncated, keptRefs(got), wantTruncated, keptRefs(want))
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestCheapestNodeCostIsAFloorForEveryNode(t *testing.T) {
+	nodes := append(append(mixedTierNodes(200), budgetProbeNodes(200)...),
+		A11yNode{}, A11yNode{Ref: "a", Role: "b", Name: "c"}, A11yNode{Ref: "a", Role: "b", Name: "c", Value: "d", Disabled: true, Focused: true, Hidden: true, Checked: CheckedTrue})
+	for _, format := range []string{"compact", "text", "json", "yaml"} {
+		cost, floor := nodeCost(format), cheapestNodeCost(format)
+		for _, n := range nodes {
+			if c := cost(n); c < floor {
+				t.Fatalf("%s: node %+v costs %d, below the floor %d", format, n, c, floor)
+			}
+		}
+	}
+}
+
+func keptRefs(nodes []A11yNode) []string {
+	refs := make([]string, len(nodes))
+	for i, n := range nodes {
+		refs[i] = n.Ref
+	}
+	return refs
+}
+
+func BenchmarkTruncateToTokens(b *testing.B) {
+	nodes := make([]A11yNode, 10000)
+	for i := range nodes {
+		nodes[i] = A11yNode{Ref: "e" + strconv.Itoa(i), Role: "link", Name: "Result link number " + strconv.Itoa(i), Depth: 1}
+	}
+	for _, format := range []string{"yaml", "json", "compact"} {
+		b.Run(format, func(b *testing.B) {
+			for b.Loop() {
+				TruncateToTokens(nodes, 200, format)
+			}
+		})
 	}
 }

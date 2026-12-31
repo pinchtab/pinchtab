@@ -54,8 +54,8 @@ func TestEveryTabPathRouteRefusesAnEmptyOrBlankIDTheSameWay(t *testing.T) {
 				req.SetPathValue("requestId", "req1")
 				w := httptest.NewRecorder()
 				route.call(h, w, req)
-				if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "tab id required") {
-					t.Fatalf("id %q: %d %s, want 400 tab id required", id, w.Code, w.Body.String())
+				if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), CodeMissingParameter) {
+					t.Fatalf("id %q: %d %s, want 400 missing_parameter", id, w.Code, w.Body.String())
 				}
 			})
 		}
@@ -92,7 +92,7 @@ func TestThePathTabIDPreludeHasOneOwner(t *testing.T) {
 		ast.Inspect(f, func(n ast.Node) bool {
 			switch x := n.(type) {
 			case *ast.BasicLit:
-				if x.Kind == token.STRING && x.Value == `"tab id required"` {
+				if x.Kind == token.STRING && x.Value == `"the tab id is the path segment"` {
 					literalSites[name]++
 				}
 				if x.Kind == token.STRING && strings.Contains(x.Value, "missing tab id") && name == "health_tabs.go" {
@@ -113,7 +113,7 @@ func TestThePathTabIDPreludeHasOneOwner(t *testing.T) {
 		total += n
 	}
 	if total != 1 || literalSites["tab_body_adapter.go"] != 1 {
-		t.Errorf("\"tab id required\" is spelled at %v, want once in tab_body_adapter.go", literalSites)
+		t.Errorf("the path tab id hint is spelled at %v, want once in tab_body_adapter.go", literalSites)
 	}
 	allowed := map[string]bool{"tab_body_adapter.go": true, "find.go": true, "state_tab.go": true}
 	for file := range pathValueSites {

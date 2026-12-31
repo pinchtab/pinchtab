@@ -104,6 +104,11 @@ func (c *ConfigAPI) restartReasonsFor(next config.FileConfig) []string {
 	if c.boot.InstanceDefaults.StealthLevel != next.InstanceDefaults.StealthLevel {
 		reasons = append(reasons, "Stealth level")
 	}
+	for _, section := range instanceBootSections {
+		if !sameConfigSection(section.pick(c.boot), section.pick(next)) {
+			reasons = append(reasons, section.name+" ("+section.key+"): running instances keep the old value until restarted")
+		}
+	}
 	if !c.boot.Sessions.AgentEnabled() && next.Sessions.AgentEnabled() {
 		reasons = append(reasons, "Agent sessions")
 	}
@@ -112,6 +117,24 @@ func (c *ConfigAPI) restartReasonsFor(next config.FileConfig) []string {
 	}
 
 	return reasons
+}
+
+type instanceBootSection struct {
+	name string
+	key  string
+	pick func(config.FileConfig) any
+}
+
+var instanceBootSections = []instanceBootSection{
+	{"Instance defaults", "instanceDefaults", func(fc config.FileConfig) any {
+		defaults := fc.InstanceDefaults
+		defaults.StealthLevel = ""
+		return defaults
+	}},
+	{"Browser settings", "browser", func(fc config.FileConfig) any { return fc.Browser }},
+	{"Browser providers", "browsers", func(fc config.FileConfig) any { return fc.Browsers }},
+	{"Auto-solver", "autoSolver", func(fc config.FileConfig) any { return fc.AutoSolver }},
+	{"Timeouts", "timeouts", func(fc config.FileConfig) any { return fc.Timeouts }},
 }
 
 func effectiveProfilesDir(fc config.FileConfig) string {

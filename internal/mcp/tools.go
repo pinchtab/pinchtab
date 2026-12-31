@@ -17,7 +17,7 @@ var scrollStepDescription = strconv.Itoa(scroll.StepPixels) + "px"
 
 // allTools returns every MCP tool exposed by the PinchTab MCP server.
 func allTools() []mcp.Tool {
-	return []mcp.Tool{
+	return annotateTools([]mcp.Tool{
 		mcp.NewTool("pinchtab_navigate",
 			mcp.WithDescription("Navigate to a URL in the browser"),
 			mcp.WithString("url", mcp.Required(), mcp.Description("The URL to navigate to")),
@@ -92,11 +92,13 @@ func allTools() []mcp.Tool {
 				mcp.Description("Browser to use for this request (e.g. chrome, cloak). The static ghost-chrome runtime cannot paint, so it falls back to chrome.")),
 		),
 		mcp.NewTool("pinchtab_get_text",
-			mcp.WithDescription("Extract readable text content from the current page. Inherits the current frame scope for the tab unless no frame is selected."),
+			mcp.WithDescription("Extract readable text from the page, or one element when selector is given. Uses the tab's frame scope."),
 			tabIDParam(),
-			mcp.WithString("mode", mcp.Description("Extraction mode: 'readability' (default), 'raw', or 'markdown' (preserves links and tables; best for articles). Supersedes raw.")),
-			mcp.WithBoolean("raw", mcp.Description("Return raw text without formatting")),
-			mcp.WithString("format", mcp.Description("Response format: 'text'/'plain' for plain text, default JSON envelope")),
+			selectorParam(),
+			selectorAliasParams(),
+			mcp.WithString("mode", mcp.Description("'readability' (default), 'raw', or 'markdown' (keeps links and tables). Supersedes raw.")),
+			mcp.WithBoolean("raw", mcp.Description("Same as mode 'raw'")),
+			mcp.WithString("format", mcp.Description("'text'/'plain' for plain text; default JSON envelope")),
 			mcp.WithNumber("maxChars", mcp.Description("Maximum characters in response (e.g. 3000)")),
 			browserParam(),
 		),
@@ -152,6 +154,24 @@ func allTools() []mcp.Tool {
 			tabIDParam(),
 			browserParam(),
 		),
+		mcp.NewTool("pinchtab_check",
+			mcp.WithDescription("Check a checkbox, radio, switch or ARIA checkable control and verify it ended up checked. Already checked stays checked (unlike pinchtab_click, which toggles). Returns checked, controlType and verified; a text input is refused with 422 not_checkable."),
+			selectorParam(),
+			selectorAliasParams(),
+			queryParam(),
+			nodeIDParam(),
+			tabIDParam(),
+			browserParam(),
+		),
+		mcp.NewTool("pinchtab_uncheck",
+			mcp.WithDescription("Uncheck a checkbox, switch or ARIA checkable control and verify it ended up unchecked. Already unchecked stays unchecked. A checked radio cannot be cleared and is refused with 422 not_uncheckable: check another option in its group instead."),
+			selectorParam(),
+			selectorAliasParams(),
+			queryParam(),
+			nodeIDParam(),
+			tabIDParam(),
+			browserParam(),
+		),
 		mcp.NewTool("pinchtab_select",
 			mcp.WithDescription("Select a dropdown option by value or visible text"),
 			mcp.WithString("selector", mcp.Description("Unified selector for the select element. Non-ref selectors resolve in the current frame scope.")),
@@ -173,9 +193,10 @@ func allTools() []mcp.Tool {
 			mcp.WithNumber("deltaX", mcp.Description("Horizontal wheel delta for precise scrolling")),
 			mcp.WithNumber("deltaY", mcp.Description("Vertical wheel delta for precise scrolling")),
 			mcp.WithString("direction", mcp.Description(
-				"Convenience direction: 'down', 'left', 'right' or 'up'. Moves "+scrollStepDescription+
+				"Convenience direction: 'down', 'left', 'right' or 'up' moves "+scrollStepDescription+
 					" per step, the same distance as the CLI's `pinchtab scroll <direction>`; multiply it with 'steps' or override it with 'pixels'. "+
 					"With a selector or nodeId it scrolls that far INSIDE the element (wheel semantics) rather than revealing it. "+
+					"'top'/'bottom' jump to the page end, without selector or pixels. "+
 					"It cannot be combined with deltaX/deltaY, which set their own magnitude.")),
 			mcp.WithNumber("steps", mcp.Description("Multiplier for direction-based scrolling (default 1), so steps=2 moves twice "+scrollStepDescription)),
 			mcp.WithNumber("x", mcp.Description("Optional X coordinate for wheel target")),
@@ -273,15 +294,23 @@ func allTools() []mcp.Tool {
 		),
 		mcp.NewTool("pinchtab_cookies_set",
 			mcp.WithDescription("Set one cookie on the current page, for reusing an authenticated session. An empty value blanks the cookie without deleting it."),
-			mcp.WithString("name", mcp.Required(), mcp.Description("Cookie name")),
+			cookieNameParam(),
 			mcp.WithString("value", mcp.Required(), mcp.Description("Cookie value; an empty string blanks the cookie")),
 			mcp.WithString("url", mcp.Description("Target URL (default: the tab's current page)")),
-			mcp.WithString("domain", mcp.Description("Cookie domain")),
-			mcp.WithString("path", mcp.Description("Cookie path")),
+			cookieDomainParam(),
+			cookiePathParam(),
 			mcp.WithString("sameSite", mcp.Description("SameSite attribute: Strict, Lax or None")),
 			mcp.WithBoolean("secure", mcp.Description("Mark the cookie Secure")),
 			mcp.WithBoolean("httpOnly", mcp.Description("Mark the cookie HttpOnly")),
 			mcp.WithNumber("expires", mcp.Description("Expiry as a Unix timestamp in seconds; omit for a session cookie")),
+			tabIDParam(),
+		),
+		mcp.NewTool("pinchtab_cookies_delete",
+			mcp.WithDescription("Delete one cookie by name; without url or domain it is matched against the tab's current page."),
+			cookieNameParam(),
+			mcp.WithString("url", mcp.Description("URL the cookie applies to (default: the tab's current page)")),
+			cookieDomainParam(),
+			cookiePathParam(),
 			tabIDParam(),
 		),
 		mcp.NewTool("pinchtab_connect_profile",
@@ -290,7 +319,7 @@ func allTools() []mcp.Tool {
 		),
 
 		mcp.NewTool("pinchtab_wait",
-			mcp.WithDescription("Wait for one condition; 'for' picks which and 'value' carries it. for='ms': wait a specified number of milliseconds (max 30000; needs no browser). for='selector': wait for an element matching a unified selector (CSS, XPath, text, or ref) to appear or disappear on the page — see 'state'. for='text': wait for specific text to appear on the page. for='url': wait for the page URL to match a glob pattern (e.g. '**/dashboard'). for='load': wait for a page load state — 'ready-state' (readyState=complete), 'content-loaded' (readyState in {interactive, complete}), or 'network-idle' (0 in-flight requests for 500ms). for='function': wait for a JavaScript expression to return a truthy value."),
+			mcp.WithDescription("Wait for one condition; 'for' picks which and 'value' carries it. for='ms': wait a specified number of milliseconds (max 30000; needs no browser). for='selector': wait for an element matching a unified selector (CSS, XPath, text, or ref) to appear or disappear on the page — see 'state'. for='text': wait for specific text to appear on the page. for='url': wait for the page URL to match a glob pattern ('**' and '*' only; a '?' starts the query) anchored at the end of the URL; the query and fragment are ignored unless the pattern has one (e.g. '**/dashboard' matches https://h/dashboard?tab=1, not ...?next=/dashboard). for='load': wait for a page load state — 'ready-state' (readyState=complete), 'content-loaded' (readyState in {interactive, complete}), or 'network-idle' (0 in-flight requests for 500ms). for='function': wait for a JavaScript expression to return a truthy value."),
 			mcp.WithString("for", mcp.Required(), mcp.Enum("ms", "selector", "text", "url", "load", "function"), mcp.Description("What to wait for")),
 			mcp.WithString("value", mcp.Required(), mcp.Description("What to wait for, read as 'for' says: a millisecond count, a selector, page text, a URL glob pattern, a load state, or a JavaScript expression")),
 			timeoutMsParam(),
@@ -353,7 +382,7 @@ func allTools() []mcp.Tool {
 		),
 
 		mcp.NewTool("pinchtab_record",
-			mcp.WithDescription("Record browser activity; 'action' picks which. action='start': start recording — requires security.allowScreencast, and GIF works without ffmpeg while WebM/MP4 need ffmpeg. action='stop': stop recording and save the encoded file; encoding may take a while for long recordings. action='status': check active recording status (format, fps, duration, frame count)."),
+			mcp.WithDescription("Record browser activity; 'action' picks which. action='start': start recording — requires security.allowScreencast, and GIF works without ffmpeg while WebM/MP4 need ffmpeg. action='stop': stop recording and save the encoded file; encoding may take a while for long recordings. action='status': check recording status. tabId scopes stop/status to the recording tab (409 otherwise)."),
 			mcp.WithString("action", mcp.Required(), mcp.Enum("start", "stop", "status"), mcp.Description("Recording action to take")),
 			mcp.WithString("file", mcp.Description("Output file path for action start/stop (.gif, .webm, or .mp4); the format is read from the extension, and stop must be given the same path start was")),
 			mcp.WithNumber("fps", mcp.Description("Frames per second 1-30 (default: 5)")),
@@ -388,5 +417,5 @@ func allTools() []mcp.Tool {
 		memoryTool(),
 		memorySnapshotTool(),
 		memoryCompareTool(),
-	}
+	})
 }

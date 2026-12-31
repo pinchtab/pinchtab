@@ -22,7 +22,7 @@ OK
 | `--json` | Full JSON response |
 | `--tab` | Target specific tab |
 
-Common keys include `Enter`, `Tab`, `Escape`, `ArrowDown`, `ArrowUp`, `Backspace`, `Delete`.
+Common keys include `Enter`, `Tab`, `Escape`, `ArrowDown`, `ArrowUp`, `Backspace`, `Delete`. Key names are case-insensitive (`enter` is `Enter`). A key must be a named key or a single character: anything else, such as the typo `Entr`, is refused with `400 unknown_key` before any element is focused, so a mistyped name is never typed into the field as text.
 
 CLI usage is `pinchtab press [ref] <key|chord>`: with two arguments the first is a selector or ref that is focused before the key is sent (API: `ref` or `selector`).
 

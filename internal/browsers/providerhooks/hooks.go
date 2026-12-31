@@ -12,7 +12,7 @@ import (
 // generic server/orchestrator code.
 type Hooks struct {
 	DecorateBridge func(bridge.BridgeAPI, *config.RuntimeConfig) bridge.BridgeAPI
-	CleanupProfile func(string)
+	CleanupProfile func(string) error
 	Shutdown       func()
 }
 
@@ -37,14 +37,14 @@ func DecorateBridge(browserID string, api bridge.BridgeAPI, cfg *config.RuntimeC
 	return hooks.DecorateBridge(api, cfg)
 }
 
-func CleanupProfile(browserID, profileDir string) {
+func CleanupProfile(browserID, profileDir string) error {
 	mu.RLock()
 	hooks, ok := registry[browserID]
 	mu.RUnlock()
 	if !ok || hooks.CleanupProfile == nil {
-		return
+		return nil
 	}
-	hooks.CleanupProfile(profileDir)
+	return hooks.CleanupProfile(profileDir)
 }
 
 func Shutdown(browserID string) {

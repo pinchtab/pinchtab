@@ -49,9 +49,15 @@ end_test
 
 start_test "pinchtab select"
 pt_ok nav "${FIXTURES_URL}/form.html"
-pt_ok snap --interactive
-pt select e0 "option1" 2>/dev/null
-pass_assert "select command executed"
+pt_ok select "#country" "us"
+pt_ok eval 'document.querySelector("#country").value'
+assert_output_contains "us" "the <select> holds the chosen option"
+pt_fail select "#username" "us"
+if grep -q "not_a_select" <<<"$PT_OUT$PT_ERR"; then
+  pass_assert "a text input is refused as not_a_select"
+else
+  fail_assert "a text input is refused as not_a_select"
+fi
 end_test
 
 # ─────────────────────────────────────────────────────────────────

@@ -130,6 +130,32 @@ func TestRecordStatusReachesTheStatusEndpoint(t *testing.T) {
 	}
 }
 
+func TestRecordStopAndStatusForwardTheTabID(t *testing.T) {
+	var stopBody map[string]any
+	var statusQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/record/stop":
+			_ = json.NewDecoder(r.Body).Decode(&stopBody)
+			_, _ = w.Write([]byte(`{"status":"discarded"}`))
+		case "/record/status":
+			statusQuery = r.URL.RawQuery
+			_, _ = w.Write([]byte(`{"state":"idle"}`))
+		}
+	}))
+	defer srv.Close()
+
+	callTool(t, "pinchtab_record", map[string]any{"action": "stop", "file": filepath.Join(t.TempDir(), "out.gif"), "tabId": "tab7"}, srv)
+	if stopBody["tabId"] != "tab7" {
+		t.Errorf("stop body = %v, want tabId tab7", stopBody)
+	}
+	callTool(t, "pinchtab_record", map[string]any{"action": "status", "tabId": "tab7"}, srv)
+	if statusQuery != "tabId=tab7" {
+		t.Errorf("status query = %q, want tabId=tab7", statusQuery)
+	}
+}
+
 func TestRecordRefusesAnUnknownAction(t *testing.T) {
 	srv := mockPinchTab()
 	defer srv.Close()

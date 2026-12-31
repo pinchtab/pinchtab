@@ -36,11 +36,93 @@ func logLaunchBinaryFailure(instanceID, profile, binary string, cause error) {
 	slog.Error("instance launch failed to exec the launch binary", attrs...)
 }
 
+var profileOwnerCheck = bridge.ProfileOwner
+
+func (o *Orchestrator) recordBlockedLaunch(inst *InstanceInternal) {
+	o.mu.Lock()
+	o.dropBlockedLaunchesLocked(inst.ProfileName)
+	o.instances[inst.ID] = inst
+	o.syncInstanceToManager(&inst.Instance)
+	o.mu.Unlock()
+	slog.Error("instance launch blocked: profile held by another process", "id", inst.ID, "profile", inst.ProfileName, "err", inst.Error)
+}
+
+func (o *Orchestrator) dropBlockedLaunchesLocked(profileName string) {
+	for id, inst := range o.instances {
+		if inst.launchBlocked && inst.ProfileName == profileName {
+			delete(o.instances, id)
+			o.removeInstanceFromManager(id)
+		}
+	}
+}
+
 func (o *Orchestrator) Launch(name, port string, headless bool, extensionPaths []string) (*bridge.Instance, error) {
 	opts := LaunchOptions{
 		ExtensionPaths: extensionPaths,
 	}
 	return o.LaunchWithTargetSelection(name, port, headless, "", nil, opts)
+}
+
+type InstanceAlreadyRunningError struct {
+	Instance  bridge.Instance
+	PortClash bool
+}
+
+func (e *InstanceAlreadyRunningError) Error() string {
+	if e.PortClash {
+		return fmt.Sprintf("port %s already in use by instance %s (profile %q)", e.Instance.Port, e.Instance.ID, e.Instance.ProfileName)
+	}
+	return fmt.Sprintf("profile %q already has an active instance %s (%s)", e.Instance.ProfileName, e.Instance.ID, e.Instance.Status)
+}
+
+func (e *InstanceAlreadyRunningError) Details() map[string]any {
+	return map[string]any{
+		"instanceId": e.Instance.ID,
+		"profile":    e.Instance.ProfileName,
+		"port":       e.Instance.Port,
+		"url":        e.Instance.URL,
+		"status":     e.Instance.Status,
+		"hint":       fmt.Sprintf("reuse instance %s at %s, or stop it with DELETE /instances/%s", e.Instance.ID, e.Instance.URL, e.Instance.ID),
+	}
+}
+
+type PortInUseError struct {
+	Port    string
+	PID     int
+	Command string
+}
+
+func (e *PortInUseError) Error() string {
+	if e.PID <= 0 {
+		return fmt.Sprintf("instance port %s is already in use on this machine", e.Port)
+	}
+	process := fmt.Sprintf("pid %d", e.PID)
+	if e.Command != "" {
+		process = fmt.Sprintf("%s (%s)", process, e.Command)
+	}
+	owner := "the process"
+	if strings.Contains(strings.ToLower(e.Command), "pinchtab") {
+		owner = "the stale process"
+	}
+	return fmt.Sprintf("instance port %s is already in use by %s; stop %s and restart PinchTab, for example: kill %d", e.Port, process, owner, e.PID)
+}
+
+func (e *PortInUseError) Details() map[string]any {
+	details := map[string]any{"port": e.Port, "hint": "pick another port, or stop the process holding it"}
+	if e.PID > 0 {
+		details["pid"] = e.PID
+		details["command"] = e.Command
+	}
+	return details
+}
+
+func (o *Orchestrator) activeInstanceOnPortLocked(port string) (*InstanceInternal, bool) {
+	for _, inst := range o.instances {
+		if inst.Port == port && instanceIsActive(inst) {
+			return inst, true
+		}
+	}
+	return nil, false
 }
 
 func (o *Orchestrator) LaunchWithOptions(name, port string, headless bool, opts LaunchOptions) (*bridge.Instance, error) {
@@ -67,12 +149,17 @@ func (o *Orchestrator) LaunchWithOptions(name, port string, headless bool, opts 
 		reservedPorts = append(reservedPorts, allocatedPort)
 		o.mu.Lock()
 	} else {
-		o.mu.Unlock()
 		portInt, err := parsePortNumber(port)
 		if err != nil {
+			o.mu.Unlock()
 			return nil, err
 		}
 		port = strconv.Itoa(portInt)
+		if holder, held := o.activeInstanceOnPortLocked(port); held {
+			o.mu.Unlock()
+			return nil, &InstanceAlreadyRunningError{Instance: holder.Instance, PortClash: true}
+		}
+		o.mu.Unlock()
 		if err := o.ports().ReservePort(portInt); err != nil {
 			return nil, fmt.Errorf("failed to reserve port %s: %w", port, err)
 		}
@@ -82,20 +169,20 @@ func (o *Orchestrator) LaunchWithOptions(name, port string, headless bool, opts 
 		o.mu.Lock()
 	}
 
+	if holder, held := o.activeInstanceOnPortLocked(port); held {
+		o.mu.Unlock()
+		return nil, &InstanceAlreadyRunningError{Instance: holder.Instance, PortClash: true}
+	}
 	for _, inst := range o.instances {
-		if inst.Port == port && instanceIsActive(inst) {
-			o.mu.Unlock()
-			return nil, fmt.Errorf("port %s already in use by instance %q", port, inst.ProfileName)
-		}
 		if inst.ProfileName == name && instanceIsActive(inst) {
 			o.mu.Unlock()
-			return nil, fmt.Errorf("profile %q already has an active instance (%s)", name, inst.Status)
+			return nil, &InstanceAlreadyRunningError{Instance: inst.Instance}
 		}
 	}
 	portInspection := o.runner.InspectPort(port)
 	if !portInspection.Available {
 		o.mu.Unlock()
-		err := portConflictError(port, portInspection)
+		err := &PortInUseError{Port: port, PID: portInspection.PID, Command: strings.TrimSpace(portInspection.Command)}
 		slog.Error("instance launch blocked by port conflict", "profile", name, "port", port, "pid", portInspection.PID, "command", portInspection.Command, "error", err.Error())
 		return nil, err
 	}
@@ -105,7 +192,7 @@ func (o *Orchestrator) LaunchWithOptions(name, port string, headless bool, opts 
 
 	if inst, ok := o.instances[instanceID]; ok && inst.Status == "running" {
 		o.mu.Unlock()
-		return nil, fmt.Errorf("instance already running for profile %q", name)
+		return nil, &InstanceAlreadyRunningError{Instance: inst.Instance}
 	}
 
 	o.mu.Unlock()
@@ -121,6 +208,21 @@ func (o *Orchestrator) LaunchWithOptions(name, port string, headless bool, opts 
 		if resolvedPath, err := o.profiles.ProfilePath(name); err == nil {
 			profilePath = resolvedPath
 		}
+	}
+	if err := profileOwnerCheck(profilePath); err != nil {
+		o.recordBlockedLaunch(&InstanceInternal{
+			Instance: bridge.Instance{
+				ID:          instanceID,
+				ProfileID:   profileID,
+				ProfileName: name,
+				Port:        port,
+				Status:      "error",
+				Error:       err.Error(),
+				StartTime:   time.Now(),
+			},
+			launchBlocked: true,
+		})
+		return nil, err
 	}
 	if err := os.MkdirAll(filepath.Join(profilePath, "Default"), 0755); err != nil {
 		return nil, fmt.Errorf("create profile dir: %w", err)
@@ -170,14 +272,7 @@ func (o *Orchestrator) LaunchWithOptions(name, port string, headless bool, opts 
 		return nil, fmt.Errorf("write child config: %w", err)
 	}
 
-	envOverrides := map[string]string{
-		"PINCHTAB_PORT":   port,
-		"PINCHTAB_CONFIG": childConfigPath,
-	}
-	if o.internalToken != "" {
-		envOverrides["PINCHTAB_INTERNAL_TOKEN"] = o.internalToken
-	}
-	env := mergeEnvWithOverrides(filterEnvWithPrefixes(os.Environ(), "PINCHTAB_"), envOverrides)
+	env := o.childEnv(port, childConfigPath)
 
 	if opts.Browser != "" {
 		var configured []string
@@ -238,6 +333,7 @@ func (o *Orchestrator) LaunchWithOptions(name, port string, headless bool, opts 
 	// snapshotWithFallbackMetadata already returns a detached copy for the
 	// fallback path; this makes the plain path agree.
 	o.mu.Lock()
+	o.dropBlockedLaunchesLocked(name)
 	o.instances[instanceID] = inst
 	snapshot := inst.Instance
 	o.mu.Unlock()

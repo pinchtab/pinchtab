@@ -1,11 +1,13 @@
 package handlers
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/pinchtab/pinchtab/internal/bridge"
 	"github.com/pinchtab/pinchtab/internal/config"
 )
 
@@ -123,6 +125,39 @@ func TestInspectRoutesRegistered(t *testing.T) {
 			mux.ServeHTTP(w, req)
 			if w.Code == http.StatusNotFound && strings.Contains(w.Body.String(), "404 page not found") {
 				t.Fatalf("route %s not registered", path)
+			}
+		})
+	}
+}
+
+type staleRefBridge struct{ *mockBridge }
+
+func (staleRefBridge) GetRefCache(string) *bridge.RefCache {
+	return &bridge.RefCache{Refs: map[string]int64{"e1": 7}}
+}
+
+func TestInspectByUnknownRefAnswersElementNotFound(t *testing.T) {
+	cases := []struct {
+		name   string
+		bridge bridge.BridgeAPI
+		path   string
+		fn     func(*Handlers) http.HandlerFunc
+	}{
+		{"styles stale ref", staleRefBridge{&mockBridge{}}, "/styles?ref=e9", func(h *Handlers) http.HandlerFunc { return h.HandleStyles }},
+		{"styles no snapshot", &mockBridge{}, "/styles?ref=e0", func(h *Handlers) http.HandlerFunc { return h.HandleStyles }},
+		{"html stale ref", staleRefBridge{&mockBridge{}}, "/html?ref=e9", func(h *Handlers) http.HandlerFunc { return h.HandleHTML }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := New(tc.bridge, &config.RuntimeConfig{}, nil, nil, nil)
+			w := httptest.NewRecorder()
+			tc.fn(h)(w, httptest.NewRequest("GET", tc.path, nil))
+			var body struct {
+				Code string `json:"code"`
+			}
+			_ = json.Unmarshal(w.Body.Bytes(), &body)
+			if w.Code != http.StatusNotFound || body.Code != CodeElementNotFound {
+				t.Fatalf("status %d code %q, want 404 %s: an agent must re-snapshot, not retry: %s", w.Code, body.Code, CodeElementNotFound, w.Body.String())
 			}
 		})
 	}

@@ -85,17 +85,11 @@ func (o *Orchestrator) proxyResolvedTab(w http.ResponseWriter, r *http.Request, 
 }
 
 func (o *Orchestrator) proxyToInstance(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-
-	o.mu.RLock()
-	inst, ok := o.instances[id]
-	o.mu.RUnlock()
-
+	inst, ok := o.instanceOr404(w, r)
 	if !ok {
-		httpx.Error(w, 404, fmt.Errorf("instance %q not found", id))
 		return
 	}
-
+	id := r.PathValue("id")
 	if inst.Status != "running" {
 		httpx.Error(w, 503, fmt.Errorf("instance %q is not running (status: %s)", id, inst.Status))
 		return
@@ -179,7 +173,8 @@ func (o *Orchestrator) findRunningInstanceByTabID(tabID string) (*InstanceIntern
 	instances := make([]*InstanceInternal, 0, len(o.instances))
 	for _, inst := range o.instances {
 		if inst.Status == "running" && instanceIsActive(inst) {
-			instances = append(instances, inst)
+			snapshot := *inst
+			instances = append(instances, &snapshot)
 		}
 	}
 	o.mu.RUnlock()
@@ -201,9 +196,7 @@ func (o *Orchestrator) findRunningInstanceByTabID(tabID string) (*InstanceIntern
 func (o *Orchestrator) handleProxyScreencast(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 
-	o.mu.RLock()
-	inst, ok := o.instances[id]
-	o.mu.RUnlock()
+	inst, ok := o.instanceSnapshot(id)
 	if !ok || inst.Status != "running" {
 		httpx.Error(w, 404, fmt.Errorf("instance not found or not running"))
 		return
@@ -300,7 +293,8 @@ func (o *Orchestrator) proxyTargetInstance(targetURL *url.URL) *InstanceInternal
 			continue
 		}
 		if sameOrigin(baseURL, targetURL) {
-			return inst
+			snapshot := *inst
+			return &snapshot
 		}
 	}
 	return nil
@@ -364,10 +358,8 @@ func (o *Orchestrator) AuthorizeTabRequest(tabID string, req *http.Request) erro
 	if err != nil {
 		return fmt.Errorf("tab %q not found: %w", tabID, err)
 	}
-	o.mu.RLock()
-	internal := o.instances[inst.ID]
-	o.mu.RUnlock()
-	if internal == nil {
+	internal, ok := o.instanceSnapshot(inst.ID)
+	if !ok {
 		return fmt.Errorf("instance %q for tab %q is no longer tracked", inst.ID, tabID)
 	}
 	o.applyInstanceAuth(req, internal)
@@ -378,9 +370,6 @@ func classifyLaunchError(err error) int {
 	msg := err.Error()
 	if strings.Contains(msg, "cannot contain") || strings.Contains(msg, "cannot be empty") {
 		return 400
-	}
-	if strings.Contains(msg, "already") || strings.Contains(msg, "in use") {
-		return 409
 	}
 	return 500
 }
@@ -532,5 +521,29 @@ func (o *Orchestrator) singleRunningInstance() *InstanceInternal {
 		}
 		only = inst
 	}
-	return only
+	if only == nil {
+		return nil
+	}
+	snapshot := *only
+	return &snapshot
+}
+
+func (o *Orchestrator) instanceOr404(w http.ResponseWriter, r *http.Request) (*InstanceInternal, bool) {
+	id := r.PathValue("id")
+	inst, ok := o.instanceSnapshot(id)
+	if !ok {
+		httpx.Error(w, 404, fmt.Errorf("instance %q not found", id))
+	}
+	return inst, ok
+}
+
+func (o *Orchestrator) instanceSnapshot(id string) (*InstanceInternal, bool) {
+	o.mu.RLock()
+	defer o.mu.RUnlock()
+	inst, ok := o.instances[id]
+	if !ok {
+		return nil, false
+	}
+	snapshot := *inst
+	return &snapshot, true
 }

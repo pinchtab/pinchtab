@@ -42,12 +42,6 @@ Pinchtab depends on the following open-source packages. All are compatible with 
 - **URL:** https://github.com/gobwas/httphead
 - **Purpose:** HTTP header parsing (ws dependency)
 
-### gobwas/pool
-- **License:** MIT
-- **Copyright:** (c) 2017-2019 Sergey Kamardin
-- **URL:** https://github.com/gobwas/pool
-- **Purpose:** Pool utilities (ws dependency)
-
 ### golang.org/x/sys
 - **License:** BSD 3-Clause
 - **Copyright:** (c) 2009 The Go Authors
@@ -103,7 +97,6 @@ page, not Go module dependencies.
 | go-json-experiment/json | BSD 3-Clause | ✅ |
 | gobwas/ws | MIT | ✅ |
 | gobwas/httphead | MIT | ✅ |
-| gobwas/pool | MIT | ✅ |
 | golang.org/x/sys | BSD 3-Clause | ✅ |
 | github.com/ledongthuc/pdf | BSD 3-Clause | ✅ |
 | github.com/orisano/pixelmatch | MIT | ✅ |

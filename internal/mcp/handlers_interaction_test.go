@@ -516,6 +516,48 @@ func TestHandleFill(t *testing.T) {
 	}
 }
 
+func TestCheckAndUncheckReachTheirOwnActionKindsWithTheRememberedVocab(t *testing.T) {
+	for _, tc := range []struct{ tool, kind string }{{"pinchtab_check", "check"}, {"pinchtab_uncheck", "uncheck"}} {
+		t.Run(tc.tool, func(t *testing.T) {
+			srv, _ := rotatingVocabServer("vocab-1")
+			defer srv.Close()
+			c := NewClient(srv.URL, "")
+
+			callSharedTool(t, c, "pinchtab_snapshot", map[string]any{"tabId": "t1"})
+			result := callSharedTool(t, c, tc.tool, map[string]any{"ref": "e5", "tabId": "t1"})
+			if result.IsError {
+				t.Fatalf("%s refused: %s", tc.tool, resultText(t, result))
+			}
+			body, _ := resultJSON(t, result)["body"].(map[string]any)
+			if body["kind"] != tc.kind {
+				t.Errorf("%s posted kind %v, want %s: only the verified check kinds are idempotent, a click toggles", tc.tool, body["kind"], tc.kind)
+			}
+			if got, ok := actionVocabSent(t, result); !ok || got != "vocab-1" {
+				t.Errorf("%s carried vocab %q (sent: %v), want the snapshot's token so a superseded ref is refused", tc.tool, got, ok)
+			}
+
+			missing := callSharedTool(t, c, tc.tool, map[string]any{"tabId": "t1"})
+			if !missing.IsError || !strings.Contains(resultText(t, missing), "selector") {
+				t.Errorf("%s without a target = %+v, want a refusal naming selector", tc.tool, missing.Content)
+			}
+		})
+	}
+}
+
+func TestCheckSurfacesTheBridgeRefusalCode(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_, _ = io.WriteString(w, `{"code":"not_uncheckable","error":"a checked radio cannot be unchecked: check another option in its group instead","retryable":false}`)
+	}))
+	defer srv.Close()
+
+	result := callTool(t, "pinchtab_uncheck", map[string]any{"selector": "#r"}, srv)
+	if !result.IsError || !strings.Contains(resultText(t, result), "not_uncheckable") {
+		t.Fatalf("uncheck on a refused radio = %+v, want isError carrying not_uncheckable", result.Content)
+	}
+}
+
 func TestHandleHover(t *testing.T) {
 	srv := mockPinchTab()
 	defer srv.Close()
@@ -555,6 +597,8 @@ var actionToolTargets = []struct {
 	{tool: "pinchtab_fill", requiredArgs: map[string]any{"value": "v"}, selectorOptionalWithNodeID: true},
 	{tool: "pinchtab_select", requiredArgs: map[string]any{"value": "v"}, selectorOptionalWithNodeID: true},
 	{tool: "pinchtab_scroll_into_view", selectorOptionalWithNodeID: true},
+	{tool: "pinchtab_check", selectorOptionalWithNodeID: true},
+	{tool: "pinchtab_uncheck", selectorOptionalWithNodeID: true},
 	{tool: "pinchtab_scroll"},
 	{tool: "pinchtab_key", requiredArgs: map[string]any{"action": "press", "key": "Enter"}},
 }
@@ -1002,7 +1046,7 @@ func TestScrollDirectionMovesTheSameDistanceOnBothSurfaces(t *testing.T) {
 
 			cliBody := cliScrollBody(t, keyword)
 
-			for _, field := range []string{"kind", "scrollX", "scrollY"} {
+			for _, field := range []string{"kind", "scrollX", "scrollY", scroll.PageEndField} {
 				if fmt.Sprint(mcpBody[field]) != fmt.Sprint(cliBody[field]) {
 					t.Errorf("%q: MCP posted %s=%v, the CLI posted %s=%v — the same keyword must mean the same distance on both surfaces\nMCP: %v\nCLI: %v",
 						keyword, field, mcpBody[field], field, cliBody[field], mcpBody, cliBody)
@@ -1055,8 +1099,8 @@ func TestScrollDirectionAcceptsEveryOwnedKeyword(t *testing.T) {
 		}
 		body, _ := resultJSON(t, r)["body"].(map[string]any)
 		want, _ := scroll.DirectionFor(keyword)
-		if got, _ := body[want.Axis].(float64); got != float64(want.Delta) {
-			t.Errorf("direction %q posted %s=%v, want %d", keyword, want.Axis, got, want.Delta)
+		if got := fmt.Sprint(body[want.Axis]); got != fmt.Sprint(want.Value()) {
+			t.Errorf("direction %q posted %s=%v, want %v", keyword, want.Axis, got, want.Value())
 		}
 	}
 
@@ -1307,5 +1351,29 @@ func TestAValidLaterSelectorAliasStillWinsOverAMistypedEarlierOne(t *testing.T) 
 	body, _ := resultJSON(t, r)["body"].(map[string]any)
 	if got, _ := body["selector"].(string); got != "e5" {
 		t.Errorf("posted selector = %q, want the valid alias e5", got)
+	}
+}
+
+func TestAPageEndDirectionJumpsThePageAndRefusesAnElementOrDistance(t *testing.T) {
+	srv := mockPinchTab()
+	defer srv.Close()
+
+	body, _ := resultJSON(t, callTool(t, "pinchtab_scroll", map[string]any{"direction": "bottom"}, srv))["body"].(map[string]any)
+	if body[scroll.PageEndField] != scroll.PageBottom || body["kind"] != "scroll" {
+		t.Errorf("direction bottom posted %v, want a page scroll with %s=%s", body, scroll.PageEndField, scroll.PageBottom)
+	}
+
+	for name, extra := range map[string]map[string]any{
+		"selector": {"selector": "#feed"},
+		"nodeId":   {"nodeId": float64(42)},
+		"pixels":   {"pixels": float64(300)},
+	} {
+		args := map[string]any{"direction": "top"}
+		for k, v := range extra {
+			args[k] = v
+		}
+		if res := callTool(t, "pinchtab_scroll", args, srv); !res.IsError {
+			t.Errorf("direction top with %s was accepted; a page end takes no element or distance", name)
+		}
 	}
 }

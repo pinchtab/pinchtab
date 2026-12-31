@@ -26,6 +26,7 @@ type findMockBridge struct {
 
 func (m *findMockBridge) GetDialogManager() *bridge.DialogManager        { return nil }
 func (m *findMockBridge) EnsureBrowser(cfg *config.RuntimeConfig) error  { return nil }
+func (m *findMockBridge) BrowserContext() context.Context                { return nil }
 func (m *findMockBridge) RestartBrowser(cfg *config.RuntimeConfig) error { return nil }
 
 func (m *findMockBridge) TabContext(tabID string) (*bridge.TabHandle, string, error) {
@@ -44,7 +45,7 @@ func (m *findMockBridge) GetRefCache(tabID string) *bridge.RefCache {
 }
 
 func (m *findMockBridge) SetRefCache(tabID string, cache *bridge.RefCache) {}
-func (m *findMockBridge) DeleteRefCache(tabID string)                      {}
+func (m *findMockBridge) SupersedeRefCache(tabID string)                   {}
 func (m *findMockBridge) AvailableActions() []string                       { return nil }
 func (m *findMockBridge) TabLockInfo(tabID string) *bridge.LockInfo        { return nil }
 func (m *findMockBridge) GetCrashLogs() []string                           { return nil }

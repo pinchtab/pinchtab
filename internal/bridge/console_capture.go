@@ -2,6 +2,8 @@ package bridge
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/url"
 	"strings"
 	"sync"
@@ -50,19 +52,7 @@ func (tm *TabManager) setupConsoleCapture(ctx context.Context, rawCDPID string) 
 			if !recordViaRuntime {
 				return
 			}
-			var msg string
-			for _, arg := range ev.Args {
-				if len(arg.Value) > 0 {
-					val := string(arg.Value)
-					if len(val) >= 2 && val[0] == '"' && val[len(val)-1] == '"' {
-						val = val[1 : len(val)-1]
-					}
-					msg += val
-				} else if arg.Description != "" {
-					msg += arg.Description
-				}
-				msg += " "
-			}
+			msg := consoleMessage(ev.Args)
 
 			var ts time.Time
 			if ev.Timestamp != nil {
@@ -95,41 +85,10 @@ func (tm *TabManager) setupConsoleCapture(ctx context.Context, rawCDPID string) 
 			if !recordViaRuntime {
 				return
 			}
-			msg := ev.ExceptionDetails.Text
-			if ev.ExceptionDetails.Exception != nil && ev.ExceptionDetails.Exception.Description != "" {
-				msg += ": " + ev.ExceptionDetails.Exception.Description
-			}
-
-			var ts time.Time
-			if ev.Timestamp != nil {
-				ts = time.Time(*ev.Timestamp)
-			} else {
-				ts = time.Now()
-			}
-
-			source := exceptionSource(ev.ExceptionDetails)
-			if source == "" {
-				execContextMu.RLock()
-				source = execContextSources[ev.ExceptionDetails.ExecutionContextID]
-				execContextMu.RUnlock()
-			}
-			if isInternalConsoleSource(source) {
-				return
-			}
-
-			stack := ""
-			if ev.ExceptionDetails.Exception != nil {
-				stack = ev.ExceptionDetails.Exception.Description
-			}
-
-			tm.logStore.AddErrorLog(rawCDPID, ErrorEntry{
-				Timestamp: ts,
-				Message:   msg,
-				URL:       ev.ExceptionDetails.URL,
-				Line:      ev.ExceptionDetails.LineNumber,
-				Column:    ev.ExceptionDetails.ColumnNumber,
-				Stack:     stack,
-			})
+			execContextMu.RLock()
+			contextSource := execContextSources[ev.ExceptionDetails.ExecutionContextID]
+			execContextMu.RUnlock()
+			tm.recordRuntimeException(rawCDPID, ev, contextSource)
 		}
 	})
 
@@ -148,6 +107,74 @@ func (tm *TabManager) setupConsoleCapture(ctx context.Context, rawCDPID string) 
 	if !recordViaRuntime {
 		go tm.runConsoleDomainFallback(ctx, rawCDPID)
 	}
+}
+
+func consoleMessage(args []*runtime.RemoteObject) string {
+	parts := make([]string, 0, len(args))
+	for _, arg := range args {
+		if arg != nil {
+			parts = append(parts, formatConsoleArg(arg))
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+func formatConsoleArg(arg *runtime.RemoteObject) string {
+	switch {
+	case arg.Type == runtime.TypeUndefined:
+		return "undefined"
+	case arg.Type == runtime.TypeString:
+		var text string
+		if err := json.Unmarshal(arg.Value, &text); err == nil {
+			return text
+		}
+	case arg.UnserializableValue != "":
+		return string(arg.UnserializableValue)
+	}
+	if arg.Preview != nil {
+		return formatObjectPreview(arg.Preview)
+	}
+	if arg.Description != "" {
+		return arg.Description
+	}
+	return string(arg.Value)
+}
+
+// Chrome's collapsed console line: one level deep, nested objects by their description.
+func formatObjectPreview(preview *runtime.ObjectPreview) string {
+	if preview.Type != runtime.TypeObject {
+		return preview.Description
+	}
+	switch preview.Subtype {
+	case runtime.SubtypeArray:
+		items := make([]string, 0, len(preview.Properties)+1)
+		for _, prop := range preview.Properties {
+			items = append(items, formatPropertyPreview(prop))
+		}
+		return "[" + strings.Join(withOverflow(items, preview.Overflow), ", ") + "]"
+	case "":
+		items := make([]string, 0, len(preview.Properties)+1)
+		for _, prop := range preview.Properties {
+			items = append(items, prop.Name+": "+formatPropertyPreview(prop))
+		}
+		return "{" + strings.Join(withOverflow(items, preview.Overflow), ", ") + "}"
+	default:
+		return preview.Description
+	}
+}
+
+func withOverflow(items []string, overflow bool) []string {
+	if overflow {
+		return append(items, "…")
+	}
+	return items
+}
+
+func formatPropertyPreview(prop *runtime.PropertyPreview) string {
+	if prop.Type == runtime.TypeString {
+		return "'" + prop.Value + "'"
+	}
+	return prop.Value
 }
 
 // runtimeEnableTimeout bounds the synchronous Runtime.enable in
@@ -191,6 +218,67 @@ func executionContextSource(ctx *runtime.ExecutionContextDescription) string {
 		return source
 	}
 	return strings.TrimSpace(ctx.Name)
+}
+
+func (tm *TabManager) recordRuntimeException(rawCDPID string, ev *runtime.EventExceptionThrown, contextSource string) {
+	msg := exceptionMessage(ev.ExceptionDetails)
+
+	var ts time.Time
+	if ev.Timestamp != nil {
+		ts = time.Time(*ev.Timestamp)
+	} else {
+		ts = time.Now()
+	}
+
+	source := exceptionSource(ev.ExceptionDetails)
+	if source == "" {
+		source = contextSource
+	}
+	if isInternalConsoleSource(source) {
+		return
+	}
+
+	stack := ""
+	if ev.ExceptionDetails.Exception != nil {
+		stack = ev.ExceptionDetails.Exception.Description
+	}
+
+	line, column := exceptionLocation(ev.ExceptionDetails)
+	tm.logStore.AddErrorLog(rawCDPID, ErrorEntry{
+		Timestamp: ts,
+		Message:   msg,
+		URL:       ev.ExceptionDetails.URL,
+		Line:      line,
+		Column:    column,
+		Stack:     stack,
+	})
+}
+
+func exceptionLocation(details *runtime.ExceptionDetails) (line, column int64) {
+	if details == nil || (details.ScriptID == "" && strings.TrimSpace(details.URL) == "") {
+		return 0, 0
+	}
+	return details.LineNumber + 1, details.ColumnNumber + 1
+}
+
+// V8 fills an Error's description with its whole stack, which the entry keeps
+// in Stack; the message carries only its first line. A thrown primitive has no
+// description, only a JSON value.
+func exceptionMessage(details *runtime.ExceptionDetails) string {
+	summary := ""
+	if ex := details.Exception; ex != nil {
+		summary, _, _ = strings.Cut(ex.Description, "\n")
+		if summary == "" && len(ex.Value) > 0 {
+			var value any
+			if err := json.Unmarshal(ex.Value, &value); err == nil {
+				summary = fmt.Sprint(value)
+			}
+		}
+	}
+	if summary == "" {
+		return details.Text
+	}
+	return details.Text + ": " + summary
 }
 
 func exceptionSource(details *runtime.ExceptionDetails) string {

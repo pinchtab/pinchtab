@@ -2,6 +2,7 @@ package observe
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -361,19 +362,24 @@ func networkResourceTypeMatches(entryType, filterType string) bool {
 	return false
 }
 
+func ParseStatusRange(pattern string) (lo, hi int, err error) {
+	p := strings.ToLower(strings.TrimSpace(pattern))
+	if len(p) == 3 && p[0] >= '1' && p[0] <= '5' {
+		if p[1:] == "xx" {
+			lo = int(p[0]-'0') * 100
+			return lo, lo + 99, nil
+		}
+		if code, convErr := strconv.Atoi(p); convErr == nil {
+			return code, code, nil
+		}
+	}
+	return 0, 0, fmt.Errorf("status %q is neither a status code (404) nor a class (4xx)", pattern)
+}
+
 func MatchStatusRange(status int, pattern string) bool {
 	if pattern == "" {
 		return true
 	}
-	if len(pattern) == 3 && pattern[1] != 'x' && pattern[2] != 'x' {
-		var code int
-		if _, err := fmt.Sscanf(pattern, "%d", &code); err == nil {
-			return status == code
-		}
-	}
-	if len(pattern) == 3 && (pattern[1] == 'x' || pattern[2] == 'x') {
-		prefix := int(pattern[0] - '0')
-		return status/100 == prefix
-	}
-	return true
+	lo, hi, err := ParseStatusRange(pattern)
+	return err == nil && status >= lo && status <= hi
 }

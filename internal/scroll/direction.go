@@ -20,19 +20,45 @@ import "sort"
 // a snapshot between each.
 const StepPixels = 800
 
-// Direction is where a keyword points: the request field that carries it and the
-// signed distance. Axis is the wire spelling, so a caller can build a request body
-// without restating the mapping.
+// PageEndField is the scroll action's wire field for an absolute jump to a page end.
+const PageEndField = "scrollTo"
+
+const (
+	PageTop    = "top"
+	PageBottom = "bottom"
+)
+
+// Direction is where a keyword points: the request field that carries it and either
+// the signed distance of a step or the page end it jumps to. Axis is the wire
+// spelling, so a caller can build a request body without restating the mapping.
 type Direction struct {
-	Axis  string
-	Delta int
+	Axis    string
+	Delta   int
+	PageEnd string
+}
+
+func (d Direction) IsPageEnd() bool {
+	return d.PageEnd != ""
+}
+
+func (d Direction) Value() any {
+	if d.IsPageEnd() {
+		return d.PageEnd
+	}
+	return d.Delta
 }
 
 var directions = map[string]Direction{
-	"down":  {Axis: "scrollY", Delta: StepPixels},
-	"up":    {Axis: "scrollY", Delta: -StepPixels},
-	"right": {Axis: "scrollX", Delta: StepPixels},
-	"left":  {Axis: "scrollX", Delta: -StepPixels},
+	"down":     {Axis: "scrollY", Delta: StepPixels},
+	"up":       {Axis: "scrollY", Delta: -StepPixels},
+	"right":    {Axis: "scrollX", Delta: StepPixels},
+	"left":     {Axis: "scrollX", Delta: -StepPixels},
+	PageTop:    {Axis: PageEndField, PageEnd: PageTop},
+	PageBottom: {Axis: PageEndField, PageEnd: PageBottom},
+}
+
+func IsPageEnd(value string) bool {
+	return value == PageTop || value == PageBottom
 }
 
 // DirectionFor resolves a keyword, which callers must treat as case-insensitive

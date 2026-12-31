@@ -25,7 +25,6 @@ const clickNavSecondPage = `<!doctype html><html><head><title>Second</title></he
 
 func clickNavHandlers(t *testing.T) (*Handlers, string) {
 	t.Helper()
-	chromePath := testbrowser.Path(t)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/second", func(w http.ResponseWriter, _ *http.Request) {
@@ -39,20 +38,9 @@ func clickNavHandlers(t *testing.T) (*Handlers, string) {
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 
-	alloc, cancelAlloc := chromedp.NewExecAllocator(context.Background(), append(
-		chromedp.DefaultExecAllocatorOptions[:],
-		chromedp.ExecPath(chromePath),
-		chromedp.UserDataDir(testbrowser.ProfileDir(t)),
-		chromedp.Flag("headless", true),
-		chromedp.Flag("no-sandbox", true),
-	)...)
-	ctx, cancelBrowser := chromedp.NewContext(alloc)
+	ctx := testbrowser.Context(t)
 	ctx, cancelTimeout := context.WithTimeout(ctx, 30*time.Second)
-	t.Cleanup(func() {
-		cancelTimeout()
-		cancelBrowser()
-		cancelAlloc()
-	})
+	t.Cleanup(cancelTimeout)
 
 	if err := chromedp.Run(ctx, chromedp.Navigate(server.URL+"/"), chromedp.WaitVisible("#go", chromedp.ByID)); err != nil {
 		t.Fatal(err)
@@ -105,19 +93,19 @@ func postClickAction(t *testing.T, h *Handlers, tabID, ref, vocabToken string) (
 
 func waitRefCacheCleared(h *Handlers, tabID string) bool {
 	for i := 0; i < 60; i++ {
-		if h.Bridge.GetRefCache(tabID) == nil {
+		if !h.Bridge.GetRefCache(tabID).HasRefs() {
 			return true
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	return h.Bridge.GetRefCache(tabID) == nil
+	return !h.Bridge.GetRefCache(tabID).HasRefs()
 }
 
 // The whole card in one end-to-end pass: snapshot the first page, click the link (which
 // navigates cross-document), then re-issue the same ref. The re-issue must be refused with
 // ref_not_found and — because recovery is off — never reach dispatch. A disciplined client
-// echoing the vocabulary token the snapshot minted is refused the same way, since the guard
-// the fix installs keys on the observed document change, not on snapshot renumbering.
+// echoing the vocabulary token the snapshot minted is refused 409 vocab_superseded, since the
+// navigation superseded that vocabulary.
 func TestAClickInducedNavigationInvalidatesTheRefCache(t *testing.T) {
 	h, tabID := clickNavHandlers(t)
 
@@ -150,7 +138,7 @@ func TestAClickInducedNavigationInvalidatesTheRefCache(t *testing.T) {
 	}
 
 	tokenW, tokenBody := postClickAction(t, h, tabID, ref, token)
-	if tokenW.Code != http.StatusNotFound || tokenBody["code"] != "ref_not_found" {
-		t.Fatalf("token-echoing re-click: status=%d code=%v, want 404 ref_not_found: %s", tokenW.Code, tokenBody["code"], tokenW.Body.String())
+	if tokenW.Code != http.StatusConflict || tokenBody["code"] != vocabSupersededCode {
+		t.Fatalf("token-echoing re-click: status=%d code=%v, want 409 %s: %s", tokenW.Code, tokenBody["code"], vocabSupersededCode, tokenW.Body.String())
 	}
 }

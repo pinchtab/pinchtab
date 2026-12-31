@@ -122,6 +122,7 @@ type RouteMetadata struct {
 type ActivityLogEvent struct {
 	Timestamp   time.Time      `json:"timestamp"`
 	Source      string         `json:"source"`
+	Recorder    string         `json:"recorder,omitempty"`
 	RequestID   string         `json:"requestId,omitempty"`
 	SessionID   string         `json:"sessionId,omitempty"`
 	AgentID     string         `json:"agentId,omitempty"`

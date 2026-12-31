@@ -223,6 +223,24 @@ func (c *RefCache) Lookup(ref string) (RefTarget, bool) {
 	return RefTarget{}, false
 }
 
+// supersededRefCache marks a document the tab navigated away from: no refs and a
+// fresh, never-published vocab token, so a ref minted before the navigation is
+// refused as superseded instead of being re-matched onto the new document.
+func supersededRefCache() *RefCache {
+	return &RefCache{DomEpoch: MintVocabToken()}
+}
+
+func (c *RefCache) HasRefs() bool {
+	return c != nil && (len(c.Refs) > 0 || len(c.Targets) > 0)
+}
+
+func (c *RefCache) PublishedVocab() string {
+	if !c.HasRefs() {
+		return ""
+	}
+	return c.DomEpoch
+}
+
 func MintVocabToken() string {
 	return mintDomEpoch()
 }
@@ -257,11 +275,15 @@ func (s FrameScope) Active() bool {
 	return s.FrameID != ""
 }
 
+// Status is the HTTP status of the top frame's document, 0 when none was
+// observed: a page that loaded is still a success even at 404 or 500, but the
+// agent has to be told it is reading an error page.
 type NavigateResult struct {
-	TabID string
-	URL   string
-	Title string
-	Route *browserops.RouteMetadata
+	TabID  string
+	URL    string
+	Title  string
+	Status int
+	Route  *browserops.RouteMetadata
 }
 
 // SnapshotResult is the bridge-level response from a snapshot operation.

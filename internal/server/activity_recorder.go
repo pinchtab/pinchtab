@@ -37,6 +37,10 @@ func (r dashboardActivityRecorder) Record(evt activity.Event) error {
 	return err
 }
 
+func (r dashboardActivityRecorder) Identity() string {
+	return activity.IdentityOf(r.base)
+}
+
 func (r dashboardActivityRecorder) Query(filter activity.Filter) ([]activity.Event, error) {
 	if r.base == nil {
 		return []activity.Event{}, nil

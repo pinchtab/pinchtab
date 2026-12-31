@@ -31,8 +31,6 @@ func RunBridgeServer(cfg *config.RuntimeConfig, version string) {
 		ProfileDir:   cfg.ProfileDir,
 	})
 
-	providerhooks.CleanupProfile(config.NormalizeBrowser(cfg.DefaultBrowser), cfg.ProfileDir)
-
 	bridgeInstance := bridge.New(context.Background(), nil, cfg)
 	actStore, err := activity.NewRecorder(activity.Config{
 		Enabled:       cfg.Observability.Activity.Enabled,
@@ -46,6 +44,7 @@ func RunBridgeServer(cfg *config.RuntimeConfig, version string) {
 			MCP:          cfg.Observability.Activity.Events.MCP,
 			Other:        cfg.Observability.Activity.Events.Other,
 		},
+		Recorder: listenAddr,
 	}, cfg.ActivityLogDir())
 	if err != nil {
 		fatalStartup("activity store", err)
@@ -112,6 +111,10 @@ func RunBridgeServer(cfg *config.RuntimeConfig, version string) {
 	listener, err := net.Listen("tcp", listenAddr)
 	if err != nil {
 		fatalStartup("cannot listen on "+listenAddr, err)
+	}
+	if err := providerhooks.CleanupProfile(config.NormalizeBrowser(cfg.DefaultBrowser), cfg.ProfileDir); err != nil {
+		_ = listener.Close()
+		fatalStartup("profile in use", err)
 	}
 	applyBoundBridgePort(cfg, listener.Addr())
 	registration, err := registerBridge(cfg, listener.Addr())

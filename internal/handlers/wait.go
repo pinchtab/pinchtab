@@ -6,14 +6,18 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
 
+	"github.com/chromedp/cdproto/runtime"
 	"github.com/pinchtab/pinchtab/internal/activity"
 	"github.com/pinchtab/pinchtab/internal/bridge"
+	bridgecdpops "github.com/pinchtab/pinchtab/internal/bridge/cdpops"
 	"github.com/pinchtab/pinchtab/internal/httpx"
 	"github.com/pinchtab/pinchtab/internal/routes"
+	"github.com/pinchtab/pinchtab/internal/selector"
 )
 
 const (
@@ -29,7 +33,7 @@ const (
 // waitRequest is the JSON body for POST /wait and POST /tabs/{id}/wait.
 type waitRequest struct {
 	TabID    string `json:"tabId,omitempty"`
-	Selector string `json:"selector,omitempty"` // CSS/XPath/text selector
+	Selector string `json:"selector,omitempty"` // ref, CSS, XPath or text selector
 	State    string `json:"state,omitempty"`    // "visible" (default) or "hidden"
 	Text     string `json:"text,omitempty"`     // wait for text on page
 	NotText  string `json:"notText,omitempty"`  // wait for text to disappear from page
@@ -43,31 +47,33 @@ type waitRequest struct {
 
 // waitResponse is the JSON response for wait endpoints.
 type waitResponse struct {
-	Waited  bool   `json:"waited"`
-	Elapsed int64  `json:"elapsed"`
-	Match   string `json:"match,omitempty"`
-	Error   string `json:"error,omitempty"`
+	Waited    bool   `json:"waited"`
+	Elapsed   int64  `json:"elapsed"`
+	Match     string `json:"match,omitempty"`
+	Error     string `json:"error,omitempty"`
+	LastError string `json:"lastError,omitempty"`
 }
 
-func (wr *waitRequest) mode() string {
-	switch {
-	case wr.Ms != nil:
-		return "ms"
-	case wr.Selector != "":
-		return "selector"
-	case wr.Text != "":
-		return "text"
-	case wr.NotText != "":
-		return "notText"
-	case wr.URL != "":
-		return "url"
-	case wr.Load != "":
-		return "load"
-	case wr.Fn != "":
-		return "fn"
-	default:
-		return ""
+func (wr *waitRequest) conditions() []string {
+	candidates := []struct {
+		name    string
+		present bool
+	}{
+		{"ms", wr.Ms != nil},
+		{"selector", wr.Selector != ""},
+		{"text", wr.Text != ""},
+		{"notText", wr.NotText != ""},
+		{"url", wr.URL != ""},
+		{"load", wr.Load != ""},
+		{"fn", wr.Fn != ""},
 	}
+	var present []string
+	for _, c := range candidates {
+		if c.present {
+			present = append(present, c.name)
+		}
+	}
+	return present
 }
 
 func (wr *waitRequest) resolvedTimeout() time.Duration {
@@ -116,9 +122,8 @@ func canonicalLoadState(s string) (string, bool) {
 //
 // @Endpoint POST /wait
 func (h *Handlers) HandleWait(w http.ResponseWriter, r *http.Request) {
-	var req waitRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodySize)).Decode(&req); err != nil {
-		httpx.Error(w, 400, fmt.Errorf("decode: %w", err))
+	req, ok := decodeJSONBody[waitRequest](w, r)
+	if !ok {
 		return
 	}
 
@@ -135,9 +140,20 @@ func (h *Handlers) HandleTabWait(w http.ResponseWriter, r *http.Request) {
 func (h *Handlers) handleWaitCore(w http.ResponseWriter, r *http.Request, req waitRequest) {
 	start := time.Now()
 
-	mode := req.mode()
-	if mode == "" {
-		httpx.Error(w, 400, fmt.Errorf("one of selector, text, url, load, fn, or ms is required"))
+	conditions := req.conditions()
+	if len(conditions) == 0 {
+		respondMissingParameter(w, missingParameter("selector").or("text, notText, url, load, fn, or ms"))
+		return
+	}
+	if len(conditions) > 1 {
+		httpx.ErrorCode(w, 400, "multiple_wait_conditions",
+			fmt.Sprintf("wait takes one condition but got %s; pick one of selector, text, notText, url, load, fn, or ms", strings.Join(conditions, ", ")),
+			false, map[string]any{"fields": conditions})
+		return
+	}
+	mode := conditions[0]
+	if err := validateWaitState(mode, req.State); err != nil {
+		httpx.Error(w, 400, err)
 		return
 	}
 
@@ -148,30 +164,7 @@ func (h *Handlers) handleWaitCore(w http.ResponseWriter, r *http.Request, req wa
 	}
 
 	if mode == "ms" {
-		if _, tabID, err := h.tabContext(r, req.TabID); err == nil && h.refuseIfDialogBlocked(w, tabID) {
-			return
-		}
-		ms := *req.Ms
-		if ms < 0 {
-			ms = 0
-		}
-		if ms > maxFixedWaitMS {
-			ms = maxFixedWaitMS
-		}
-		select {
-		case <-time.After(time.Duration(ms) * time.Millisecond):
-			httpx.JSON(w, 200, waitResponse{
-				Waited:  true,
-				Elapsed: time.Since(start).Milliseconds(),
-				Match:   fmt.Sprintf("%dms", ms),
-			})
-		case <-r.Context().Done():
-			httpx.JSON(w, 200, waitResponse{
-				Waited:  false,
-				Elapsed: time.Since(start).Milliseconds(),
-				Error:   "cancelled",
-			})
-		}
+		h.handleFixedWait(w, r, req, start)
 		return
 	}
 
@@ -180,72 +173,144 @@ func (h *Handlers) handleWaitCore(w http.ResponseWriter, r *http.Request, req wa
 		return
 	}
 
-	timeout := req.resolvedTimeout()
-	tCtx, tCancel := context.WithTimeout(ctx, timeout)
+	tCtx, tCancel := context.WithTimeout(ctx, req.resolvedTimeout())
 	defer tCancel()
 	go httpx.CancelOnClientDone(r.Context(), tCancel)
 
-	var js string
-	var matchLabel string
-
-	switch mode {
-	case "selector":
-		js, matchLabel = buildSelectorJS(req.Selector, req.State)
-	case "text":
-		js = fmt.Sprintf(`document.body && document.body.innerText.includes(%s)`, jsonStr(req.Text))
-		matchLabel = req.Text
-	case "notText":
-		js = fmt.Sprintf(`!document.body || !document.body.innerText.includes(%s)`, jsonStr(req.NotText))
-		matchLabel = "!" + req.NotText
-	case "url":
-		matchLabel = req.URL
-	case "load":
-		canonical, ok := canonicalLoadState(req.Load)
-		if !ok {
-			httpx.Error(w, 400, fmt.Errorf("unsupported load state: %s (supported: ready-state, content-loaded, network-idle)", req.Load))
-			return
-		}
-		matchLabel = canonical
-		switch canonical {
-		case "ready-state":
-			js = `document.readyState === 'complete'`
-		case "content-loaded":
-			js = `document.readyState === 'interactive' || document.readyState === 'complete'`
-		case "network-idle":
-			h.handleNetworkIdleWait(w, tCtx, start, resolvedTabID, req.resolvedIdleFor())
-			return
-		}
-	case "fn":
-		js = fmt.Sprintf(`!!(function(){try{return %s}catch(e){return false}})()`, req.Fn)
-		matchLabel = "fn"
+	if canonical, _ := canonicalLoadState(req.Load); mode == "load" && canonical == "network-idle" {
+		h.handleNetworkIdleWait(w, tCtx, start, resolvedTabID, req.resolvedIdleFor())
+		return
+	}
+	condition, err := h.waitConditionFor(mode, req, resolvedTabID)
+	if errors.Is(err, errWaitRefNotFound) {
+		httpx.ErrorCode(w, http.StatusNotFound, "ref_not_found", err.Error(), false,
+			map[string]any{"hint": "Take a fresh snapshot and wait on a ref it returns."})
+		return
+	}
+	if err != nil {
+		httpx.Error(w, 400, err)
+		return
 	}
 
-	err := pollUntil(tCtx, pollInterval, func() (bool, error) {
-		if mode == "url" {
+	err = pollUntil(tCtx, pollInterval, func() (bool, error) { return condition.probe(tCtx) })
+	switch {
+	case errors.Is(err, bridge.ErrInvalidSelector):
+		h.respondSelectorFailure(w, err, req.Selector)
+	case errors.Is(err, errInvalidWaitFn):
+		httpx.ErrorCode(w, 400, "invalid_fn", err.Error(), false, nil)
+	case err == nil:
+		httpx.JSON(w, 200, waitResponse{
+			Waited:  true,
+			Elapsed: time.Since(start).Milliseconds(),
+			Match:   condition.label,
+		})
+	default:
+		elapsed := time.Since(start).Milliseconds()
+		httpx.JSON(w, 200, waitResponse{
+			Waited:    false,
+			Elapsed:   elapsed,
+			Error:     fmt.Sprintf("timeout after %dms waiting for %s", elapsed, mode),
+			LastError: condition.lastError,
+		})
+	}
+}
+
+func (h *Handlers) handleFixedWait(w http.ResponseWriter, r *http.Request, req waitRequest, start time.Time) {
+	if _, tabID, err := h.tabContext(r, req.TabID); err == nil && h.refuseIfDialogBlocked(w, tabID) {
+		return
+	}
+	ms := min(max(*req.Ms, 0), maxFixedWaitMS)
+	select {
+	case <-time.After(time.Duration(ms) * time.Millisecond):
+		httpx.JSON(w, 200, waitResponse{
+			Waited:  true,
+			Elapsed: time.Since(start).Milliseconds(),
+			Match:   fmt.Sprintf("%dms", ms),
+		})
+	case <-r.Context().Done():
+		httpx.JSON(w, 200, waitResponse{
+			Waited:  false,
+			Elapsed: time.Since(start).Milliseconds(),
+			Error:   "cancelled",
+		})
+	}
+}
+
+type waitCondition struct {
+	label     string
+	probe     func(ctx context.Context) (bool, error)
+	lastError string
+}
+
+func validateWaitState(mode, state string) error {
+	switch {
+	case state == "":
+		return nil
+	case mode != "selector":
+		return fmt.Errorf("state applies only to a selector wait, not %s; use notText to wait for text to disappear", mode)
+	case state != "visible" && state != "hidden":
+		return fmt.Errorf("unsupported state: %s (supported: visible, hidden)", state)
+	}
+	return nil
+}
+
+func (h *Handlers) waitConditionFor(mode string, req waitRequest, tabID string) (*waitCondition, error) {
+	condition := &waitCondition{}
+	switch mode {
+	case "selector":
+		condition.label = req.Selector
+		if sel := selector.Parse(req.Selector); sel.Kind == selector.KindRef {
+			target, ok := h.Bridge.GetRefCache(tabID).Lookup(sel.Value)
+			if !ok {
+				return nil, fmt.Errorf("%w: ref %s is not in the tab's snapshot", errWaitRefNotFound, sel.Value)
+			}
+			condition.probe = func(ctx context.Context) (bool, error) {
+				return h.probeWaitNode(ctx, target.BackendNodeID, req.State)
+			}
+			break
+		}
+		js := buildSelectorJS(req.Selector, req.State)
+		condition.probe = func(ctx context.Context) (bool, error) { return h.probeWaitSelector(ctx, js) }
+	case "text":
+		condition.label = req.Text
+		condition.probe = h.waitForTruthyJS(fmt.Sprintf(`document.body && document.body.innerText.includes(%s)`, jsonStr(req.Text)))
+	case "notText":
+		condition.label = "!" + req.NotText
+		condition.probe = h.waitForTruthyJS(fmt.Sprintf(`!document.body || !document.body.innerText.includes(%s)`, jsonStr(req.NotText)))
+	case "url":
+		condition.label = req.URL
+		condition.probe = func(ctx context.Context) (bool, error) {
 			var href string
-			if evalErr := h.Bridge.Evaluate(tCtx, "window.location.href", &href, bridge.EvalOpts{}); evalErr != nil {
+			if err := h.Bridge.Evaluate(ctx, "window.location.href", &href, bridge.EvalOpts{}); err != nil {
 				return false, nil
 			}
 			return matchURLPattern(req.URL, href), nil
 		}
-		var result bool
-		evalErr := h.Bridge.Evaluate(tCtx, js, &result, bridge.EvalOpts{})
-		return evalErr == nil && result, nil
-	})
-	if err == nil {
-		httpx.JSON(w, 200, waitResponse{
-			Waited:  true,
-			Elapsed: time.Since(start).Milliseconds(),
-			Match:   matchLabel,
-		})
-		return
+	case "load":
+		canonical, ok := canonicalLoadState(req.Load)
+		if !ok {
+			return nil, fmt.Errorf("unsupported load state: %s (supported: ready-state, content-loaded, network-idle)", req.Load)
+		}
+		condition.label = canonical
+		js := `document.readyState === 'complete'`
+		if canonical == "content-loaded" {
+			js = `document.readyState === 'interactive' || document.readyState === 'complete'`
+		}
+		condition.probe = h.waitForTruthyJS(js)
+	case "fn":
+		js := fnProbeJS(req.Fn)
+		condition.label = "fn"
+		condition.probe = func(ctx context.Context) (bool, error) { return h.probeWaitFn(ctx, js, &condition.lastError) }
 	}
-	elapsed := time.Since(start).Milliseconds()
-	httpx.JSON(w, 200, waitResponse{
-		Waited:  false,
-		Elapsed: elapsed,
-		Error:   fmt.Sprintf("timeout after %dms waiting for %s", elapsed, mode),
-	})
+	return condition, nil
+}
+
+func (h *Handlers) waitForTruthyJS(js string) func(ctx context.Context) (bool, error) {
+	return func(ctx context.Context) (bool, error) {
+		var result bool
+		err := h.Bridge.Evaluate(ctx, js, &result, bridge.EvalOpts{})
+		return err == nil && result, nil
+	}
 }
 
 // handleNetworkIdleWait polls the per-tab network monitor until in-flight
@@ -304,49 +369,122 @@ func (h *Handlers) waitNetworkIdle(ctx context.Context, tabID string, idleFor ti
 	return true, inflight, nil
 }
 
-// buildSelectorJS builds a JS expression for selector wait.
-// Supports css:, xpath:, text: prefixes and bare CSS selectors.
-func buildSelectorJS(sel, state string) (string, string) {
-	hidden := state == "hidden"
+var errWaitRefNotFound = errors.New("ref not found")
 
-	var js string
-	switch {
-	case hasPrefix(sel, "xpath:"):
-		xpath := sel[len("xpath:"):]
-		if hidden {
-			js = fmt.Sprintf(`(function(){try{var r=document.evaluate(%s,document,null,XPathResult.FIRST_ORDERED_NODE_TYPE,null);return r.singleNodeValue===null}catch(e){return true}})()`, jsonStr(xpath))
-		} else {
-			js = fmt.Sprintf(`(function(){try{var r=document.evaluate(%s,document,null,XPathResult.FIRST_ORDERED_NODE_TYPE,null);return r.singleNodeValue!==null}catch(e){return false}})()`, jsonStr(xpath))
-		}
-	case hasPrefix(sel, "//") || hasPrefix(sel, "(//"):
-		if hidden {
-			js = fmt.Sprintf(`(function(){try{var r=document.evaluate(%s,document,null,XPathResult.FIRST_ORDERED_NODE_TYPE,null);return r.singleNodeValue===null}catch(e){return true}})()`, jsonStr(sel))
-		} else {
-			js = fmt.Sprintf(`(function(){try{var r=document.evaluate(%s,document,null,XPathResult.FIRST_ORDERED_NODE_TYPE,null);return r.singleNodeValue!==null}catch(e){return false}})()`, jsonStr(sel))
-		}
-	case hasPrefix(sel, "text:"):
-		text := sel[len("text:"):]
-		if hidden {
-			js = fmt.Sprintf(`(function(){var w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);while(w.nextNode()){if(w.currentNode.textContent.includes(%s))return false}return true})()`, jsonStr(text))
-		} else {
-			js = fmt.Sprintf(`(function(){var w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);while(w.nextNode()){if(w.currentNode.textContent.includes(%s))return true}return false})()`, jsonStr(text))
-		}
-	default:
-		css := sel
-		if hasPrefix(sel, "css:") {
-			css = sel[len("css:"):]
-		}
-		if hidden {
-			js = fmt.Sprintf(`document.querySelector(%s) === null`, jsonStr(css))
-		} else {
-			js = fmt.Sprintf(`document.querySelector(%s) !== null`, jsonStr(css))
-		}
+const renderedPredicateJS = `function(el){return !!el&&el.isConnected&&el.getClientRects().length>0}`
+
+func renderedStateJS(element, state string) string {
+	rendered := "(" + renderedPredicateJS + ")(" + element + ")"
+	if state == "hidden" {
+		return "!" + rendered
 	}
-
-	return js, sel
+	return rendered
 }
 
-func matchURLPattern(pattern, url string) bool {
+func buildSelectorJS(sel, state string) string {
+	var element string
+	switch {
+	case hasPrefix(sel, "xpath:"):
+		element = xpathElementJS(sel[len("xpath:"):])
+	case hasPrefix(sel, "//") || hasPrefix(sel, "(//"):
+		element = xpathElementJS(sel)
+	case hasPrefix(sel, "text:"):
+		element = fmt.Sprintf(`(function(){var w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);while(w.nextNode()){if(w.currentNode.textContent.includes(%s))return w.currentNode.parentElement}return null})()`, jsonStr(sel[len("text:"):]))
+	default:
+		element = fmt.Sprintf(`document.querySelector(%s)`, jsonStr(strings.TrimPrefix(sel, "css:")))
+	}
+	return selectorProbeJS(renderedStateJS(element, state))
+}
+
+func xpathElementJS(xpath string) string {
+	return fmt.Sprintf(`document.evaluate(%s,document,null,XPathResult.FIRST_ORDERED_NODE_TYPE,null).singleNodeValue`, jsonStr(xpath))
+}
+
+// A node the document has dropped is as unrendered as a hidden one, so for
+// state hidden it matches; any other probe failure keeps the poll waiting.
+func (h *Handlers) probeWaitNode(ctx context.Context, backendNodeID int64, state string) (bool, error) {
+	var matched bool
+	err := h.Bridge.CallFunctionOnNode(ctx, backendNodeID, "function(){return "+renderedStateJS("this", state)+"}", nil, &matched)
+	switch {
+	case err == nil:
+		return matched, nil
+	case errors.Is(err, bridgecdpops.ErrNodeDetached), strings.Contains(err.Error(), "No node with given id"):
+		return state == "hidden", nil
+	default:
+		return false, nil
+	}
+}
+
+// A selector the DOM cannot parse throws a SyntaxError on every poll, so it is
+// caught in the page and reported as a value rather than read as "absent": for
+// state hidden, "absent" is exactly the false success a typo used to earn.
+func selectorProbeJS(matched string) string {
+	return "(function(){try{return {matched:" + matched + "}}catch(e){if(e.name==='SyntaxError')return {invalid:e.message};throw e}})()"
+}
+
+type waitSelectorProbe struct {
+	Matched bool   `json:"matched"`
+	Invalid string `json:"invalid"`
+}
+
+func (h *Handlers) probeWaitSelector(ctx context.Context, js string) (bool, error) {
+	var probe waitSelectorProbe
+	if err := h.Bridge.Evaluate(ctx, js, &probe, bridge.EvalOpts{}); err != nil {
+		return false, nil
+	}
+	if probe.Invalid != "" {
+		return false, fmt.Errorf("%w: %s", bridge.ErrInvalidSelector, probe.Invalid)
+	}
+	return probe.Matched, nil
+}
+
+var errInvalidWaitFn = errors.New("invalid fn")
+
+// A throw is caught in the page and reported as a value so the poll can keep
+// waiting on a page that is still loading; a fn that does not parse fails the
+// whole expression, which surfaces as a SyntaxError exception instead.
+func fnProbeJS(fn string) string {
+	return "(function(){var v;try{v=(function(){return " + fn + "})()}catch(e){return {thrown:String(e)}}return {matched:!!v}})()"
+}
+
+type waitFnProbe struct {
+	Matched bool   `json:"matched"`
+	Thrown  string `json:"thrown"`
+}
+
+func (h *Handlers) probeWaitFn(ctx context.Context, js string, lastError *string) (bool, error) {
+	var probe waitFnProbe
+	err := h.Bridge.Evaluate(ctx, js, &probe, bridge.EvalOpts{})
+	var exc *runtime.ExceptionDetails
+	if errors.As(err, &exc) && exc.Exception != nil && exc.Exception.ClassName == "SyntaxError" {
+		message, _, _ := strings.Cut(exc.Exception.Description, "\n")
+		return false, fmt.Errorf("%w: %s", errInvalidWaitFn, message)
+	}
+	if err != nil {
+		return false, nil
+	}
+	*lastError = probe.Thrown
+	return probe.Matched, nil
+}
+
+// The glob must match through the end of the URL, and a pattern that names no
+// query or fragment is matched against the URL without them: "**/dashboard" is a
+// page, so a login page carrying ?next=/dashboard keeps the caller waiting while a
+// landing on /dashboard?welcome=1 does not. A pattern may still start anywhere,
+// which is what keeps "*page2.html" matching a full URL.
+func matchURLPattern(pattern, rawURL string) bool {
+	re, err := regexp.Compile(globToRegexp(pattern) + "$")
+	if err != nil {
+		return false
+	}
+	target := rawURL
+	if !strings.ContainsAny(pattern, "?#") {
+		target = withoutQueryAndFragment(rawURL)
+	}
+	return re.MatchString(target) || re.MatchString(withoutRootSlash(target))
+}
+
+func globToRegexp(pattern string) string {
 	var b strings.Builder
 	for i := 0; i < len(pattern); i++ {
 		c := pattern[i]
@@ -358,20 +496,31 @@ func matchURLPattern(pattern, url string) bool {
 				continue
 			}
 			b.WriteString("[^/]*")
-		case '?':
-			b.WriteByte('.')
-		case '.', '+', '^', '$', '{', '}', '(', ')', '|', '[', ']', '\\':
+		case '?', '.', '+', '^', '$', '{', '}', '(', ')', '|', '[', ']', '\\':
 			b.WriteByte('\\')
 			b.WriteByte(c)
 		default:
 			b.WriteByte(c)
 		}
 	}
-	re, err := regexp.Compile(b.String())
-	if err != nil {
-		return false
+	return b.String()
+}
+
+func withoutQueryAndFragment(rawURL string) string {
+	if i := strings.IndexAny(rawURL, "?#"); i >= 0 {
+		return rawURL[:i]
 	}
-	return re.MatchString(url)
+	return rawURL
+}
+
+// Chrome reports an origin as "https://h/", so a pattern naming the bare origin
+// must match it.
+func withoutRootSlash(target string) string {
+	u, err := url.Parse(target)
+	if err != nil || u.Path != "/" {
+		return target
+	}
+	return strings.TrimSuffix(target, "/")
 }
 
 func jsonStr(s string) string {

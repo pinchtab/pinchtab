@@ -4,12 +4,13 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"os"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/chromedp/chromedp"
+	bridgecdpops "github.com/pinchtab/pinchtab/internal/bridge/cdpops"
 	"github.com/pinchtab/pinchtab/internal/config"
 	"github.com/pinchtab/pinchtab/internal/testbrowser"
 )
@@ -71,23 +72,8 @@ func TestActionSelectRefusesOnlyWhenNoValueWasSupplied(t *testing.T) {
 // The outcome asserted against the PAGE, not against the action result: the result echoes
 // back what the caller asked for, so it reports success for a selection that never landed.
 func TestSelectAppliesASuppliedEmptyValueToThePage(t *testing.T) {
-	chromePath := testbrowser.Path(t)
-	profile := testbrowser.ProfileDir(t)
-	alloc, cancelAlloc := chromedp.NewExecAllocator(context.Background(), append(
-		chromedp.DefaultExecAllocatorOptions[:],
-		chromedp.ExecPath(chromePath),
-		chromedp.UserDataDir(profile),
-		chromedp.Flag("headless", true),
-		chromedp.Flag("no-sandbox", true),
-	)...)
-	ctx, cancel := chromedp.NewContext(alloc)
-	ctx, cancelTimeout := context.WithTimeout(ctx, 20*time.Second)
-	t.Cleanup(func() {
-		cancelTimeout()
-		cancel()
-		cancelAlloc()
-		_ = os.RemoveAll(profile)
-	})
+	ctx, cancelTimeout := context.WithTimeout(testbrowser.Context(t), 20*time.Second)
+	t.Cleanup(cancelTimeout)
 
 	html := `<select id="pick">
 		<option value="uk">United Kingdom</option>
@@ -129,5 +115,71 @@ func TestSelectAppliesASuppliedEmptyValueToThePage(t *testing.T) {
 	}
 	if got := selected(); got != "fr" {
 		t.Errorf("the refused select changed the page to %q; a refusal must not act", got)
+	}
+}
+
+func TestCheckActionTogglesAnARIASwitchAndRefusesATextInput(t *testing.T) {
+	ctx, cancel := context.WithTimeout(testbrowser.Context(t), 30*time.Second)
+	defer cancel()
+	page := `<!doctype html><input id="text" value="x">
+<div id="sw" role="switch" aria-checked="false" onclick="this.setAttribute('aria-checked', this.getAttribute('aria-checked') === 'true' ? 'false' : 'true')">Wi-Fi</div>`
+	if err := chromedp.Run(ctx, chromedp.Navigate("data:text/html;base64,"+base64.StdEncoding.EncodeToString([]byte(page)))); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := checkUncheck(ctx, ActionRequest{Kind: "check", Selector: "#sw"}, true)
+	if err != nil || result["verified"] != true || result["controlType"] != "aria-switch" {
+		t.Fatalf("check on a role=switch = %v, %v; want it verified on as aria-switch", result, err)
+	}
+
+	_, err = checkUncheck(ctx, ActionRequest{Kind: "check", Selector: "#text"}, true)
+	var stateErr *bridgecdpops.ElementStateError
+	if !errors.As(err, &stateErr) || stateErr.State != bridgecdpops.ElementNotCheckable {
+		t.Fatalf("check on a text input = %v, want not_checkable", err)
+	}
+}
+
+func TestUncheckRefusesACheckedRadioBeforeClickingAndPassesAnUncheckedOne(t *testing.T) {
+	ctx, cancel := context.WithTimeout(testbrowser.Context(t), 30*time.Second)
+	defer cancel()
+	page := `<!doctype html><form>
+<input id="a" type="radio" name="r" value="a" checked><input id="b" type="radio" name="r" value="b">
+<div id="ar" role="radio" aria-checked="true">One</div>
+<div id="mr" role="menuitemradio" aria-checked="true">Two</div>
+<input id="cb" type="checkbox" checked>
+</form>`
+	if err := chromedp.Run(ctx, chromedp.Navigate("data:text/html;base64,"+base64.StdEncoding.EncodeToString([]byte(page)))); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, selector := range []string{"#a", "#ar", "#mr"} {
+		started := time.Now()
+		_, err := checkUncheck(ctx, ActionRequest{Kind: "uncheck", Selector: selector}, false)
+		var stateErr *bridgecdpops.ElementStateError
+		if !errors.As(err, &stateErr) || stateErr.State != bridgecdpops.ElementNotUncheckable {
+			t.Fatalf("uncheck on checked %s = %v, want not_uncheckable", selector, err)
+		}
+		if !strings.Contains(err.Error(), "check another option") {
+			t.Fatalf("uncheck on checked %s = %q, want a hint to check another option in the group", selector, err)
+		}
+		if time.Since(started) >= 500*time.Millisecond {
+			t.Fatalf("uncheck on checked %s took %v; the refusal must come before the verify poll", selector, time.Since(started))
+		}
+	}
+	var stillChecked bool
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById("a").checked`, &stillChecked)); err != nil {
+		t.Fatal(err)
+	}
+	if !stillChecked {
+		t.Fatal("the refused uncheck clicked the radio")
+	}
+
+	result, err := checkUncheck(ctx, ActionRequest{Kind: "uncheck", Selector: "#b"}, false)
+	if err != nil || result["checked"] != false || result["verified"] != true {
+		t.Fatalf("uncheck on an unchecked radio = %v, %v; want it verified off", result, err)
+	}
+	result, err = checkUncheck(ctx, ActionRequest{Kind: "uncheck", Selector: "#cb"}, false)
+	if err != nil || result["checked"] != false || result["verified"] != true {
+		t.Fatalf("uncheck on a checked checkbox = %v, %v; want it verified off", result, err)
 	}
 }

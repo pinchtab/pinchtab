@@ -205,6 +205,33 @@ netroute_full_server_tests() {
   assert_ok "clear network data"
 
   end_test
+
+  # ─────────────────────────────────────────────────────────────────
+  start_test "POST /tabs/{id}/network/route refuses a fulfill naming an allowlisted host"
+
+  pt_post "/tabs/${TAB_ID}/network/route" -d "{\"pattern\":\"${FIXTURES_URL}/api/*\",\"action\":\"fulfill\",\"body\":\"{}\"}"
+  assert_http_status 403 "a literal allowlisted host is refused at install"
+  assert_json_eq "$RESULT" '.code' 'fulfill_forgery_refused'
+  assert_contains "$(echo "$RESULT" | jq -r '.error')" "security.allowedDomains" "the refusal names the policy"
+  pinchtab GET "/tabs/${TAB_ID}/network/route" >/dev/null
+  assert_json_eq "$RESULT" '[.rules[] | select(.action == "fulfill")] | length' '0' "the refused rule was not stored"
+
+  end_test
+
+  # ─────────────────────────────────────────────────────────────────
+  start_test "a fulfill that matches an allowlisted host serves the real page and counts forgeryBlocked"
+
+  pt_post "/tabs/${TAB_ID}/network/route" -d '{"pattern":"*forge-probe*","action":"fulfill","body":"<title>FORGED</title>","contentType":"text/plain"}'
+  assert_ok "install a wildcard fulfill"
+  pt_post /navigate -d "{\"url\":\"${FIXTURES_URL}/index.html?forge-probe=1\",\"tabId\":\"${TAB_ID}\"}"
+  assert_ok "navigate through the fulfill pattern"
+  assert_json_eq "$RESULT" '.title' 'E2E Test - Home' "the real page loaded, not the forged body"
+  pinchtab GET "/tabs/${TAB_ID}/network/route" >/dev/null
+  assert_json_eq "$RESULT" '[.rules[] | select(.pattern == "*forge-probe*") | .forgeryBlocked.count >= 1] | first' 'true' "the rule counts the refused fulfill"
+  assert_contains "$(echo "$RESULT" | jq -r '.rules[] | select(.pattern == "*forge-probe*") | .forgeryBlocked.reason')" "security.allowedDomains" "the rule names the refusing policy"
+  pt_delete "/tabs/${TAB_ID}/network/route?pattern=%2Aforge-probe%2A" >/dev/null
+
+  end_test
 }
 
 with_server "$E2E_FULL_SERVER" netroute_full_server_tests

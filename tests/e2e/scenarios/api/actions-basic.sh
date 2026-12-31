@@ -195,3 +195,46 @@ assert_ok "evaluate unchecked state"
 assert_json_eq "$RESULT" '.result' 'false' "checkbox is unchecked in DOM"
 
 end_test
+
+# ─────────────────────────────────────────────────────────────────
+start_test "pinchtab uncheck on a checked radio is refused fast with not_uncheckable"
+
+actions_navigate "${FIXTURES_URL}/fill-types.html"
+
+actions_post_action '{"kind":"uncheck","selector":"#n-radio"}'
+assert_ok "uncheck an unchecked radio"
+
+actions_post_action '{"kind":"check","selector":"#n-radio"}'
+assert_ok "check the radio"
+
+STARTED_AT=$SECONDS
+actions_post_action '{"kind":"uncheck","selector":"#n-radio"}'
+ELAPSED_S=$(( SECONDS - STARTED_AT ))
+assert_http_status 422 "uncheck a checked radio"
+assert_result_eq '.code' "not_uncheckable" "refusal names not_uncheckable"
+if [ "$ELAPSED_S" -lt 3 ]; then
+  pass_assert "refused before any click-and-verify wait (${ELAPSED_S}s)"
+else
+  fail_assert "refusal took ${ELAPSED_S}s"
+fi
+
+actions_evaluate 'document.querySelector("#n-radio").checked'
+assert_ok "evaluate radio state"
+assert_json_eq "$RESULT" '.result' 'true' "the refused radio stays checked"
+
+end_test
+
+# ─────────────────────────────────────────────────────────────────
+start_test "pinchtab html and styles answer an unknown ref with 404 element_not_found"
+
+actions_navigate "${FIXTURES_URL}/form.html"
+pt_get "/snapshot?tabId=${ACTIONS_TAB_ID}" >/dev/null
+assert_ok "snapshot caches refs"
+
+for inspect in html styles; do
+  pt_get "/${inspect}?tabId=${ACTIONS_TAB_ID}&ref=e999999"
+  assert_http_status 404 "${inspect} with an unknown ref"
+  assert_result_eq '.code' "element_not_found" "${inspect} unknown ref answers element_not_found"
+done
+
+end_test

@@ -33,6 +33,7 @@ interface AgentWorkspaceSidebarProps {
   onFilterChange: (key: keyof ActivityFilters, value: string) => void;
   onProfileChange: (value: string) => void;
   onInstanceChange: (value: string) => void;
+  onAllRecordersChange: (value: boolean) => void;
 }
 
 export default function AgentWorkspaceSidebar({
@@ -58,6 +59,7 @@ export default function AgentWorkspaceSidebar({
   onFilterChange,
   onProfileChange,
   onInstanceChange,
+  onAllRecordersChange,
 }: AgentWorkspaceSidebarProps) {
   const sessionsByAgent = useMemo(() => {
     const map = new Map<string, Session[]>();
@@ -163,6 +165,7 @@ export default function AgentWorkspaceSidebar({
           onFilterChange={onFilterChange}
           onProfileChange={onProfileChange}
           onInstanceChange={onInstanceChange}
+          onAllRecordersChange={onAllRecordersChange}
         />
       )}
     </SidebarPanel>

@@ -4,7 +4,6 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/pinchtab/pinchtab/internal/bridge"
@@ -25,8 +24,8 @@ import (
 // @Param selector string query Optional scope (clips screenshot and filters snapshot subtree)
 // @Param filter string query Snapshot filter: "interactive" or "all" (default "interactive")
 // @Param depth int query Snapshot max depth (default -1 for full)
-// @Param format string query Image format: "jpeg" or "png" (default "jpeg")
-// @Param quality int query JPEG quality 1-100 (default 80)
+// @Param format string query Image format: "jpeg", "jpg" or "png" (default "jpeg"); any other value is a 400
+// @Param quality int query JPEG quality 0-100 (default 80); out of range or non-numeric is a 400
 // @Param output string query "file" writes the image to disk; "inline" returns base64; default "file"
 // @Param requirePair bool query If true, return 409 when navigation is observed during capture
 // @Param noAnimations bool query Inject reduce-motion CSS for the capture window
@@ -38,6 +37,18 @@ import (
 func (h *Handlers) HandleCapture(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	tabID := q.Get("tabId")
+	image, err := parseImageParams(q)
+	if err != nil {
+		respondBadImageParams(w, err)
+		return
+	}
+	depth := -1
+	d := newQueryDecoder(q)
+	d.Int("depth", &depth)
+	if err := d.Err(); err != nil {
+		respondBadQuery(w, err)
+		return
+	}
 
 	// /capture pairs a screenshot with an accessibility snapshot from the same
 	// DOM epoch — a visual operation. The static (ghost-chrome) runtime cannot
@@ -64,14 +75,6 @@ func (h *Handlers) HandleCapture(w http.ResponseWriter, r *http.Request) {
 	reqNoAnim := q.Get("noAnimations") == "true"
 	beyondViewport := q.Get("beyondViewport") == "true" || q.Get("beyondViewport") == "1"
 
-	// Clamp so ?scale=10000 can't ask CDP for a gigapixel image.
-	scale := 1.0
-	if s := q.Get("scale"); s != "" {
-		if sf, err := strconv.ParseFloat(s, 64); err == nil {
-			scale = bridge.ClampScale(sf)
-		}
-	}
-
 	// Default withBounds=true. Bounding boxes are the piece that lets vision
 	// agents overlay refs on pixels — the whole point of /capture. Callers
 	// who want to skip the per-node box-model round trips can pass
@@ -89,25 +92,7 @@ func (h *Handlers) HandleCapture(w http.ResponseWriter, r *http.Request) {
 		wait = bridge.WaitStable
 	}
 
-	depth := -1
-	if d := q.Get("depth"); d != "" {
-		if dn, err := strconv.Atoi(d); err == nil {
-			depth = dn
-		}
-	}
-	quality := 80
-	if qv := q.Get("quality"); qv != "" {
-		if qn, err := strconv.Atoi(qv); err == nil {
-			quality = qn
-		}
-	}
-
-	format := bridge.ScreenshotFormatJpeg
-	ext := ".jpg"
-	if q.Get("format") == "png" {
-		format = bridge.ScreenshotFormatPng
-		ext = ".png"
-	}
+	ext := imageExt(image.format)
 
 	resolvedTabID, tCtx, cancel, ok := h.resolveReadContext(w, r, tabID, effectiveCfg.ActionTimeout)
 	if !ok {
@@ -118,10 +103,10 @@ func (h *Handlers) HandleCapture(w http.ResponseWriter, r *http.Request) {
 
 	opts := bridge.CaptureOpts{
 		Image: bridge.ScreenshotOpts{
-			Format:            format,
-			Quality:           quality,
+			Format:            image.cdpFormat(),
+			Quality:           image.quality,
 			BeyondViewport:    beyondViewport,
-			Scale:             scale,
+			Scale:             image.scale,
 			DisableActivation: !h.Config.CaptureAllowActivation,
 		},
 		Filter:            filter,
@@ -140,7 +125,7 @@ func (h *Handlers) HandleCapture(w http.ResponseWriter, r *http.Request) {
 		opts.Image.BeyondViewport = false
 		nodeID, sErr := h.resolveSelectorNodeID(tCtx, resolvedTabID, selector)
 		if sErr != nil {
-			respondSelectorFailure(w, frameScopedSelectorError("selector", sErr))
+			h.respondSelectorFailure(w, frameScopedSelectorError("selector", sErr), selector)
 			return
 		}
 		opts.ScopeBackendNodeID = nodeID

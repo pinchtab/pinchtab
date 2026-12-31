@@ -119,3 +119,23 @@ func TestCredentialsFromRequest_BareTokenIsBearerNotSession(t *testing.T) {
 		t.Fatalf("Value = %q, want %q", creds.Value, "raw-token-value")
 	}
 }
+
+func TestAuthorizationHeaderValue(t *testing.T) {
+	tests := []struct {
+		name  string
+		token string
+		want  string
+	}{
+		{name: "empty", token: "", want: ""},
+		{name: "bearer token", token: "server-token", want: "Bearer server-token"},
+		{name: "session token", token: "ses_token123", want: "Session ses_token123"},
+		{name: "trimmed session token", token: "  ses_token123  ", want: "Session ses_token123"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := AuthorizationHeaderValue(tt.token); got != tt.want {
+				t.Fatalf("AuthorizationHeaderValue(%q) = %q, want %q", tt.token, got, tt.want)
+			}
+		})
+	}
+}

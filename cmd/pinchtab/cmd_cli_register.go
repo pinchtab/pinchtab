@@ -170,7 +170,7 @@ func configureBrowserFlags() {
 	recordStartCmd.Flags().Int("fps", 5, "Frames per second (1-30)")
 	recordStartCmd.Flags().Int("quality", 80, "JPEG capture quality (1-100)")
 	recordStartCmd.Flags().Float64("scale", 1.0, "Resolution scale multiplier")
-	addTabFlag(recordStartCmd)
+	addTabFlag(recordStartCmd, recordStopCmd, recordStatusCmd)
 
 	findCmd.Flags().String("threshold", "", "Minimum similarity score (0-1)")
 	findCmd.Flags().Bool("explain", false, "Show score breakdown")
@@ -348,8 +348,6 @@ func configureBrowserFlags() {
 		healthCmd,
 		cacheClearCmd,
 		cacheStatusCmd,
-		cookiesClearCmd,
-		cookiesSetCmd,
 		frameCmd,
 		networkCmd,
 		setViewportCmd,
@@ -442,7 +440,7 @@ func configureBrowserFlags() {
 	compareCmd.Flags().String("cookies-file", "", "Inject cookies from a JSON array of {name, value, domain, ...} objects")
 	compareCmd.Flags().String("profile", "", "Run against the instance of this browser profile")
 
-	addTabFlag(consoleCmd, errorsCmd)
+	addTabFlag(consoleCmd, errorsCmd, clipboardPasteCmd)
 }
 
 func configureManagementFlags() {

@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,7 +12,7 @@ import (
 const maxBodySize = httpx.DefaultMaxJSONBodyBytes
 
 func decodeOptionalJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
-	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodySize)).Decode(dst)
+	err := bodyDecoder(w, r).Decode(dst)
 	if err == nil || errors.Is(err, io.EOF) {
 		return true
 	}

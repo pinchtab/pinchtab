@@ -26,6 +26,7 @@ type Config struct {
 	Enabled       bool
 	RetentionDays int
 	Events        EventSourceConfig
+	Recorder      string
 }
 
 type EventSourceConfig struct {
@@ -41,6 +42,7 @@ type EventSourceConfig struct {
 type Event struct {
 	Timestamp   time.Time                 `json:"timestamp"`
 	Source      string                    `json:"source"`
+	Recorder    string                    `json:"recorder,omitempty"`
 	RequestID   string                    `json:"requestId,omitempty"`
 	SessionID   string                    `json:"sessionId,omitempty"`
 	AgentID     string                    `json:"agentId,omitempty"`
@@ -77,6 +79,7 @@ type StepCounts struct {
 
 type Filter struct {
 	Sources     []string
+	Recorder    string
 	RequestID   string
 	SessionID   string
 	AgentID     string
@@ -102,6 +105,7 @@ type Store struct {
 	dir           string
 	retentionDays int
 	events        EventSourceConfig
+	recorder      string
 
 	mu            sync.Mutex
 	lastPruneTime time.Time
@@ -275,7 +279,12 @@ func NewRecorder(cfg Config, logDir string) (Recorder, error) {
 	if !cfg.Enabled {
 		return noopRecorder{}, nil
 	}
-	return NewStoreWithEvents(logDir, cfg.RetentionDays, cfg.Events)
+	store, err := NewStoreWithEvents(logDir, cfg.RetentionDays, cfg.Events)
+	if err != nil {
+		return nil, err
+	}
+	store.recorder = cfg.Recorder
+	return store, nil
 }
 
 func NewStore(logDir string, retentionDays int) (*Store, error) {
@@ -331,6 +340,9 @@ func (s *Store) Record(evt Event) error {
 		return nil
 	}
 	evt.URL = sanitizeActivityURL(evt.URL)
+	if evt.Recorder == "" {
+		evt.Recorder = s.recorder
+	}
 
 	// Retention is housekeeping, and housekeeping must not cost the event. A
 	// failing prune — an unreadable directory, a file another process holds —
@@ -375,6 +387,14 @@ func (s *Store) maybePrune(ts time.Time) error {
 		return s.pruneExpiredFilesLocked(ts)
 	}
 	return nil
+}
+
+// Identity is the recorder this store stamps on the events it writes.
+func (s *Store) Identity() string {
+	if s == nil {
+		return ""
+	}
+	return s.recorder
 }
 
 func (s *Store) Query(filter Filter) ([]Event, error) {
@@ -485,6 +505,9 @@ func (noopRecorder) Query(Filter) ([]Event, error) {
 
 func (f Filter) matches(evt Event) bool {
 	if len(f.Sources) > 0 && !matchesAnySource(evt.Source, f.Sources) {
+		return false
+	}
+	if f.Recorder != "" && evt.Recorder != f.Recorder {
 		return false
 	}
 	if f.RequestID != "" && evt.RequestID != f.RequestID {

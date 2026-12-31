@@ -9,6 +9,12 @@ import (
 
 const defaultPort = "9867"
 
+// DefaultPort is the server port used when the config names none.
+const DefaultPort = defaultPort
+
+// StateEncryptionKeyEnv overrides security.stateEncryptionKey per process.
+const StateEncryptionKeyEnv = "PINCHTAB_STATE_KEY"
+
 // RuntimeConfig holds all runtime settings used throughout the application.
 // This is the single source of truth for configuration at runtime.
 type RuntimeConfig struct {

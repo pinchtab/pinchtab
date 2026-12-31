@@ -1,10 +1,10 @@
 package handlers
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"time"
@@ -92,7 +92,11 @@ func (h *Handlers) handleStorageGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tabID := r.URL.Query().Get("tabId")
-	storageType := r.URL.Query().Get("type")
+	storageType, err := storageScope(r.URL.Query().Get("type"))
+	if err != nil {
+		httpx.Error(w, 400, err)
+		return
+	}
 	key := r.URL.Query().Get("key")
 
 	script := buildStorageGetScript(storageType, key)
@@ -111,18 +115,17 @@ func (h *Handlers) handleStorageSet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req storageSetRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodySize)).Decode(&req); err != nil {
-		httpx.Error(w, 400, fmt.Errorf("decode: %w", err))
+	req, ok := decodeJSONBody[storageSetRequest](w, r)
+	if !ok {
 		return
 	}
 
 	if req.Key == "" {
-		httpx.Error(w, 400, fmt.Errorf("key is required"))
+		respondMissingParameter(w, missingParameter("key"))
 		return
 	}
 	if req.Type == "" {
-		httpx.Error(w, 400, fmt.Errorf("type is required (local or session)"))
+		respondMissingParameter(w, missingParameter("type").withHint("local or session"))
 		return
 	}
 	if req.Type != "local" && req.Type != "session" {
@@ -162,27 +165,17 @@ func (h *Handlers) handleStorageDelete(w http.ResponseWriter, r *http.Request) {
 		Key   string `json:"key"`
 		Type  string `json:"type"`
 	}
-
-	// Read body to check if it's empty (optional for DELETE)
-	bodyBytes, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodySize))
-	if err != nil {
-		httpx.Error(w, 400, fmt.Errorf("read body: %w", err))
+	if !decodeOptionalJSON(w, r, &req) {
 		return
 	}
+	query := r.URL.Query()
+	req.TabID = cmp.Or(req.TabID, query.Get("tabId"))
+	req.Key = cmp.Or(req.Key, query.Get("key"))
 
-	if len(bodyBytes) > 0 {
-		if err := json.Unmarshal(bodyBytes, &req); err != nil {
-			httpx.Error(w, 400, fmt.Errorf("decode: %w", err))
-			return
-		}
-	}
-
-	if req.Type == "" {
-		req.Type = "all"
-	}
-
-	if req.Type != "local" && req.Type != "session" && req.Type != "all" {
-		httpx.Error(w, 400, fmt.Errorf("type must be 'local', 'session', or 'all'"))
+	var err error
+	req.Type, err = storageScope(cmp.Or(req.Type, query.Get("type")))
+	if err != nil {
+		httpx.Error(w, 400, err)
 		return
 	}
 	if req.Type == "all" && req.Key != "" {
@@ -192,6 +185,16 @@ func (h *Handlers) handleStorageDelete(w http.ResponseWriter, r *http.Request) {
 
 	script := buildStorageDeleteScript(req.Type, req.Key)
 	h.runStorageOp(w, r, req.TabID, script, "delete", "storage.delete", req.Type, req.Key, guardDialogBlocked|guardDomainPolicy|guardHandoffPause)
+}
+
+func storageScope(storageType string) (string, error) {
+	switch storageType {
+	case "", "all":
+		return "all", nil
+	case "local", "session":
+		return storageType, nil
+	}
+	return "", fmt.Errorf("unsupported storage type: %s (supported: local, session, all)", storageType)
 }
 
 // buildStorageGetScript builds a JS expression that reads from localStorage

@@ -331,6 +331,7 @@ func TestNoCapabilityGatedRouteRefusesWhenTheCapabilityIsEnabled(t *testing.T) {
 		AllowUpload:           true,
 		AllowStateExport:      true,
 		AllowMemory:           true,
+		AllowClipboard:        true,
 	}
 
 	for _, ep := range gatedCatalogRoutes(t) {

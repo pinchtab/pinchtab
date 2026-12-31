@@ -6,11 +6,13 @@
 package testbrowser
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strings"
 	"testing"
 
+	"github.com/chromedp/chromedp"
 	"github.com/pinchtab/pinchtab/internal/browsers"
 	_ "github.com/pinchtab/pinchtab/internal/browsers/chrome"
 	_ "github.com/pinchtab/pinchtab/internal/browsers/cloak"
@@ -106,4 +108,33 @@ func notFoundMessage(probed []string) string {
 		"no browser binary found for %s (searched: %s); set %s=/path/to/browser to point the browser-backed tests at one",
 		strings.Join(providerIDs(), "/"), searched, BinaryEnv,
 	)
+}
+
+// Context launches a headless browser on its own profile, adds opts to the shared
+// flags, and closes it when the test ends. It applies no timeout.
+func Context(t testing.TB, opts ...chromedp.ExecAllocatorOption) context.Context {
+	t.Helper()
+	return ContextWith(t, nil, opts...)
+}
+
+// ContextWith is Context for a caller that also configures the browser context,
+// such as a CDP traffic logger.
+func ContextWith(t testing.TB, contextOpts []chromedp.ContextOption, opts ...chromedp.ExecAllocatorOption) context.Context {
+	t.Helper()
+	options := append(chromedp.DefaultExecAllocatorOptions[:],
+		chromedp.ExecPath(Path(t)),
+		chromedp.UserDataDir(ProfileDir(t)),
+		chromedp.Flag("headless", true),
+		chromedp.Flag("no-sandbox", true),
+	)
+	alloc, cancelAlloc := chromedp.NewExecAllocator(context.Background(), append(options, opts...)...)
+	ctx, cancelBrowser := chromedp.NewContext(alloc, contextOpts...)
+	t.Cleanup(func() {
+		cancelBrowser()
+		cancelAlloc()
+	})
+	if err := chromedp.Run(ctx); err != nil {
+		t.Fatalf("start browser: %v", err)
+	}
+	return ctx
 }

@@ -245,3 +245,60 @@ func TestAvailableNamesFollowTheConfiguredKeys(t *testing.T) {
 		})
 	}
 }
+
+type countingChallengePage struct {
+	fetches    atomic.Int32
+	firstHTML  string
+	laterHTML  string
+	title, url string
+}
+
+func (p *countingChallengePage) URL() string   { return p.url }
+func (p *countingChallengePage) Title() string { return p.title }
+func (p *countingChallengePage) HTML() (string, error) {
+	return p.HTMLWithin(0)
+}
+func (p *countingChallengePage) HTMLWithin(time.Duration) (string, error) {
+	if p.fetches.Add(1) == 1 {
+		return p.firstHTML, nil
+	}
+	return p.laterHTML, nil
+}
+func (p *countingChallengePage) Screenshot() ([]byte, error) { return nil, nil }
+
+type noopExecutor struct{}
+
+func (noopExecutor) Click(context.Context, float64, float64) error        { return nil }
+func (noopExecutor) Type(context.Context, string) error                   { return nil }
+func (noopExecutor) WaitFor(context.Context, string, time.Duration) error { return nil }
+func (noopExecutor) Evaluate(context.Context, string, interface{}) error  { return nil }
+func (noopExecutor) Navigate(context.Context, string) error               { return nil }
+
+// The handoff reason used to be derived from a second, unbounded HTML fetch after
+// the solve attempts, so a failed turnstile whose page had moved on was paused as a
+// bare autosolver_unsolved, or as whatever the page had become.
+func TestAutoSolveHandoffNamesTheChallengeThatFired(t *testing.T) {
+	b := &handoffRecordingBridge{}
+	h := New(b, &config.RuntimeConfig{}, nil, nil, nil)
+	page := &countingChallengePage{
+		title:     "Just a moment...",
+		url:       "https://example.com/pricing",
+		firstHTML: `<script src="/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page/v1"></script>`,
+		laterHTML: `<html><body><h1>Pricing</h1></body></html>`,
+	}
+	unsolved := func(context.Context, autosolver.Page, autosolver.ActionExecutor) (*autosolver.Result, error) {
+		return &autosolver.Result{Solved: false, Attempts: 1}, nil
+	}
+
+	if err := h.autoSolvePage(context.Background(), "tab1", page, noopExecutor{}, unsolved); err != nil {
+		t.Fatal(err)
+	}
+
+	state, paused := b.TabHandoffState("tab1")
+	if !paused || state.Reason != "autosolver_unsolved:turnstile" {
+		t.Errorf("paused=%v reason=%q, want paused with reason autosolver_unsolved:turnstile", paused, state.Reason)
+	}
+	if got := page.fetches.Load(); got != 1 {
+		t.Errorf("the auto-trigger fetched the page %d times, want exactly 1", got)
+	}
+}

@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -11,12 +12,15 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/pinchtab/pinchtab/internal/bridge"
+	"github.com/pinchtab/pinchtab/internal/browserops"
 	"github.com/pinchtab/pinchtab/internal/config"
 	"gopkg.in/yaml.v3"
 )
@@ -519,6 +523,7 @@ const snapshotHandlerFile = "snapshot.go"
 var disclosureHelpers = map[string]bool{
 	"attachIgnoredParams": true,
 	"snapshotFraming":     true,
+	"renderSnapshot":      true,
 }
 
 // The framing helper only counts as a disclosure while it actually makes one, so
@@ -527,6 +532,22 @@ func TestSnapshotFramingIsWhyItCountsAsADisclosure(t *testing.T) {
 	framing := snapshotFraming("compact", "# T | u | 1 nodes", "", []string{"bogusParam"}, false, 0)
 	if !strings.Contains(framing, "bogusParam") {
 		t.Fatalf("snapshotFraming is trusted by disclosureHelpers to disclose ignored params, but %q carries none; drop it from that set or restore the disclosure", framing)
+	}
+}
+
+func TestRenderSnapshotIsWhyItCountsAsADisclosure(t *testing.T) {
+	prev := []bridge.A11yNode{{Ref: "e0", Role: "button", Name: "Old"}}
+	for _, format := range []string{"compact", "text", "yaml", "json"} {
+		for _, diff := range []bool{false, true} {
+			in := snapshotRender{title: "T", url: "https://example.test/", nodes: []bridge.A11yNode{{Ref: "e1", Role: "link", Name: "New"}}, ignored: []string{"bogusParam"}}
+			if diff {
+				in.prev = prev
+			}
+			content, _, _, err := renderSnapshot(format, in)
+			if err != nil || !strings.Contains(string(content), "bogusParam") {
+				t.Errorf("renderSnapshot(%s, diff=%v) = %q, %v; disclosureHelpers trusts it to disclose ignored params", format, diff, content, err)
+			}
+		}
 	}
 }
 
@@ -629,8 +650,8 @@ func TestEveryResponseBranchDisclosesIgnoredParams(t *testing.T) {
 	}
 
 	blocks := successResponseBlocks(handler)
-	if len(blocks) < 7 {
-		t.Fatalf("found %d response branches in HandleSnapshot; there are seven, so the scan is matching the wrong thing — lower this floor only for a branch deliberately removed", len(blocks))
+	if len(blocks) < 2 {
+		t.Fatalf("found %d response branches in HandleSnapshot; there are two, so the scan is matching the wrong thing — lower this floor only for a branch deliberately removed", len(blocks))
 	}
 	for _, block := range blocks {
 		if !disclosesIgnoredParams(block) {
@@ -638,4 +659,71 @@ func TestEveryResponseBranchDisclosesIgnoredParams(t *testing.T) {
 				fset.Position(block.Pos()))
 		}
 	}
+}
+
+func TestYamlSnapshotCarriesExactlyTheJSONKeys(t *testing.T) {
+	var node bridge.A11yNode
+	fillEveryField(reflect.ValueOf(&node).Elem())
+	in := snapshotRender{
+		title: "T", url: "https://example.test/",
+		route: &browserops.RouteMetadata{RequestedBrowser: "chrome", UsedBrowser: "chrome"},
+		nodes: []bridge.A11yNode{node, {Ref: "e1", Role: "button"}},
+	}
+	asYAML, _, _, err := renderSnapshot("yaml", in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	asJSON, _, _, err := renderSnapshot("json", in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fromYAML, fromJSON any
+	if err := yaml.Unmarshal(asYAML, &fromYAML); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(asJSON, &fromJSON); err != nil {
+		t.Fatal(err)
+	}
+	yamlKeys, jsonKeys := keyPaths("", fromYAML, nil), keyPaths("", fromJSON, nil)
+	slices.Sort(yamlKeys)
+	slices.Sort(jsonKeys)
+	if !slices.Equal(yamlKeys, jsonKeys) {
+		t.Fatalf("yaml keys %v\nwant the json keys %v", yamlKeys, jsonKeys)
+	}
+}
+
+func fillEveryField(v reflect.Value) {
+	switch v.Kind() {
+	case reflect.Struct:
+		for i := 0; i < v.NumField(); i++ {
+			if v.Field(i).CanSet() {
+				fillEveryField(v.Field(i))
+			}
+		}
+	case reflect.Pointer:
+		v.Set(reflect.New(v.Type().Elem()))
+		fillEveryField(v.Elem())
+	case reflect.String:
+		v.SetString("x")
+	case reflect.Bool:
+		v.SetBool(true)
+	case reflect.Int, reflect.Int64:
+		v.SetInt(1)
+	case reflect.Float64:
+		v.SetFloat(1)
+	}
+}
+
+func keyPaths(prefix string, v any, paths []string) []string {
+	switch v := v.(type) {
+	case map[string]any:
+		for k, child := range v {
+			paths = keyPaths(prefix+"."+k, child, append(paths, prefix+"."+k))
+		}
+	case []any:
+		for i, child := range v {
+			paths = keyPaths(fmt.Sprintf("%s[%d]", prefix, i), child, paths)
+		}
+	}
+	return paths
 }

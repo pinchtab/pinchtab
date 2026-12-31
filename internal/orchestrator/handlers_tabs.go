@@ -16,17 +16,12 @@ import (
 // handleInstanceTabOpen opens a new tab in a specific instance.
 // This has custom logic so it's not genericized.
 func (o *Orchestrator) handleInstanceTabOpen(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-
-	o.mu.RLock()
-	inst, ok := o.instances[id]
-	o.mu.RUnlock()
+	inst, ok := o.instanceOr404(w, r)
 	if !ok {
-		httpx.Error(w, 404, fmt.Errorf("instance %q not found", id))
 		return
 	}
 	if inst.Status != "running" {
-		httpx.Error(w, 503, fmt.Errorf("instance %q is not running (status: %s)", id, inst.Status))
+		httpx.Error(w, 503, fmt.Errorf("instance %q is not running (status: %s)", inst.ID, inst.Status))
 		return
 	}
 

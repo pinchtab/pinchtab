@@ -121,7 +121,7 @@ func init() {
 					apiclient.DoPost(rt.client, rt.base, rt.token, "/sessions", body)
 					return
 				}
-				statusCode, rawBody, _ := apiclient.DoPostQuietWithStatus(rt.client, rt.base, rt.token, "/sessions", body)
+				statusCode, rawBody, _ := apiclient.DoPostWithStatus(rt.client, rt.base, rt.token, "/sessions", body)
 				if statusCode >= 400 {
 					exitSessionUnavailable(rawBody)
 					apiclient.ExitWithAPIError(statusCode, rawBody)
@@ -147,18 +147,38 @@ func init() {
 	addJSONFlag(createCmd)
 
 	revokeCmd := &cobra.Command{
-		Use:   "revoke <session-id>",
-		Short: "Revoke an agent session",
-		Args:  cobra.ExactArgs(1),
+		Use:   "revoke [session-id]",
+		Short: "Revoke an agent session (your own, from PINCHTAB_SESSION, when no id is given)",
+		Args:  cobra.MaximumNArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
-			runCLI(func(rt cliRuntime) {
-				apiclient.DoPost(rt.client, rt.base, rt.token, "/sessions/"+args[0]+"/revoke", nil)
-			})
+			if len(args) == 0 && os.Getenv("PINCHTAB_SESSION") == "" {
+				fmt.Fprintln(os.Stderr, "Error: "+revokeNeedsTarget)
+				os.Exit(1)
+			}
+			runCLI(func(rt cliRuntime) { revokeSession(rt, args) })
 		},
 	}
 
 	sessionCmd.AddCommand(infoCmd, listCmd, createCmd, revokeCmd)
 	rootCmd.AddCommand(sessionCmd)
+}
+
+const revokeNeedsTarget = "session revoke needs a session id, or PINCHTAB_SESSION set to revoke your own session"
+
+func revokeSession(rt cliRuntime, args []string) {
+	id := ""
+	if len(args) == 1 {
+		id = args[0]
+	} else {
+		id = ownSessionID(rt)
+	}
+	apiclient.DoPost(rt.client, rt.base, rt.token, "/sessions/"+id+"/revoke", nil)
+}
+
+func ownSessionID(rt cliRuntime) string {
+	me := apiclient.DoGet(rt.client, rt.base, rt.token, "/sessions/me", nil, apiclient.Quiet())
+	id, _ := me["id"].(string)
+	return id
 }
 
 // exitSessionUnavailable renders the two states in which the session family exists but is

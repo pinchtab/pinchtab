@@ -7,7 +7,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/pinchtab/pinchtab/internal/bridge"
@@ -892,5 +894,193 @@ func TestHandleStartInstance_KnownBrowser_LegacyConfig_OK(t *testing.T) {
 
 	if w.Code != http.StatusCreated {
 		t.Fatalf("status = %d, want 201 body=%s", w.Code, w.Body.String())
+	}
+}
+
+func startConflictOrchestrator(t *testing.T) *Orchestrator {
+	t.Helper()
+	old := processAliveFunc
+	processAliveFunc = func(pid int) bool { return pid > 0 }
+	t.Cleanup(func() { processAliveFunc = old })
+	stubPortAvailability(t, func(int) bool { return true })
+	baseDir := t.TempDir()
+	o := NewOrchestratorWithRunner(baseDir, &mockRunner{portAvail: true})
+	pm := profiles.NewProfileManager(baseDir)
+	for _, name := range []string{"work", "play"} {
+		if err := pm.CreateWithMeta(name, profiles.ProfileMeta{}); err != nil {
+			t.Fatalf("CreateWithMeta(%s): %v", name, err)
+		}
+	}
+	o.profiles = pm
+	return o
+}
+
+func postStartInstance(t *testing.T, o *Orchestrator, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/instances/start", strings.NewReader(body))
+	w := httptest.NewRecorder()
+	o.handleStartInstance(w, req)
+	return w
+}
+
+func decodeAlreadyRunning(t *testing.T, w *httptest.ResponseRecorder) map[string]any {
+	t.Helper()
+	if w.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409 body=%s", w.Code, w.Body.String())
+	}
+	var payload struct {
+		Code    string         `json:"code"`
+		Details map[string]any `json:"details"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode body: %v body=%s", err, w.Body.String())
+	}
+	if payload.Code != "instance_already_running" {
+		t.Fatalf("code = %q, want instance_already_running body=%s", payload.Code, w.Body.String())
+	}
+	return payload.Details
+}
+
+func requireDetailsNameInstance(t *testing.T, details map[string]any, inst bridge.Instance) {
+	t.Helper()
+	if details["instanceId"] != inst.ID || details["url"] != inst.URL || details["port"] != inst.Port || details["profile"] != inst.ProfileName {
+		t.Fatalf("details = %v, want instance %s at %s (port %s, profile %q)", details, inst.ID, inst.URL, inst.Port, inst.ProfileName)
+	}
+}
+
+func TestHandleStartInstance_SecondStartOfRunningProfileNamesTheInstance(t *testing.T) {
+	o := startConflictOrchestrator(t)
+	if w := postStartInstance(t, o, `{"profileId":"work"}`); w.Code != http.StatusCreated {
+		t.Fatalf("first start: status = %d body=%s", w.Code, w.Body.String())
+	}
+	listed := o.List()
+	if len(listed) != 1 {
+		t.Fatalf("instances = %d, want 1", len(listed))
+	}
+
+	details := decodeAlreadyRunning(t, postStartInstance(t, o, `{"profileId":"work"}`))
+
+	requireDetailsNameInstance(t, details, listed[0])
+	if details["status"] != listed[0].Status {
+		t.Fatalf("status = %v, want %q", details["status"], listed[0].Status)
+	}
+}
+
+func TestHandleStartByID_SecondStartReturnsTheSameConflict(t *testing.T) {
+	o := startConflictOrchestrator(t)
+	if w := postStartInstance(t, o, `{"profileId":"work"}`); w.Code != http.StatusCreated {
+		t.Fatalf("first start: status = %d body=%s", w.Code, w.Body.String())
+	}
+	req := httptest.NewRequest(http.MethodPost, "/profiles/work/start", strings.NewReader(`{}`))
+	req.SetPathValue("id", "work")
+	w := httptest.NewRecorder()
+
+	o.handleStartByID(w, req)
+
+	requireDetailsNameInstance(t, decodeAlreadyRunning(t, w), o.List()[0])
+}
+
+func TestHandleStartInstance_PortClashNamesTheHoldingInstance(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		port func(o *Orchestrator) string
+	}{
+		{"inside the allocator range", func(o *Orchestrator) string { return strconv.Itoa(o.ports().start + 2) }},
+		{"outside the allocator range", func(o *Orchestrator) string { return "9999" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := startConflictOrchestrator(t)
+			port := tc.port(o)
+			if w := postStartInstance(t, o, `{"profileId":"work","port":"`+port+`"}`); w.Code != http.StatusCreated {
+				t.Fatalf("first start: status = %d body=%s", w.Code, w.Body.String())
+			}
+
+			details := decodeAlreadyRunning(t, postStartInstance(t, o, `{"profileId":"play","port":"`+port+`"}`))
+
+			requireDetailsNameInstance(t, details, o.List()[0])
+		})
+	}
+}
+
+func TestClassifyLaunchErrorLeavesConflictsToTheTypedError(t *testing.T) {
+	if got := classifyLaunchError(fmt.Errorf("profile name cannot contain slashes")); got != http.StatusBadRequest {
+		t.Fatalf("validation = %d, want 400", got)
+	}
+	if got := classifyLaunchError(fmt.Errorf("something already in use")); got != http.StatusInternalServerError {
+		t.Fatalf("untyped conflict wording = %d, want 500", got)
+	}
+}
+
+func TestInstanceHandlersDecideOnALockedCopyWhileStopRuns(t *testing.T) {
+	backend, port := startLocalHTTPServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer backend.Close()
+
+	o := NewOrchestrator(t.TempDir())
+	o.client = backend.Client()
+	const id = "inst_race"
+	publish := func() {
+		o.mu.Lock()
+		o.instances[id] = &InstanceInternal{
+			Instance: bridge.Instance{ID: id, Status: "running", Port: port},
+			URL:      "http://localhost:" + port,
+		}
+		o.mu.Unlock()
+	}
+
+	stopped := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		defer close(stopped)
+		for range 30 {
+			publish()
+			_ = o.Stop(id)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-stopped:
+				return
+			default:
+			}
+			restart := httptest.NewRequest(http.MethodPost, "/instances/"+id+"/restart", nil)
+			restart.SetPathValue("id", id)
+			o.handleRestartByInstanceID(httptest.NewRecorder(), restart)
+
+			proxied := httptest.NewRequest(http.MethodGet, "/instances/"+id+"/health", nil)
+			proxied.SetPathValue("id", id)
+			o.proxyToInstance(httptest.NewRecorder(), proxied)
+
+			tabOpen := httptest.NewRequest(http.MethodPost, "/instances/"+id+"/tabs", strings.NewReader(`{}`))
+			tabOpen.SetPathValue("id", id)
+			o.handleInstanceTabOpen(httptest.NewRecorder(), tabOpen)
+		}
+	}()
+	wg.Wait()
+}
+
+func TestHandleStartInstance_ForeignPortHolderIsAConflictNamingTheProcess(t *testing.T) {
+	stubPortAvailability(t, func(int) bool { return true })
+	o := NewOrchestratorWithRunner(t.TempDir(), &mockRunner{portInfo: PortInspection{PID: 4321, Command: "nginx"}})
+
+	w := postStartInstance(t, o, `{"port":"9999"}`)
+
+	if w.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409 body=%s", w.Code, w.Body.String())
+	}
+	var payload struct {
+		Code    string         `json:"code"`
+		Details map[string]any `json:"details"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode: %v body=%s", err, w.Body.String())
+	}
+	if payload.Code != "port_in_use" || payload.Details["port"] != "9999" || payload.Details["pid"] != float64(4321) || payload.Details["command"] != "nginx" {
+		t.Fatalf("body = %s, want code port_in_use naming port 9999 held by pid 4321 (nginx)", w.Body.String())
 	}
 }

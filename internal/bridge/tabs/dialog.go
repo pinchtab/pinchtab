@@ -170,11 +170,13 @@ type DialogResult struct {
 	Handled bool   `json:"handled"`
 }
 
-func HandlePendingDialog(ctx context.Context, tabID string, dm *DialogManager, accept bool, promptText string) (*DialogResult, error) {
+// HandlePendingDialog answers the tab's open dialog. A nil promptText submits the
+// prompt's default value, as pressing OK would; a non-nil one is submitted as given.
+func HandlePendingDialog(ctx context.Context, tabID string, dm *DialogManager, accept bool, promptText *string) (*DialogResult, error) {
 	state := dm.GetAndClear(tabID)
 	if state == nil {
 		// Best-effort fallback when dialog-open events were missed.
-		if err := handleDialogAction(ctx, accept, promptText); err != nil {
+		if err := handleDialogAction(ctx, accept, submittedPromptText(promptText, nil)); err != nil {
 			if isNoDialogOpenError(err) || isDialogContextUnavailableError(err) {
 				return nil, fmt.Errorf("no dialog open on tab %s", tabID)
 			}
@@ -183,7 +185,7 @@ func HandlePendingDialog(ctx context.Context, tabID string, dm *DialogManager, a
 		return &DialogResult{Type: "unknown", Message: "", Handled: true}, nil
 	}
 
-	if err := handleDialogAction(ctx, accept, promptText); err != nil {
+	if err := handleDialogAction(ctx, accept, submittedPromptText(promptText, state)); err != nil {
 		if isNoDialogOpenError(err) {
 			// Dialog may already be handled/closed by browser auto-handler.
 			return &DialogResult{Type: state.Type, Message: state.Message, Handled: true}, nil
@@ -197,6 +199,17 @@ func HandlePendingDialog(ctx context.Context, tabID string, dm *DialogManager, a
 		Message: state.Message,
 		Handled: true,
 	}, nil
+}
+
+func submittedPromptText(promptText *string, state *DialogState) string {
+	switch {
+	case promptText != nil:
+		return *promptText
+	case state != nil:
+		return state.DefaultPrompt
+	default:
+		return ""
+	}
 }
 
 func isNoDialogOpenError(err error) bool {

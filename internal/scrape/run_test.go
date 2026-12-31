@@ -268,6 +268,24 @@ func TestURLListCrawlerFetchesExplicitURLsSecurely(t *testing.T) {
 	}
 }
 
+func TestSiteCrawlerPassesTheGivenURLThrough(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = fmt.Fprint(w, renderedHTML)
+	}))
+	defer srv.Close()
+
+	start := srv.URL + "/docs/home.html"
+	guard := CrawlGuard{ValidateURL: func(string) error { return nil }}
+	res, err := SiteCrawler(Input{URL: start, MaxPages: 1}, 5*time.Second, guard)(context.Background())
+	if err != nil {
+		t.Fatalf("SiteCrawler: %v", err)
+	}
+	if res.Site.BaseURL != start {
+		t.Fatalf("site.baseUrl = %q, want the given URL %q unchanged", res.Site.BaseURL, start)
+	}
+}
+
 func TestURLListCrawlerEmptyErrors(t *testing.T) {
 	crawl := URLListCrawler([]string{"  ", ""}, 0, CrawlGuard{})
 	if _, err := crawl(context.Background()); err == nil {

@@ -16,23 +16,9 @@ import (
 // it, then enrich from the DOM — against a real page, because the defect lives in
 // what the browser reports for a password field and no stub can stand in for it.
 func TestSnapshotDistinguishesEmptyAndFilledPasswordInRealBrowser(t *testing.T) {
-	chromePath := testbrowser.Path(t)
 
-	profile := testbrowser.ProfileDir(t)
-	alloc, cancelAlloc := chromedp.NewExecAllocator(context.Background(), append(
-		chromedp.DefaultExecAllocatorOptions[:],
-		chromedp.ExecPath(chromePath),
-		chromedp.UserDataDir(profile),
-		chromedp.Flag("headless", true),
-		chromedp.Flag("no-sandbox", true),
-	)...)
-	ctx, cancelBrowser := chromedp.NewContext(alloc)
-	ctx, cancelTimeout := context.WithTimeout(ctx, 30*time.Second)
-	t.Cleanup(func() {
-		cancelTimeout()
-		cancelBrowser()
-		cancelAlloc()
-	})
+	ctx, cancelTimeout := context.WithTimeout(testbrowser.Context(t), 30*time.Second)
+	t.Cleanup(cancelTimeout)
 
 	html := `<form>
 		<label for="untouched">Paste bearer token</label>
@@ -87,22 +73,9 @@ func TestSnapshotDistinguishesEmptyAndFilledPasswordInRealBrowser(t *testing.T) 
 }
 
 func TestAnUnenrichedSnapshotStillKeepsAPasswordOut(t *testing.T) {
-	chromePath := testbrowser.Path(t)
 
-	alloc, cancelAlloc := chromedp.NewExecAllocator(context.Background(), append(
-		chromedp.DefaultExecAllocatorOptions[:],
-		chromedp.ExecPath(chromePath),
-		chromedp.UserDataDir(testbrowser.ProfileDir(t)),
-		chromedp.Flag("headless", true),
-		chromedp.Flag("no-sandbox", true),
-	)...)
-	ctx, cancelBrowser := chromedp.NewContext(alloc)
-	ctx, cancelTimeout := context.WithTimeout(ctx, 30*time.Second)
-	t.Cleanup(func() {
-		cancelTimeout()
-		cancelBrowser()
-		cancelAlloc()
-	})
+	ctx, cancelTimeout := context.WithTimeout(testbrowser.Context(t), 30*time.Second)
+	t.Cleanup(cancelTimeout)
 
 	const secret = "supersecret123"
 	html := `<form>

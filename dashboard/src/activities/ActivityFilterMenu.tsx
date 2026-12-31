@@ -52,6 +52,7 @@ interface ActivityFilterFieldsProps {
   onFilterChange: (key: keyof ActivityFilters, value: string) => void;
   onProfileChange: (value: string) => void;
   onInstanceChange: (value: string) => void;
+  onAllRecordersChange?: (value: boolean) => void;
 }
 
 export function ActivityFilterFields({
@@ -64,6 +65,7 @@ export function ActivityFilterFields({
   onFilterChange,
   onProfileChange,
   onInstanceChange,
+  onAllRecordersChange,
 }: ActivityFilterFieldsProps) {
   const [showAdvanced, setShowAdvanced] = useState(false);
 
@@ -119,6 +121,16 @@ export function ActivityFilterFields({
           ]}
           onChange={(event) => onFilterChange("action", event.target.value)}
         />
+        {onAllRecordersChange && (
+          <label className="flex items-center gap-2 text-xs text-text-secondary">
+            <input
+              type="checkbox"
+              checked={filters.allRecorders}
+              onChange={(event) => onAllRecordersChange(event.target.checked)}
+            />
+            All servers on this state dir
+          </label>
+        )}
       </div>
 
       <div className="border-t border-border-subtle pt-4">

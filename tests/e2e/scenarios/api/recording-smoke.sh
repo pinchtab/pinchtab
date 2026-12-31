@@ -113,3 +113,43 @@ assert_ok "status after discard"
 assert_json_eq "$RESULT" ".state" "idle" "idle after discard"
 
 end_test
+
+# ─────────────────────────────────────────────────────────────────
+start_test "record: stop and status from another tab are refused naming the recording tab"
+
+pt_post /navigate -d "{\"url\":\"${FIXTURES_URL}/index.html\",\"newTab\":true}"
+assert_ok "open recording tab"
+REC_TAB=$(get_tab_id)
+pt_post /navigate -d "{\"url\":\"${FIXTURES_URL}/buttons.html\",\"newTab\":true}"
+assert_ok "open other tab"
+OTHER_TAB=$(get_tab_id)
+
+pt_post /record/start -d "{\"format\":\"gif\",\"fps\":2,\"quality\":60,\"tabId\":\"${REC_TAB}\"}"
+assert_ok "start on the recording tab"
+assert_json_eq "$RESULT" ".tabId" "$REC_TAB" "start names the recording tab"
+
+pt_post /record/start -d "{\"format\":\"gif\",\"fps\":2,\"quality\":60,\"tabId\":\"${OTHER_TAB}\"}"
+assert_http_status 409 "second start is refused"
+assert_contains "$(echo "$RESULT" | jq -r '.error')" "$REC_TAB" "second start names the holding tab"
+
+pt_post /record/stop -d "{\"tabId\":\"${OTHER_TAB}\"}"
+assert_http_status 409 "stop from another tab is refused"
+assert_json_eq "$RESULT" ".code" "recording_tab_mismatch" "stop mismatch code"
+assert_json_eq "$RESULT" ".details.recordingTabId" "$REC_TAB" "stop mismatch names the recording tab"
+
+pt_get "/record/status?tabId=${OTHER_TAB}"
+assert_http_status 409 "status from another tab is refused"
+assert_json_eq "$RESULT" ".code" "recording_tab_mismatch" "status mismatch code"
+
+pt_get "/record/status?tabId=${REC_TAB}"
+assert_ok "status on the recording tab"
+assert_json_eq "$RESULT" ".active" "true" "the refused stop left the recording running"
+
+pt_post /record/stop -d "{\"tabId\":\"${REC_TAB}\",\"discard\":true}"
+assert_ok "stop on the recording tab"
+assert_json_eq "$RESULT" ".status" "discarded" "matching stop ends the recording"
+
+pt_post "/tabs/${REC_TAB}/close" -d '{}'
+pt_post "/tabs/${OTHER_TAB}/close" -d '{}'
+
+end_test

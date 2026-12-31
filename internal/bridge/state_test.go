@@ -1,12 +1,21 @@
 package bridge
 
 import (
+	"bytes"
+	"context"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/chromedp/chromedp"
 	"github.com/pinchtab/pinchtab/internal/config"
+	"github.com/pinchtab/pinchtab/internal/testbrowser"
 )
 
 func TestMarkCleanExit_NoFile(t *testing.T) {
@@ -280,5 +289,153 @@ func TestCleanupSavedStateBackup_RemovesBackupFile(t *testing.T) {
 
 	if _, err := os.Stat(backupPath); !os.IsNotExist(err) {
 		t.Fatalf("expected backup to be removed, got err=%v", err)
+	}
+}
+
+func dataPage(title string) string {
+	return "data:text/html;base64," + base64.StdEncoding.EncodeToString([]byte("<title>"+title+"</title><p>fixture</p>"))
+}
+
+func newStateTestBridge(t *testing.T) (*Bridge, string) {
+	t.Helper()
+	ctx, cancelTimeout := context.WithTimeout(testbrowser.Context(t), 30*time.Second)
+	t.Cleanup(cancelTimeout)
+	if err := chromedp.Run(ctx, chromedp.Navigate("about:blank")); err != nil {
+		t.Fatal(err)
+	}
+	stateDir := t.TempDir()
+	b := New(context.Background(), ctx, &config.RuntimeConfig{StateDir: stateDir, ActionTimeout: 5 * time.Second})
+	return b, stateDir
+}
+
+func readSavedTabs(t *testing.T, stateDir string) ([]byte, []TabState) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(stateDir, "sessions.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state SessionState
+	if err := json.Unmarshal(data, &state); err != nil {
+		t.Fatalf("sessions.json is not a whole document: %v\n%s", err, data)
+	}
+	return data, state.Tabs
+}
+
+// Closing a tab used to save from a goroutine nobody waited for, so a save could
+// still be writing after shutdown returned, or land after the final save and
+// overwrite it with the state of a closing browser.
+func TestCleanupFinishesEverySaveBeforeReturning(t *testing.T) {
+	b, stateDir := newStateTestBridge(t)
+	keep, _, _, err := b.CreateTab(dataPage("Keep"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone, _, _, err := b.CreateTab(dataPage("Gone"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.CloseTab(gone); err != nil {
+		t.Fatal(err)
+	}
+	slowSaveDone := filepath.Join(stateDir, "slow-save-finished")
+	if !b.saves.admit() {
+		t.Fatal("a save was refused before Cleanup began")
+	}
+	go func() {
+		defer b.saves.inflight.Done()
+		time.Sleep(200 * time.Millisecond)
+		b.SaveState()
+		_ = os.WriteFile(slowSaveDone, nil, 0644)
+	}()
+	b.Cleanup()
+
+	if _, err := os.Stat(slowSaveDone); err != nil {
+		t.Fatal("Cleanup returned while a save was still in flight")
+	}
+	if b.saves.admit() {
+		t.Fatal("a save was admitted after Cleanup returned")
+	}
+	final, tabs := readSavedTabs(t, stateDir)
+	if len(tabs) != 1 || tabs[0].ID != keep {
+		t.Fatalf("final save holds %+v, want only the surviving tab %s", tabs, keep)
+	}
+
+	b.saveStateAsync()
+	time.Sleep(300 * time.Millisecond)
+	after, err := os.ReadFile(filepath.Join(stateDir, "sessions.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(final, after) {
+		t.Fatalf("sessions.json changed after Cleanup returned:\n%s\n---\n%s", final, after)
+	}
+	entries, err := os.ReadDir(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.Name() != "sessions.json" && e.Name() != filepath.Base(slowSaveDone) {
+			t.Fatalf("state dir holds a stray file %s after Cleanup", e.Name())
+		}
+	}
+}
+
+// Every save is a whole document: a reader that opens sessions.json while the
+// writers race must never see it empty or half-written, which is what a plain
+// truncate-and-write leaves for the next boot to refuse.
+func TestConcurrentSavesNeverInterleave(t *testing.T) {
+	b, stateDir := newStateTestBridge(t)
+	t.Cleanup(b.Cleanup)
+	for i := 0; i < 3; i++ {
+		if _, _, _, err := b.CreateTab(dataPage("Tab")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b.SaveState()
+	path := filepath.Join(stateDir, "sessions.json")
+
+	stop := make(chan struct{})
+	var reads, torn atomic.Int64
+	var sample atomic.Pointer[string]
+	var reader sync.WaitGroup
+	reader.Add(1)
+	go func() {
+		defer reader.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			data, err := os.ReadFile(path)
+			reads.Add(1)
+			if err != nil || len(data) == 0 || !json.Valid(data) {
+				if torn.Add(1) == 1 {
+					seen := fmt.Sprintf("err=%v bytes=%d: %q", err, len(data), data)
+					sample.Store(&seen)
+				}
+			}
+		}
+	}()
+
+	var writers sync.WaitGroup
+	for i := 0; i < 200; i++ {
+		writers.Add(1)
+		go func() {
+			defer writers.Done()
+			b.SaveState()
+		}()
+		b.saveStateAsync()
+	}
+	writers.Wait()
+	b.saves.inflight.Wait()
+	close(stop)
+	reader.Wait()
+
+	if reads.Load() < 100 {
+		t.Fatalf("the reader managed only %d reads during the saves; the test proves nothing", reads.Load())
+	}
+	if n := torn.Load(); n > 0 {
+		t.Fatalf("%d of %d reads saw a torn sessions.json, first: %s", n, reads.Load(), *sample.Load())
 	}
 }

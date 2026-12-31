@@ -57,9 +57,29 @@ func CookiesSet(client *http.Client, base, token string, cmd *cobra.Command, nam
 		body["url"] = target
 	}
 
-	result := requireMap(apiclient.DoPostQuiet(client, base, token, "/cookies", body), 1, "Failed to set cookie")
+	result := requireMap(apiclient.DoPost(client, base, token, "/cookies", body, apiclient.Quiet()), 1, "Failed to set cookie")
 	if !cookieWriteConfirmed(result) {
 		fmt.Fprintf(os.Stderr, "ERROR: cookies: %q was not set (%v)\n", name, jsonLine(result))
+		os.Exit(2)
+	}
+	printCookiesResult(cmd, result)
+}
+
+// CookiesDelete removes one cookie by name; the server defaults the URL from the tab.
+func CookiesDelete(client *http.Client, base, token string, cmd *cobra.Command, name string) {
+	params := url.Values{"name": {name}}
+	for _, flag := range []string{"tab", "url", "domain", "path"} {
+		if v, _ := cmd.Flags().GetString(flag); v != "" {
+			key := flag
+			if flag == "tab" {
+				key = "tabId"
+			}
+			params.Set(key, v)
+		}
+	}
+	result := apiclient.DoDelete(client, base, token, "/cookies", params, apiclient.Quiet())
+	if result == nil {
+		fmt.Fprintf(os.Stderr, "ERROR: cookies: delete %q failed\n", name)
 		os.Exit(2)
 	}
 	printCookiesResult(cmd, result)

@@ -2,6 +2,7 @@ package state
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -11,7 +12,8 @@ import (
 // becomes unreadable the moment an encryption key happens to be configured.
 func TestLoadPlaintextStateWithKeyConfigured(t *testing.T) {
 	dir := t.TempDir()
-	saved, err := Save(dir, &StateFile{Name: "plain", Origins: []string{"https://example.com"}}, "")
+	savedResult, err := Save(dir, &StateFile{Name: "plain", Origins: []string{"https://example.com"}}, "")
+	saved := savedResult.Path
 	if err != nil {
 		t.Fatalf("Save: %v", err)
 	}
@@ -31,7 +33,8 @@ func TestLoadPlaintextStateWithKeyConfigured(t *testing.T) {
 func TestLoadEncryptedStateRoundTrips(t *testing.T) {
 	dir := t.TempDir()
 	const key = "correct-horse-battery-staple"
-	saved, err := Save(dir, &StateFile{Name: "secret", Origins: []string{"https://example.com"}}, key)
+	savedResult, err := Save(dir, &StateFile{Name: "secret", Origins: []string{"https://example.com"}}, key)
+	saved := savedResult.Path
 	if err != nil {
 		t.Fatalf("Save: %v", err)
 	}
@@ -56,7 +59,8 @@ func TestLoadEncryptedStateRoundTrips(t *testing.T) {
 // JSON syntax error about binary bytes.
 func TestLoadEncryptedStateWithoutKeyExplainsItself(t *testing.T) {
 	dir := t.TempDir()
-	saved, err := Save(dir, &StateFile{Name: "secret"}, "a-key")
+	savedResult, err := Save(dir, &StateFile{Name: "secret"}, "a-key")
+	saved := savedResult.Path
 	if err != nil {
 		t.Fatalf("Save: %v", err)
 	}
@@ -100,5 +104,46 @@ func TestSaveLeavesNoTempFile(t *testing.T) {
 	}
 	if len(list) != 1 || list[0].Name != "session" {
 		t.Errorf("List() = %+v, want a single \"session\" entry", list)
+	}
+}
+
+func TestLoadCorruptPlaintextStateIsNotReportedAsEncrypted(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "qabad.json")
+	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := Load(path, "")
+	if err == nil {
+		t.Fatal("Load(corrupt json) succeeded, want failure")
+	}
+	if !strings.Contains(err.Error(), `"qabad.json" is not valid JSON`) || strings.Contains(err.Error(), "key") {
+		t.Errorf("error = %v, want it to name the file as not valid JSON without mentioning a key", err)
+	}
+}
+
+func TestLoadLegacyEncryptedStateWithoutEncExtension(t *testing.T) {
+	dir := t.TempDir()
+	const key = "legacy-key"
+	savedResult, err := Save(dir, &StateFile{Name: "legacy"}, key)
+	saved := savedResult.Path
+	if err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	legacy := strings.TrimSuffix(saved, ".enc")
+	if err := os.Rename(saved, legacy); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := Load(legacy, ""); err == nil || !strings.Contains(err.Error(), "encryption key is required") {
+		t.Errorf("Load(legacy encrypted, no key) = %v, want it to ask for the key", err)
+	}
+	sf, err := Load(legacy, key)
+	if err != nil {
+		t.Fatalf("Load(legacy encrypted, key) = %v, want success", err)
+	}
+	if sf.Name != "legacy" {
+		t.Errorf("Name = %q, want legacy", sf.Name)
 	}
 }

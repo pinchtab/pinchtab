@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -55,10 +57,28 @@ var serverStopCmd = &cobra.Command{
 	Use:   "stop",
 	Short: "Stop the running server",
 	Run: func(cmd *cobra.Command, args []string) {
-		if err := runServerStop(); err != nil {
+		cfg := loadConfig()
+		if port, _ := cmd.Flags().GetString("port"); port != "" {
+			cfg.Port = port
+		}
+		if err := runServerStop(cfg); err != nil {
 			fmt.Fprintln(os.Stderr, cli.StyleStderr(cli.ErrorStyle, err.Error()))
 			os.Exit(1)
 		}
+	},
+}
+
+var serverListCmd = &cobra.Command{
+	Use:   "list",
+	Short: "List detached servers recorded in the state dir, alive or stale",
+	RunE: func(cmd *cobra.Command, args []string) error {
+		jsonOutput, _ := cmd.Flags().GetBool("json")
+		prune, _ := cmd.Flags().GetBool("prune")
+		servers, err := listDetachedServers(stateDirForConfig(loadConfig()), prune)
+		if err != nil {
+			return err
+		}
+		return writeDetachedServers(cmd.OutOrStdout(), servers, jsonOutput)
 	},
 }
 
@@ -108,7 +128,7 @@ func runServerRestart(cfg *config.RuntimeConfig) error {
 	}
 	if server.CheckPinchTabRunning(cfg.Port, cfg.Token) {
 		fmt.Println("Stopping server...")
-		if err := runServerStop(); err != nil {
+		if err := runServerStop(cfg); err != nil {
 			fmt.Fprintln(os.Stderr, cli.StyleStderr(cli.WarningStyle, fmt.Sprintf("stop: %v", err)))
 		}
 	}
@@ -123,12 +143,22 @@ func stateDirForConfig(cfg *config.RuntimeConfig) string {
 	return filepath.Dir(config.DefaultConfigPath())
 }
 
-func serverPIDFilePath(stateDir string) string {
-	return filepath.Join(stateDir, "server.pid")
+// serverFileStem names a detached server's pid and log files by its port, so servers
+// on different ports keep separate files; the default port keeps the historic
+// server.pid and server.log names that docs and tooling point at.
+func serverFileStem(port string) string {
+	if port == "" || port == config.DefaultPort {
+		return "server"
+	}
+	return "server-" + port
 }
 
-func serverLogFilePath(stateDir string) string {
-	return filepath.Join(stateDir, "server.log")
+func serverPIDFilePath(stateDir, port string) string {
+	return filepath.Join(stateDir, serverFileStem(port)+".pid")
+}
+
+func serverLogFilePath(stateDir, port string) string {
+	return filepath.Join(stateDir, serverFileStem(port)+".log")
 }
 
 // backgroundChildFlag marks a server the CLI spawned detached. The spawn site and
@@ -154,8 +184,8 @@ type serverLogWhere struct {
 
 // resolveServerLogWhere is pure so the branch table is testable without a daemon, a
 // state dir or a running server; the caller does the I/O and hands in the facts.
-func resolveServerLogWhere(stateDir, daemonLogPath string, daemonInstalled, backgroundChild, running, serverLogExists bool) serverLogWhere {
-	backgroundLog := serverLogFilePath(stateDir)
+func resolveServerLogWhere(stateDir, port, daemonLogPath string, daemonInstalled, backgroundChild, running, serverLogExists bool) serverLogWhere {
+	backgroundLog := serverLogFilePath(stateDir, port)
 	where := serverLogWhere{}
 
 	switch {
@@ -195,12 +225,12 @@ func serverLogWhereForConfig(cfg *config.RuntimeConfig, running bool) serverLogW
 	}
 
 	backgroundChild := false
-	if info, ok := readServerPID(stateDir); ok && processAlive(info.PID) {
+	if info, ok := readServerPID(stateDir, cfg.Port); ok && processAlive(info.PID) {
 		backgroundChild = slices.Contains(info.Args, backgroundChildFlag)
 	}
-	_, statErr := os.Stat(serverLogFilePath(stateDir))
+	_, statErr := os.Stat(serverLogFilePath(stateDir, cfg.Port))
 
-	return resolveServerLogWhere(stateDir, daemonLogPath, daemonInstalled, backgroundChild, running, statErr == nil)
+	return resolveServerLogWhere(stateDir, cfg.Port, daemonLogPath, daemonInstalled, backgroundChild, running, statErr == nil)
 }
 
 func prepareServerSpawn() (binary, marker string, err error) {
@@ -242,11 +272,11 @@ func spawnDetachedChild(binary string, args []string, out *os.File) (int, error)
 // file as the live sink from the --background-child flag in the recorded argv alone, so
 // a second spawn site that passed its own writer (or none) would make the banner vouch
 // for a file nothing writes — which is the dead end this card exists to remove.
-func spawnDetachedServer(stateDir, binary string, args []string) (int, error) {
+func spawnDetachedServer(stateDir, port, binary string, args []string) (int, error) {
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
 		return 0, fmt.Errorf("create state dir: %w", err)
 	}
-	logF, err := os.OpenFile(serverLogFilePath(stateDir), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	logF, err := os.OpenFile(serverLogFilePath(stateDir, port), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		return 0, fmt.Errorf("open log file: %w", err)
 	}
@@ -260,18 +290,20 @@ func runServerBackground(cfg *config.RuntimeConfig, opts serverBackgroundOptions
 	}
 
 	stateDir := stateDirForConfig(cfg)
-	if info, ok := readServerPID(stateDir); ok {
+	baseURL := fmt.Sprintf("http://127.0.0.1:%s", cfg.Port)
+	pidFile := serverPIDFilePath(stateDir, cfg.Port)
+	logFile := serverLogFilePath(stateDir, cfg.Port)
+	if info, ok := readServerPID(stateDir, cfg.Port); ok {
 		if processAlive(info.PID) {
 			if err := verifyServerPIDInfo(info); err == nil {
-				return fmt.Errorf("server already running (pid %d); stop with: pinchtab server stop", info.PID)
+				return fmt.Errorf("server already running at %s (pid %d); stop with: %s", baseURL, info.PID, serverStopCommand(cfg.Port))
 			} else {
-				return fmt.Errorf("background PID file at %s points to a live process that cannot be verified: %w", serverPIDFilePath(stateDir), err)
+				return fmt.Errorf("background PID file at %s points to a live process that cannot be verified: %w", pidFile, err)
 			}
 		}
-		_ = os.Remove(serverPIDFilePath(stateDir))
+		_ = os.Remove(pidFile)
 	}
 
-	baseURL := fmt.Sprintf("http://127.0.0.1:%s", cfg.Port)
 	if err := portBusyError(baseURL, config.ConfigFilePath()); err != nil {
 		return err
 	}
@@ -282,32 +314,39 @@ func runServerBackground(cfg *config.RuntimeConfig, opts serverBackgroundOptions
 	}
 
 	args := backgroundServerArgs(marker, opts)
-	pid, err := spawnDetachedServer(stateDir, binary, args)
+	pid, err := spawnDetachedServer(stateDir, cfg.Port, binary, args)
 	if err != nil {
 		return err
 	}
 
-	if err := recordServerPID(stateDir, pid, binary, args, baseURL, marker); err != nil {
+	if err := recordServerPID(stateDir, cfg.Port, pid, binary, args, baseURL, marker); err != nil {
 		return fmt.Errorf("write pid file: %w", err)
 	}
 
 	if !waitForServerWith(baseURL, marker, backgroundStartTimeout, isBackgroundServerReady) {
 		if !processAlive(pid) {
-			_ = os.Remove(serverPIDFilePath(stateDir))
+			_ = os.Remove(pidFile)
 		}
-		return fmt.Errorf("server did not become healthy within %s; check logs at %s", backgroundStartTimeout, serverLogFilePath(stateDir))
+		return fmt.Errorf("server did not become healthy within %s; check logs at %s", backgroundStartTimeout, logFile)
 	}
 
 	out := map[string]any{
 		"pid":     pid,
 		"url":     baseURL,
 		"token":   cfg.Token,
-		"logFile": serverLogFilePath(stateDir),
-		"pidFile": serverPIDFilePath(stateDir),
+		"logFile": logFile,
+		"pidFile": pidFile,
 	}
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
 	return enc.Encode(out)
+}
+
+func serverStopCommand(port string) string {
+	if port == "" || port == config.DefaultPort {
+		return "pinchtab server stop"
+	}
+	return "pinchtab server stop --port " + port
 }
 
 func backgroundServerArgs(marker string, opts serverBackgroundOptions) []string {
@@ -420,8 +459,7 @@ func isPinchTabHealthReady(url, marker string) bool {
 	return marker == "" || health.Marker == marker
 }
 
-func stopViaAPI() error {
-	cfg := loadConfig()
+func stopViaAPI(cfg *config.RuntimeConfig) error {
 	if !server.CheckPinchTabRunning(cfg.Port, cfg.Token) {
 		return fmt.Errorf("no server running on port %s", cfg.Port)
 	}
@@ -432,17 +470,17 @@ func stopViaAPI() error {
 	return nil
 }
 
-func runServerStop() error {
-	cfg := loadConfig()
+func runServerStop(cfg *config.RuntimeConfig) error {
 	stateDir := stateDirForConfig(cfg)
-	info, ok := readServerPID(stateDir)
+	pidFile := serverPIDFilePath(stateDir, cfg.Port)
+	info, ok := readServerPID(stateDir, cfg.Port)
 	if !ok {
-		return stopViaAPI()
+		return stopViaAPI(cfg)
 	}
 	pid := info.PID
 	if !processAlive(pid) {
-		_ = os.Remove(serverPIDFilePath(stateDir))
-		return stopViaAPI()
+		_ = os.Remove(pidFile)
+		return stopViaAPI(cfg)
 	}
 	if err := verifyServerPIDInfo(info); err != nil {
 		return err
@@ -453,18 +491,120 @@ func runServerStop() error {
 
 	grace := gracefulStopTimeout(cfg)
 	if waitForExit(pid, grace) {
-		_ = os.Remove(serverPIDFilePath(stateDir))
-		fmt.Printf("Stopped background server (pid %d)\n", pid)
+		_ = os.Remove(pidFile)
+		fmt.Printf("Stopped background server on port %s (pid %d)\n", cfg.Port, pid)
 		return nil
 	}
 
 	_ = forceKillProcess(pid)
 	if waitForExit(pid, 2*time.Second) {
-		_ = os.Remove(serverPIDFilePath(stateDir))
-		fmt.Printf("Force-stopped background server (pid %d) after %s grace\n", pid, grace)
+		_ = os.Remove(pidFile)
+		fmt.Printf("Force-stopped background server on port %s (pid %d) after %s grace\n", cfg.Port, pid, grace)
 		return nil
 	}
-	return fmt.Errorf("background server (pid %d) did not exit after SIGTERM+SIGKILL; pid file left at %s", pid, serverPIDFilePath(stateDir))
+	return fmt.Errorf("background server (pid %d) did not exit after SIGTERM+SIGKILL; pid file left at %s", pid, pidFile)
+}
+
+type detachedServer struct {
+	Port      string `json:"port"`
+	PID       int    `json:"pid"`
+	URL       string `json:"url"`
+	StartedAt string `json:"startedAt"`
+	Alive     bool   `json:"alive"`
+	PIDFile   string `json:"pidFile"`
+	Pruned    bool   `json:"pruned,omitempty"`
+}
+
+func (s detachedServer) status() string {
+	if s.Alive {
+		return "alive"
+	}
+	return "stale"
+}
+
+func listDetachedServers(stateDir string, prune bool) ([]detachedServer, error) {
+	pidFiles, err := filepath.Glob(filepath.Join(stateDir, "server*.pid"))
+	if err != nil {
+		return nil, err
+	}
+	var servers []detachedServer
+	for _, pidFile := range pidFiles {
+		port := detachedServerPort(pidFile)
+		info, ok := readServerPID(stateDir, port)
+		if !ok {
+			continue
+		}
+		if port == config.DefaultPort {
+			port = recordedServerPort(info.URL)
+		}
+		server := detachedServer{
+			Port:      port,
+			PID:       info.PID,
+			URL:       info.URL,
+			StartedAt: info.StartedAt,
+			Alive:     processAlive(info.PID) && verifyServerPIDInfo(info) == nil,
+			PIDFile:   pidFile,
+		}
+		if prune && recordConclusivelyStale(info) {
+			server.Pruned = os.Remove(pidFile) == nil
+		}
+		servers = append(servers, server)
+	}
+	slices.SortFunc(servers, func(a, b detachedServer) int { return strings.Compare(a.Port, b.Port) })
+	return servers, nil
+}
+
+// A live pid whose record carries no metadata cannot be told from a live server,
+// so only a dead pid or a verified command mismatch (the pid was reused) is pruned.
+func recordConclusivelyStale(info serverPIDInfo) bool {
+	if !processAlive(info.PID) {
+		return true
+	}
+	if strings.TrimSpace(info.Executable) == "" || strings.TrimSpace(info.Marker) == "" {
+		return false
+	}
+	command, err := readProcessCommand(info.PID)
+	return err == nil && !serverPIDCommandMatches(command, info)
+}
+
+func detachedServerPort(pidFile string) string {
+	stem := strings.TrimSuffix(filepath.Base(pidFile), ".pid")
+	if stem == serverFileStem("") {
+		return config.DefaultPort
+	}
+	return strings.TrimPrefix(stem, "server-")
+}
+
+func recordedServerPort(rawURL string) string {
+	if parsed, err := url.Parse(rawURL); err == nil && parsed.Port() != "" {
+		return parsed.Port()
+	}
+	return config.DefaultPort
+}
+
+func writeDetachedServers(w io.Writer, servers []detachedServer, jsonOutput bool) error {
+	if len(servers) == 0 {
+		return nil
+	}
+	if jsonOutput {
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(servers)
+	}
+	for _, s := range servers {
+		if _, err := fmt.Fprintf(w, "%s\t%d\t%s\t%s\t%s", s.Port, s.PID, s.URL, s.StartedAt, s.status()); err != nil {
+			return err
+		}
+		if s.Pruned {
+			if _, err := io.WriteString(w, " pruned=true"); err != nil {
+				return err
+			}
+		}
+		if _, err := io.WriteString(w, "\n"); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func gracefulStopTimeout(cfg *config.RuntimeConfig) time.Duration {
@@ -494,7 +634,7 @@ func newBackgroundMarker() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 
-func writeServerPID(stateDir string, info serverPIDInfo) error {
+func writeServerPID(stateDir, port string, info serverPIDInfo) error {
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
 		return fmt.Errorf("create state dir: %w", err)
 	}
@@ -503,15 +643,15 @@ func writeServerPID(stateDir string, info serverPIDInfo) error {
 		return fmt.Errorf("marshal pid info: %w", err)
 	}
 	data = append(data, '\n')
-	return os.WriteFile(serverPIDFilePath(stateDir), data, 0o600)
+	return os.WriteFile(serverPIDFilePath(stateDir, port), data, 0o600)
 }
 
 // recordServerPID writes the PID record for a freshly spawned server child,
 // stamping the start time. Shared by the foreground auto-start and background
 // server paths (url is empty for the URL-less auto-start record); each caller
 // keeps its own write-error policy (best-effort vs fatal).
-func recordServerPID(stateDir string, pid int, binary string, args []string, url, marker string) error {
-	return writeServerPID(stateDir, serverPIDInfo{
+func recordServerPID(stateDir, port string, pid int, binary string, args []string, url, marker string) error {
+	return writeServerPID(stateDir, port, serverPIDInfo{
 		PID:        pid,
 		Executable: binary,
 		Args:       append([]string(nil), args...),
@@ -521,8 +661,8 @@ func recordServerPID(stateDir string, pid int, binary string, args []string, url
 	})
 }
 
-func readServerPID(stateDir string) (serverPIDInfo, bool) {
-	data, err := os.ReadFile(serverPIDFilePath(stateDir))
+func readServerPID(stateDir, port string) (serverPIDInfo, bool) {
+	data, err := os.ReadFile(serverPIDFilePath(stateDir, port))
 	if err != nil {
 		return serverPIDInfo{}, false
 	}

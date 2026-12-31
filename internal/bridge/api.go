@@ -37,7 +37,7 @@ type BridgeAPI interface {
 
 	GetRefCache(tabID string) *RefCache
 	SetRefCache(tabID string, cache *RefCache)
-	DeleteRefCache(tabID string)
+	SupersedeRefCache(tabID string)
 
 	ExecuteAction(ctx context.Context, kind string, req ActionRequest) (map[string]any, error)
 	AvailableActions() []string
@@ -89,6 +89,7 @@ type BridgeAPI interface {
 	CanClearCache(ctx context.Context) (bool, error)
 
 	ClearCookies(ctx context.Context) error
+	DeleteCookie(ctx context.Context, name, url, domain, path string) error
 
 	Evaluate(ctx context.Context, expression string, result any, opts EvalOpts) error
 
@@ -111,7 +112,7 @@ type BridgeAPI interface {
 	SetGeolocation(ctx context.Context, lat, lng, accuracy float64) error
 	SetEmulatedMedia(ctx context.Context, feature, value string) error
 
-	SetNetworkConditions(ctx context.Context, params NetworkConditions) error
+	SetNetworkConditions(ctx context.Context, tabID string, params NetworkConditions) error
 	SetExtraHTTPHeaders(ctx context.Context, headers map[string]string) error
 	GetCookies(ctx context.Context, urls []string) ([]CookieData, error)
 	SetCookie(ctx context.Context, params SetCookieParams) error

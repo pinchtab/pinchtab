@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -13,9 +14,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/chromedp"
 	"github.com/pinchtab/pinchtab/internal/bridge"
 	"github.com/pinchtab/pinchtab/internal/config"
 	"github.com/pinchtab/pinchtab/internal/selector"
+	"github.com/pinchtab/pinchtab/internal/testbrowser"
 )
 
 type uploadLockBridge struct {
@@ -35,6 +38,12 @@ type recordingUploadBridge struct {
 	refCache      *bridge.RefCache
 	gotRefCache   *bridge.RefCache
 	gotFrameID    string
+	multiple      bool
+}
+
+func (m *recordingUploadBridge) CallFunctionOnNode(_ context.Context, _ int64, _ string, _ []map[string]any, result any) error {
+	*result.(*bridge.FileInputState) = bridge.FileInputState{Multiple: m.multiple}
+	return nil
 }
 
 func (m *recordingUploadBridge) GetRefCache(string) *bridge.RefCache { return m.refCache }
@@ -558,7 +567,7 @@ func TestNewCleansStaleUploadStagingDirs(t *testing.T) {
 func stagedNames(t *testing.T, body string) []string {
 	t.Helper()
 
-	rec := &recordingUploadBridge{}
+	rec := &recordingUploadBridge{multiple: true}
 	h := New(rec, &config.RuntimeConfig{AllowUpload: true, StateDir: t.TempDir(), ActionTimeout: time.Second}, nil, nil, nil)
 
 	req := httptest.NewRequest("POST", "/upload", strings.NewReader(body))
@@ -640,7 +649,7 @@ func TestHandleUpload_ShortFileNamesListNamesOnlyItsOwnFiles(t *testing.T) {
 // name — a de-duplicating rename would corrupt the very thing this fixes, and a
 // shared path would let os.WriteFile truncate the first file away.
 func TestHandleUpload_DuplicateNamesInOneRequestStayDistinctFiles(t *testing.T) {
-	rec := &recordingUploadBridge{}
+	rec := &recordingUploadBridge{multiple: true}
 	h := New(rec, &config.RuntimeConfig{AllowUpload: true, StateDir: t.TempDir(), ActionTimeout: time.Second}, nil, nil, nil)
 
 	first := base64.StdEncoding.EncodeToString([]byte("first file"))
@@ -774,5 +783,117 @@ func TestHandleUpload_SuppliedNameWinsOverSniffedContent(t *testing.T) {
 	names := stagedNames(t, fmt.Sprintf(`{"files":[%q],"fileNames":["actually-a-png.csv"]}`, png))
 	if len(names) != 1 || names[0] != "actually-a-png.csv" {
 		t.Fatalf("staged %v, want [actually-a-png.csv]", names)
+	}
+}
+
+func TestHandleUpload_RefusesSeveralFilesForASingleFileInput(t *testing.T) {
+	rec := &recordingUploadBridge{}
+	h := New(rec, &config.RuntimeConfig{AllowUpload: true, StateDir: t.TempDir(), ActionTimeout: time.Second}, nil, nil, nil)
+	req := httptest.NewRequest("POST", "/upload?tabId=t1", bytes.NewReader([]byte(`{"selector":"#f","files":["YQ==","Yg=="]}`)))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.HandleUpload(w, req)
+
+	if w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422: %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "single_file_input") {
+		t.Fatalf("body does not carry single_file_input: %s", w.Body.String())
+	}
+	if rec.attachedPaths != nil {
+		t.Fatalf("files were attached to the single-file input anyway: %v", rec.attachedPaths)
+	}
+}
+
+func TestHandleUpload_MultipleInputTakesSeveralFilesAndReportsTheAttachedCount(t *testing.T) {
+	rec := &recordingUploadBridge{multiple: true}
+	h := New(rec, &config.RuntimeConfig{AllowUpload: true, StateDir: t.TempDir(), ActionTimeout: time.Second}, nil, nil, nil)
+	req := httptest.NewRequest("POST", "/upload?tabId=t1", bytes.NewReader([]byte(`{"selector":"#f","files":["YQ==","Yg=="]}`)))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.HandleUpload(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", w.Code, w.Body.String())
+	}
+	var body struct {
+		Files int `json:"files"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Files != 2 || len(rec.attachedPaths) != 2 {
+		t.Fatalf("files = %d, attached %v, want 2 and 2", body.Files, rec.attachedPaths)
+	}
+}
+
+func TestHandleUploadReportsTheSentFilesEvenWhenThePageClearsTheInput(t *testing.T) {
+	ctx := testbrowser.Context(t)
+	ctx, cancelTimeout := context.WithTimeout(ctx, 30*time.Second)
+	t.Cleanup(cancelTimeout)
+	page := `<input id="drop" type="file" onchange="document.title = this.files[0].name; this.value = ''">
+<input id="many" type="file" multiple onchange="window.names = Array.from(this.files, f => f.name).join(',')">`
+	if err := chromedp.Run(ctx, chromedp.Navigate("data:text/html;base64,"+base64.StdEncoding.EncodeToString([]byte(page)))); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := &config.RuntimeConfig{AllowUpload: true, StateDir: t.TempDir(), ActionTimeout: 5 * time.Second, DefaultBrowser: config.BrowserChrome}
+	b := bridge.New(context.Background(), ctx, cfg)
+	b.RegisterTab("tab-up", ctx)
+	h := New(b, cfg, nil, nil, nil)
+
+	upload := func(t *testing.T, body string) int {
+		t.Helper()
+		req := httptest.NewRequest("POST", "/upload?tabId=tab-up", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.HandleUpload(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("status = %d: %s", w.Code, w.Body.String())
+		}
+		var resp struct {
+			Files int `json:"files"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		return resp.Files
+	}
+
+	if files := upload(t, `{"selector":"#drop","files":["YQ=="],"fileNames":["a.txt"]}`); files != 1 {
+		t.Errorf("clearing input reported files = %d, want 1", files)
+	}
+	var title string
+	if err := chromedp.Run(ctx, chromedp.Title(&title)); err != nil {
+		t.Fatal(err)
+	}
+	if title != "a.txt" {
+		t.Errorf("page saw %q, want a.txt", title)
+	}
+
+	if files := upload(t, `{"selector":"#many","files":["YQ==","Yg=="],"fileNames":["a.txt","b.txt"]}`); files != 2 {
+		t.Errorf("multiple input reported files = %d, want 2", files)
+	}
+	var names string
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.names`, &names)); err != nil {
+		t.Fatal(err)
+	}
+	if names != "a.txt,b.txt" {
+		t.Errorf("page saw %q, want both files", names)
+	}
+}
+
+func TestHandleUpload_BodyOverItsCapIs413(t *testing.T) {
+	const limit = 64
+	h := New(&failingSelectorUploadBridge{}, &config.RuntimeConfig{AllowUpload: true, StateDir: t.TempDir(), UploadMaxRequestBytes: limit}, nil, nil, nil)
+	for body, want := range map[string]int{
+		`{"files":["` + strings.Repeat("A", limit) + `"]}`: http.StatusRequestEntityTooLarge,
+		`{"files":`: http.StatusBadRequest,
+	} {
+		w := httptest.NewRecorder()
+		h.HandleUpload(w, httptest.NewRequest("POST", "/upload?tabId=t1", strings.NewReader(body)))
+		if w.Code != want {
+			t.Errorf("body of %d bytes answered %d, want %d: %s", len(body), w.Code, want, w.Body.String())
+		}
 	}
 }

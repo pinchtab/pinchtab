@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -114,11 +115,11 @@ func setSelectorBody(body map[string]any, s string) {
 	}
 }
 
-func postAction(client *http.Client, base, token string, cmd *cobra.Command, body map[string]any) {
-	postActionWithHeaders(client, base, token, cmd, body, nil)
+func postAction(client *http.Client, base, token string, cmd *cobra.Command, body map[string]any, opts ...apiclient.RequestOption) {
+	postActionWithHeaders(client, base, token, cmd, body, nil, opts...)
 }
 
-func postActionWithHeaders(client *http.Client, base, token string, cmd *cobra.Command, body map[string]any, headers map[string]string) {
+func postActionWithHeaders(client *http.Client, base, token string, cmd *cobra.Command, body map[string]any, headers map[string]string, extra ...apiclient.RequestOption) {
 	tabID, _ := cmd.Flags().GetString("tab")
 	path := "/action"
 	if tabID != "" {
@@ -132,14 +133,14 @@ func postActionWithHeaders(client *http.Client, base, token string, cmd *cobra.C
 		}
 	}
 
-	opts := []apiclient.RequestOption{apiclient.WithHeaders(headers), apiclient.CaptureVocab(namedNoTab(cmd))}
+	opts := append([]apiclient.RequestOption{apiclient.WithHeaders(headers), apiclient.CaptureVocab(namedNoTab(cmd))}, extra...)
 	jsonOutput, _ := cmd.Flags().GetBool("json")
 	if jsonOutput {
 		apiclient.DoPost(client, base, token, path, body, opts...)
 		return
 	}
 
-	result := apiclient.DoPostQuiet(client, base, token, path, body, opts...)
+	result := apiclient.DoPost(client, base, token, path, body, append(opts, apiclient.Quiet())...)
 	kind, _ := body["kind"].(string)
 	printActionResult(kind, result)
 
@@ -216,6 +217,11 @@ func printActionResult(kind string, result map[string]any) {
 		output.Error(kind, errMsg, output.ExitNotFound)
 		return
 	}
+	if resolved, ok := result["resolved"].(map[string]any); ok {
+		if hint, _ := resolved["hint"].(string); hint != "" {
+			output.Hint(hint)
+		}
+	}
 	if actionResult, ok := result["result"].(map[string]any); ok {
 		// A submit reports its own bounded post-state, which says more than "it
 		// moved" — so it is the headline, and the navigation rides underneath it
@@ -245,8 +251,22 @@ func printActionResult(kind string, result map[string]any) {
 			return
 		}
 	}
+	if recovered := recoveredRefLine(result); recovered != "" {
+		output.Value(recovered)
+		return
+	}
 
 	output.Success()
+}
+
+func recoveredRefLine(result map[string]any) string {
+	recovery, ok := result["recovery"].(map[string]any)
+	if !ok || recovery["recovered"] != true {
+		return ""
+	}
+	original, _ := recovery["original_ref"].(string)
+	replacement, _ := recovery["new_ref"].(string)
+	return fmt.Sprintf("OK recovered %s -> %s", original, replacement)
 }
 
 // printNavigationOutcome reports the landing for an action whose headline is
@@ -300,10 +320,25 @@ func applyScrollTarget(body map[string]any, args []string, cmd *cobra.Command) {
 		return
 	}
 	if direction, ok := scroll.DirectionFor(strings.ToLower(args[0])); ok {
-		body[direction.Axis] = direction.Delta
+		body[direction.Axis] = direction.Value()
 		return
 	}
 	setSelectorBody(body, args[0])
+}
+
+var bareWord = regexp.MustCompile(`^[A-Za-z]+$`)
+
+// scrollWordHint answers a bare word that reached the server as a selector and matched
+// nothing: the caller most likely meant a direction keyword the CLI does not know.
+func scrollWordHint(args []string) []apiclient.RequestOption {
+	if len(args) != 1 || !bareWord.MatchString(args[0]) {
+		return nil
+	}
+	return []apiclient.RequestOption{apiclient.WithCodeHint("element_not_found", scrollWordHintText(args[0]))}
+}
+
+func scrollWordHintText(word string) string {
+	return fmt.Sprintf("%q matched no element; as a direction, scroll takes one of: %s", word, strings.Join(scroll.DirectionKeywords(), ", "))
 }
 
 func readIntFlag(cmd *cobra.Command, primary string) (int, bool) {
@@ -498,6 +533,7 @@ func setDragDestinationBody(body map[string]any, target dragTarget) {
 
 func ActionSimple(client *http.Client, base, token, kind string, args []string, cmd *cobra.Command) {
 	body := map[string]any{"kind": kind}
+	var opts []apiclient.RequestOption
 
 	switch kind {
 	case "type":
@@ -518,6 +554,7 @@ func ActionSimple(client *http.Client, base, token, kind string, args []string, 
 		}
 	case "scroll":
 		applyScrollTarget(body, args, cmd)
+		opts = scrollWordHint(args)
 	case "select":
 		setSelectorBody(body, args[0])
 		body["value"] = args[1]
@@ -536,5 +573,5 @@ func ActionSimple(client *http.Client, base, token, kind string, args []string, 
 		body["humanize"] = v
 	}
 
-	postAction(client, base, token, cmd, body)
+	postAction(client, base, token, cmd, body, opts...)
 }

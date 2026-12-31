@@ -120,21 +120,9 @@ func TestAWrapperOverASemanticFormWithNoMatchesStillReportsNoMatch(t *testing.T)
 // drifting again, and the base is what drifted — the semantic path goes through the
 // matcher's one-based nth while css goes through the browser-side zero-based resolver.
 func TestTheSameNthSelectsTheSameOrdinalOnBothPaths(t *testing.T) {
-	chromePath := testbrowser.Path(t)
-	alloc, cancelAlloc := chromedp.NewExecAllocator(context.Background(), append(
-		chromedp.DefaultExecAllocatorOptions[:],
-		chromedp.ExecPath(chromePath),
-		chromedp.UserDataDir(testbrowser.ProfileDir(t)),
-		chromedp.Flag("headless", true),
-		chromedp.Flag("no-sandbox", true),
-	)...)
-	ctx, cancelBrowser := chromedp.NewContext(alloc)
+	ctx := testbrowser.Context(t)
 	ctx, cancelTimeout := context.WithTimeout(ctx, 30*time.Second)
-	t.Cleanup(func() {
-		cancelTimeout()
-		cancelBrowser()
-		cancelAlloc()
-	})
+	t.Cleanup(cancelTimeout)
 
 	html := `<button id="first">Save</button><button id="second">Save</button><button id="third">Save</button>`
 	if err := chromedp.Run(ctx,

@@ -2,11 +2,11 @@ package handlers
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -56,6 +56,10 @@ func (h *Handlers) HandleNavigate(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if strings.TrimSpace(req.URL) == "" {
+		respondMissingParameter(w, missingParameter("url"))
+		return
+	}
 	h.navigateToURL(w, r, req)
 }
 
@@ -100,11 +104,7 @@ func decodeNavigateRequest(w http.ResponseWriter, r *http.Request) (navigateRequ
 		}
 		return req, true
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodySize)).Decode(&req); err != nil {
-		httpx.Error(w, 400, fmt.Errorf("decode: %w", err))
-		return navigateRequest{}, false
-	}
-	return req, true
+	return decodeJSONBody[navigateRequest](w, r)
 }
 
 // navTargets carries the SSRF-validated navigate target and the trusted-proxy
@@ -244,7 +244,8 @@ func (h *Handlers) validateNavigateTargets(w http.ResponseWriter, r *http.Reques
 	trustedResolveCIDRs := parseCIDRs(effectiveCfg.TrustedResolveCIDRs)
 	target, err := validateNavigateTarget(url, h.IDPIGuard.DomainAllowed(url), trustedResolveCIDRs)
 	if err != nil {
-		httpx.Error(w, http.StatusForbidden, err)
+		status, code := navigateTargetFailure(err)
+		httpx.ErrorCode(w, status, code, err.Error(), false, nil)
 		return navTargets{}, false
 	}
 	trustedCIDRs := buildNavigateTrustedProxyCIDRs(effectiveCfg)
@@ -333,7 +334,7 @@ func (h *Handlers) tryStaticFirstNavigate(w http.ResponseWriter, r *http.Request
 		h.setCurrentTabForRequest(r, navResult.TabID)
 		h.recordResolvedURL(r, navResult.URL)
 		h.markCreatedTab(w, r, navResult.TabID)
-		httpx.JSON(w, 200, map[string]any{"tabId": navResult.TabID, "url": navResult.URL, "title": navResult.Title, "route": navRoute})
+		httpx.JSON(w, 200, navResponse(navResult.TabID, navResult.URL, navResult.Title, navResult.Status, navRoute, true))
 		return staticFirstOutcome{handled: true}
 	}
 
@@ -465,7 +466,7 @@ func (h *Handlers) executeNavigate(w http.ResponseWriter, r *http.Request, req n
 
 // navExec carries the parameters for a single navigate execution. isNewTab
 // selects the blank-tab behaviors (close-on-failure/divergence, recordResolvedTab)
-// vs the existing-tab behaviors (DeleteRefCache/clearTabFrameScope, route always
+// vs the existing-tab behaviors (SupersedeRefCache/clearTabFrameScope, route always
 // present in the response, resource-blocking reset on empty patterns).
 type navExec struct {
 	tabID          string
@@ -509,6 +510,11 @@ func (h *Handlers) runNavigate(w http.ResponseWriter, r *http.Request, ex navExe
 		DispatchOnly: ex.dispatchOnly,
 	})
 	if navErr != nil {
+		if isAuthRequired(navErr) {
+			h.keepTabForCredentials(w, r, ex)
+			navigateAuthRequired(w, navErr, ex.tabID)
+			return
+		}
 		if ex.isNewTab {
 			// The blank tab never carried the requested URL; keeping it around on
 			// failure only burns a MaxTabs slot until eviction.
@@ -526,7 +532,7 @@ func (h *Handlers) runNavigate(w http.ResponseWriter, r *http.Request, ex navExe
 					"close tabs or restart PinchTab", navErr))
 			return
 		}
-		navigateErrorWithHint(w, classifyNavigateError(navErr), navErr, ex.url)
+		navigateErrorWithHint(w, navErr, ex.url)
 		return
 	}
 
@@ -538,7 +544,7 @@ func (h *Handlers) runNavigate(w http.ResponseWriter, r *http.Request, ex navExe
 	// Existing tabs may carry stale ref/frame state from a prior page; a fresh
 	// blank tab has none.
 	if !ex.isNewTab {
-		h.Bridge.DeleteRefCache(ex.tabID)
+		h.Bridge.SupersedeRefCache(ex.tabID)
 		h.clearTabFrameScope(ex.tabID)
 	}
 	if ex.dispatchOnly {
@@ -568,7 +574,7 @@ func (h *Handlers) runNavigate(w http.ResponseWriter, r *http.Request, ex navExe
 			h.markCreatedTab(w, r, navResult.TabID)
 		}
 		h.recordResolvedURL(r, navResult.URL)
-		httpx.JSON(w, 200, navResponse(navResult.TabID, navResult.URL, navResult.Title, route, !ex.isNewTab))
+		httpx.JSON(w, 200, navResponse(navResult.TabID, navResult.URL, navResult.Title, navResult.Status, route, !ex.isNewTab))
 		return
 	}
 
@@ -589,27 +595,71 @@ func (h *Handlers) runNavigate(w http.ResponseWriter, r *http.Request, ex navExe
 	}
 	h.recordResolvedURL(r, navURL)
 
-	httpx.JSON(w, 200, navResponse(ex.tabID, navURL, title, route, !ex.isNewTab))
+	status := 0
+	if navResult != nil {
+		status = navResult.Status
+	}
+	httpx.JSON(w, 200, navResponse(ex.tabID, navURL, title, status, route, !ex.isNewTab))
 }
 
-// classifyNavigateError maps a Navigate error to an HTTP status: 422 for redirect
-// overflow, 400 for invalid-URL signals, else 500.
-func classifyNavigateError(navErr error) int {
+func isAuthRequired(navErr error) bool {
+	return errors.Is(navErr, bridge.ErrPageLoadFailed) && chromeNetError(navErr) == "ERR_INVALID_AUTH_CREDENTIALS"
+}
+
+var chromeNetErrorPattern = regexp.MustCompile(`net::(ERR_[A-Z0-9_]+)`)
+
+func chromeNetError(err error) string {
+	if match := chromeNetErrorPattern.FindStringSubmatch(err.Error()); match != nil {
+		return match[1]
+	}
+	return ""
+}
+
+// The tab stays open so credentials can be set on it; a new tab is filed as this
+// caller's like a successful navigation would.
+func (h *Handlers) keepTabForCredentials(w http.ResponseWriter, r *http.Request, ex navExec) {
+	h.setCurrentTabForRequest(r, ex.tabID)
+	if ex.isNewTab {
+		h.recordResolvedTab(r, ex.tabID)
+		h.markCreatedTab(w, r, ex.tabID)
+	}
+}
+
+var setCredentialsOnTab = remedy.Declare("pinchtab set credentials --tab <id> <user> <pass>")
+
+// 502, never 401: clients read a 401 from PinchTab as a rejected PinchTab token.
+func navigateAuthRequired(w http.ResponseWriter, navErr error, tabID string) {
+	details := remedy.Details("The page answered an HTTP authentication challenge. Set credentials on this tab, then navigate again with --tab "+tabID+".",
+		setCredentialsOnTab.Fill(tabID))
+	details["tabId"] = tabID
+	httpx.ErrorCode(w, http.StatusBadGateway, "auth_required", fmt.Sprintf("navigate: %s", navErr.Error()), false, details)
+}
+
+// classifyNavigateError maps a Navigate error to an HTTP status and code: 422 for
+// redirect overflow, 400 for invalid-URL signals, 502 page_load_failed, else 500.
+func classifyNavigateError(navErr error) (int, string) {
 	if errors.Is(navErr, bridge.ErrTooManyRedirects) {
-		return 422
+		return 422, "error"
 	}
 	errMsg := navErr.Error()
 	if strings.Contains(errMsg, "invalid URL") || strings.Contains(errMsg, "Cannot navigate to invalid URL") || strings.Contains(errMsg, "ERR_INVALID_URL") {
-		return 400
+		return 400, "error"
 	}
-	return 500
+	if errors.Is(navErr, bridge.ErrPageLoadFailed) {
+		return http.StatusBadGateway, "page_load_failed"
+	}
+	return 500, "error"
 }
 
 // navResponse builds the navigate JSON body. When routeAlways is true the route
 // key is always present (existing-tab contract, may be null); otherwise it is
-// included only when non-nil (blank-tab contract).
-func navResponse(tabID, url, title string, route *browserops.RouteMetadata, routeAlways bool) map[string]any {
+// included only when non-nil (blank-tab contract). status is omitted, not 0,
+// when no document response was observed.
+func navResponse(tabID, url, title string, status int, route *browserops.RouteMetadata, routeAlways bool) map[string]any {
 	resp := map[string]any{"tabId": tabID, "url": url, "title": title}
+	if status > 0 {
+		resp["status"] = status
+	}
 	if routeAlways || route != nil {
 		resp["route"] = route
 	}
@@ -709,12 +759,28 @@ func isNavigateAbortedOnBinary(err error, url string) bool {
 // the command. The URL is known here, so the remedy is the whole command.
 var downloadInstead = remedy.Declare(`pinchtab download "<url>"`)
 
-func navigateErrorWithHint(w http.ResponseWriter, code int, err error, url string) {
+func navigateErrorWithHint(w http.ResponseWriter, err error, url string) {
 	if isNavigateAbortedOnBinary(err, url) {
 		httpx.ErrorCode(w, 502, "nav_binary_aborted", fmt.Sprintf("navigate: %s", err.Error()), false,
 			remedy.Details("Chrome cannot render binary/compressed files, so this URL has to be downloaded instead.",
 				downloadInstead.Fill(url)))
 		return
 	}
-	httpx.Error(w, code, fmt.Errorf("navigate: %w", err))
+	status, code := classifyNavigateError(err)
+	var details map[string]any
+	if netError := chromeNetError(err); code == "page_load_failed" && netError != "" {
+		details = map[string]any{"netError": netError}
+	}
+	httpx.ErrorCode(w, status, code, fmt.Sprintf("navigate: %s", err.Error()), false, details)
+}
+
+func navigateTargetFailure(err error) (status int, code string) {
+	switch {
+	case errors.Is(err, navguard.ErrHostUnresolved):
+		return http.StatusBadGateway, "host_unresolved"
+	case errors.Is(err, navguard.ErrTargetInternalBlocked):
+		return http.StatusForbidden, "target_internal_blocked"
+	default:
+		return http.StatusForbidden, "error"
+	}
 }

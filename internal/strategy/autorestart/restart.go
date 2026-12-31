@@ -2,11 +2,17 @@ package autorestart
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
 	"github.com/pinchtab/pinchtab/internal/bridge"
 	"github.com/pinchtab/pinchtab/internal/orchestrator"
+)
+
+var (
+	profileReleasePoll = 2 * time.Second
+	launchManaged      = (*orchestrator.Orchestrator).Launch
 )
 
 // launchInitial launches the first instance (or after strategy start).
@@ -19,7 +25,7 @@ func (s *Strategy) launchInitial() {
 		return
 	}
 
-	inst, err := s.orch.Launch(s.config.ProfileName, "", s.config.Headless, nil)
+	inst, err := s.launchOnceProfileFree(ctx, s.config.Headless)
 	if err != nil {
 		slog.Error(s.logPrefix("initial launch failed"), "profile", s.config.ProfileName, "err", err)
 		return
@@ -32,6 +38,21 @@ func (s *Strategy) launchInitial() {
 	s.mu.Unlock()
 
 	slog.Info(s.logPrefix("instance launched"), "id", inst.ID, "profile", s.config.ProfileName)
+}
+
+func (s *Strategy) launchOnceProfileFree(ctx context.Context, headless bool) (*bridge.Instance, error) {
+	for {
+		inst, err := launchManaged(s.orch, s.config.ProfileName, "", headless, nil)
+		var inUse *bridge.ProfileInUseError
+		if !errors.As(err, &inUse) {
+			return inst, err
+		}
+		select {
+		case <-time.After(profileReleasePoll):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 }
 
 // handleEvent processes orchestrator lifecycle events.
@@ -156,7 +177,7 @@ func (s *Strategy) restartInstance() {
 		}
 	}
 
-	inst, err := s.orch.Launch(s.config.ProfileName, "", headless, nil)
+	inst, err := s.launchOnceProfileFree(ctx, headless)
 	if err != nil {
 		slog.Error(s.logPrefix("restart failed"),
 			"oldId", oldID,

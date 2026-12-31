@@ -92,7 +92,7 @@ func (b *scopedCurrentTabBridge) Evaluate(ctx context.Context, expression string
 }
 func (b *scopedCurrentTabBridge) AvailableActions() []string             { return nil }
 func (b *scopedCurrentTabBridge) TabLockInfo(string) *bridge.LockInfo    { return nil }
-func (b *scopedCurrentTabBridge) DeleteRefCache(string)                  {}
+func (b *scopedCurrentTabBridge) SupersedeRefCache(string)               {}
 func (b *scopedCurrentTabBridge) NetworkMonitor() *bridge.NetworkMonitor { return nil }
 
 func (b *scopedCurrentTabBridge) CallFunctionOnNode(ctx context.Context, backendNodeID int64, functionDecl string, args []map[string]any, result any) error {

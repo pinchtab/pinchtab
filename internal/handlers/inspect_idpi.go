@@ -1,12 +1,16 @@
 package handlers
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/pinchtab/pinchtab/internal/httpx"
+	"golang.org/x/net/html"
 )
 
 // scanInspectContentForIDPI runs the IDPI prompt-injection scan over the page
@@ -53,12 +57,182 @@ func (h *Handlers) scanInspectContentForIDPI(w http.ResponseWriter, kind inspect
 func inspectScanCorpus(kind inspectKind, payload inspectPayload) string {
 	switch kind {
 	case inspectKindHTML:
-		return payload.HTML
+		return htmlScanCorpus(payload.HTML)
 	case inspectKindStyles:
 		return styleValuesCorpus(payload.Styles)
 	default:
 		return ""
 	}
+}
+
+// htmlScanCorpus keeps what a reader of /html can be steered by: visible text,
+// readable attribute values and comments. Tag names, style bodies, script code,
+// base64 data: URLs and browser-consumed attributes trip the engine's gibberish
+// and entropy heuristics without carrying instructions.
+func htmlScanCorpus(markup string) string {
+	z := html.NewTokenizer(strings.NewReader(markup))
+	var sb strings.Builder
+	var skipText, jsonText bool
+	appendLine := func(text string) {
+		if text = strings.TrimSpace(text); text != "" {
+			sb.WriteString(text)
+			sb.WriteByte('\n')
+		}
+	}
+	for {
+		switch z.Next() {
+		case html.ErrorToken:
+			return sb.String()
+		case html.TextToken:
+			switch {
+			case skipText:
+			case jsonText:
+				appendLine(jsonStringValues(z.Text()))
+			default:
+				appendLine(string(z.Text()))
+			}
+		case html.CommentToken:
+			appendLine(string(z.Text()))
+		case html.StartTagToken, html.SelfClosingTagToken:
+			name, hasAttr := z.TagName()
+			var scriptType string
+			for hasAttr {
+				var key, val []byte
+				key, val, hasAttr = z.TagAttr()
+				if string(key) == "type" {
+					scriptType = string(val)
+				}
+				if string(key) == "class" {
+					appendLine(proseClassTokens(string(val)))
+				} else if !isBrowserConsumedAttribute(string(key)) && !isBase64DataURL(val) {
+					appendLine(string(val))
+				}
+			}
+			skipText = hasBrowserConsumedBody(string(name), scriptType)
+			jsonText = string(name) == "script" && isJSONScriptType(scriptType)
+		case html.EndTagToken:
+			skipText, jsonText = false, false
+		}
+	}
+}
+
+// Hashes, CSP nonces and inline style declarations are consumed by the
+// browser whole; a reader is steered by none of them.
+func isBrowserConsumedAttribute(key string) bool {
+	switch strings.ToLower(key) {
+	case "integrity", "nonce", "style", "type":
+		return true
+	}
+	return false
+}
+
+// A class attribute mixes prose a reader sees with hashed CSS-module and
+// utility tokens; a word is letters alone in lower, Capitalised or UPPER case.
+func proseClassTokens(val string) string {
+	var words []string
+	for _, token := range strings.Fields(val) {
+		if isWord(token) {
+			words = append(words, token)
+		}
+	}
+	return strings.Join(words, " ")
+}
+
+func isWord(token string) bool {
+	for _, r := range token {
+		if !unicode.IsLetter(r) {
+			return false
+		}
+	}
+	rest := strings.TrimLeftFunc(token, unicode.IsUpper)
+	return token == "" || rest == strings.ToLower(rest) || token == strings.ToUpper(token)
+}
+
+// A base64 data: URL is opaque bytes; a plain one is readable text and stays in.
+func isBase64DataURL(val []byte) bool {
+	header, _, ok := strings.Cut(strings.ToLower(string(val)), ",")
+	return ok && strings.HasPrefix(header, "data:") && strings.HasSuffix(header, ";base64")
+}
+
+// A script whose type the browser neither runs nor consumes is a data block,
+// so its body is prose or JSON a reader of /html sees like any other text.
+func hasBrowserConsumedBody(element, scriptType string) bool {
+	switch element {
+	case "style":
+		return true
+	case "script":
+		return isBrowserConsumedScriptType(scriptType)
+	}
+	return false
+}
+
+func scriptMIME(scriptType string) string {
+	mime, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(scriptType)), ";")
+	return strings.TrimSpace(mime)
+}
+
+// A JSON data block's keys, braces, quotes and URL identifiers are structure a
+// reader never reads as words; only its prose string values can carry an
+// instruction.
+func isJSONScriptType(scriptType string) bool {
+	mime := scriptMIME(scriptType)
+	return mime == "application/json" || strings.HasSuffix(mime, "+json")
+}
+
+func jsonStringValues(body []byte) string {
+	var doc any
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return string(body)
+	}
+	var values []string
+	var walk func(v any)
+	walk = func(v any) {
+		switch v := v.(type) {
+		case string:
+			if !isAbsoluteURL(v) {
+				values = append(values, v)
+			}
+		case []any:
+			for _, item := range v {
+				walk(item)
+			}
+		case map[string]any:
+			keys := make([]string, 0, len(v))
+			for k := range v {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				walk(v[k])
+			}
+		}
+	}
+	walk(doc)
+	return strings.Join(values, "\n")
+}
+
+func isAbsoluteURL(v string) bool {
+	for i := 0; i < len(v); i++ {
+		if v[i] < 0x21 || v[i] > 0x7e {
+			return false
+		}
+	}
+	parsed, err := url.Parse(v)
+	return err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Host != ""
+}
+
+func isBrowserConsumedScriptType(scriptType string) bool {
+	mime := scriptMIME(scriptType)
+	switch mime {
+	case "", "module", "importmap", "speculationrules":
+		return true
+	}
+	_, subtype, ok := strings.Cut(mime, "/")
+	if !ok {
+		return false
+	}
+	return strings.Contains(subtype, "javascript") || strings.Contains(subtype, "ecmascript") ||
+		subtype == "jscript" || subtype == "livescript"
 }
 
 // styleValuesCorpus flattens computed style values into a scannable corpus.

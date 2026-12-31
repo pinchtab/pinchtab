@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -45,14 +44,13 @@ type scrapeRequest struct {
 
 // @Endpoint POST /scrape
 func (h *Handlers) HandleScrape(w http.ResponseWriter, r *http.Request) {
-	var req scrapeRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodySize)).Decode(&req); err != nil {
-		httpx.Error(w, 400, fmt.Errorf("decode: %w", err))
+	req, ok := decodeJSONBody[scrapeRequest](w, r)
+	if !ok {
 		return
 	}
 	req.URL = strings.TrimSpace(req.URL)
 	if req.URL == "" {
-		httpx.Error(w, 400, fmt.Errorf("url required"))
+		respondMissingParameter(w, missingParameter("url"))
 		return
 	}
 
@@ -170,10 +168,6 @@ func (h *Handlers) renderPageHTML(clientCtx context.Context, url string, cfg *co
 			}
 		}
 		return "", navErr
-	}
-
-	if cur, urlErr := h.Bridge.CurrentURL(navCtx); urlErr == nil && strings.HasPrefix(cur, "chrome-error://") {
-		return "", h.documentNetError(tabID, url)
 	}
 
 	cCtx, cCancel := context.WithTimeout(tabCtx, scrapeRenderTimeout)

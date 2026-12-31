@@ -35,6 +35,8 @@ var browserToolArgs = map[string]map[string]any{
 	"pinchtab_scroll":           {},
 	"pinchtab_scroll_into_view": {"selector": "#go"},
 	"pinchtab_fill":             {"selector": "#q", "value": "hello"},
+	"pinchtab_check":            {"selector": "#cb"},
+	"pinchtab_uncheck":          {"selector": "#cb"},
 	"pinchtab_key":              {"action": "press", "key": "Enter"},
 	"pinchtab_wait":             {"for": "selector", "value": ".loaded"},
 	"pinchtab_scrape":           {"url": "https://example.com"},

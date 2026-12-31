@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -55,20 +56,26 @@ func (b *Bridge) SetCookie(ctx context.Context, params SetCookieParams) error {
 			p = p.WithExpires(&expires)
 		}
 		if params.SameSite != "" {
-			var sameSite network.CookieSameSite
-			switch strings.ToLower(params.SameSite) {
-			case "strict":
-				sameSite = network.CookieSameSiteStrict
-			case "lax":
-				sameSite = network.CookieSameSiteLax
-			case "none":
-				sameSite = network.CookieSameSiteNone
+			sameSite, err := CookieSameSite(params.SameSite)
+			if err != nil {
+				return err
 			}
-			if sameSite != "" {
-				p = p.WithSameSite(sameSite)
-			}
+			p = p.WithSameSite(sameSite)
 		}
 
 		return p.Do(ctx)
 	}))
+}
+
+// CookieSameSite is the one owner of the sameSite vocabulary a cookie request may use.
+func CookieSameSite(value string) (network.CookieSameSite, error) {
+	switch strings.ToLower(value) {
+	case "strict":
+		return network.CookieSameSiteStrict, nil
+	case "lax":
+		return network.CookieSameSiteLax, nil
+	case "none":
+		return network.CookieSameSiteNone, nil
+	}
+	return "", fmt.Errorf("sameSite %q is not one of Strict, Lax or None", value)
 }

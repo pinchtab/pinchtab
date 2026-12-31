@@ -200,3 +200,30 @@ else
 fi
 
 end_test
+
+# ─────────────────────────────────────────────────────────────────
+start_test "vocab: a ref from the page before a navigating click is refused 409"
+
+pt_post /navigate -d "{\"url\":\"${FIXTURES_URL}/index.html\"}"
+assert_ok "navigate to index.html"
+vocab_request GET "/snapshot?filter=interactive"
+assert_ok "snapshot index.html"
+TOKEN="$HDR_VOCAB"
+LINK=$(find_ref_by_name "Buttons Test" "$RESULT")
+STALE=$(find_ref_by_name "Form Test" "$RESULT")
+assert_ref_found "$LINK" "Buttons Test link"
+assert_ref_found "$STALE" "Form Test link"
+
+vocab_request POST /action -d "{\"kind\":\"click\",\"ref\":\"${LINK}\",\"vocab\":\"${TOKEN}\",\"waitNav\":true}"
+assert_ok "click the Buttons Test link"
+if [ -z "$HDR_VOCAB" ]; then
+  pass_assert "the navigating click publishes no token for the new page"
+else
+  fail_assert "the navigating click published '$HDR_VOCAB' before any snapshot of the new page"
+fi
+
+pt_post /action -d "{\"kind\":\"click\",\"ref\":\"${STALE}\",\"vocab\":\"${TOKEN}\"}"
+assert_http_status 409 "a ref from index.html is refused on buttons.html"
+assert_json_eq "$RESULT" '.code' 'vocab_superseded' "the refusal names the superseded vocabulary"
+
+end_test

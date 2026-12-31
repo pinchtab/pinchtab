@@ -39,6 +39,7 @@ type Handlers struct {
 	Version         string
 	clipboard       clipboardStore
 	credentialStore *credentialStore
+	intentNamesakes intentNamesakes
 
 	// emptyPointerPolicy controls behavior when an identified caller omits
 	// tabId and has no stored scoped current tab. See EmptyPointerPolicy.
@@ -212,12 +213,11 @@ func (h *Handlers) errorWithCrashContext(w http.ResponseWriter, status int, err 
 	if err != nil {
 		message = err.Error()
 	}
-	annotated, details := h.annotateBrowserCrash(message, nil)
-	if len(details) == 0 {
-		httpx.Error(w, status, err)
+	if annotated, details := h.annotateBrowserCrash(message, nil); len(details) > 0 {
+		httpx.ErrorCode(w, status, "browser_crashed", annotated, false, details)
 		return
 	}
-	httpx.ErrorCode(w, status, "browser_crashed", annotated, false, details)
+	httpx.Error(w, status, err)
 }
 
 // errorCodeWithCrashContext is httpx.ErrorCode plus the crash annotation. The
@@ -404,6 +404,7 @@ func (h *Handlers) bridgeBindings() []routeBinding {
 		{pattern: "POST /clipboard/write", root: h.HandleClipboardWrite, guards: guardNone},
 		{pattern: "POST /clipboard/copy", root: h.HandleClipboardCopy, guards: guardNone},
 		{pattern: "GET /clipboard/paste", root: h.HandleClipboardPaste, guards: guardNone},
+		{pattern: "POST /clipboard/paste", root: h.HandleClipboardPasteIntoPage, guards: guardDialogBlocked | guardDomainPolicy | guardHandoffPause},
 		{pattern: "GET /stealth/status", root: h.HandleStealthStatus, guards: guardNone},
 		{pattern: "POST /fingerprint/rotate", root: h.HandleFingerprintRotate, guards: guardDialogBlocked | guardDomainPolicy | guardHandoffPause},
 		{pattern: "GET /solvers", root: h.HandleListSolvers, guards: guardNone},

@@ -58,8 +58,6 @@ func startupFatalHints(err error) []string {
 }
 
 func RunDashboard(cfg *config.RuntimeConfig, version string) {
-	providerhooks.CleanupProfile(config.NormalizeBrowser(cfg.DefaultBrowser), cfg.ProfileDir)
-
 	dashPort := cfg.Port
 	startedAt := time.Now()
 
@@ -97,7 +95,7 @@ func RunDashboard(cfg *config.RuntimeConfig, version string) {
 	var sessionAPI *dashboard.SessionAPI
 	if sessionStore.Enabled() {
 		sessionAPI = dashboard.NewSessionAPI(sessionStore, cfg.BrowsersAvailable)
-		sessionAPI.SetSessionTabSource(orch.SessionTabIDs)
+		sessionAPI.SetSessionRevoker(orch.RevokeSession)
 	}
 
 	orch.OnEvent(func(evt orchestrator.InstanceEvent) {
@@ -137,6 +135,7 @@ func RunDashboard(cfg *config.RuntimeConfig, version string) {
 			MCP:          cfg.Observability.Activity.Events.MCP,
 			Other:        cfg.Observability.Activity.Events.Other,
 		},
+		Recorder: cfg.Bind + ":" + dashPort,
 	}, cfg.ActivityLogDir())
 	if err != nil {
 		fatalStartup("activity store", err)
@@ -308,6 +307,14 @@ func RunDashboard(cfg *config.RuntimeConfig, version string) {
 		IdleTimeout:       serverIdleTimeout,
 	}
 
+	listener, err := net.Listen("tcp", srv.Addr)
+	if err != nil {
+		fatalStartup("cannot listen on "+srv.Addr, err)
+	}
+	if err := providerhooks.CleanupProfile(config.NormalizeBrowser(cfg.DefaultBrowser), cfg.ProfileDir); err != nil {
+		slog.Warn("default profile is held by another running process; leaving its chrome alone", "err", err)
+	}
+
 	if err := activeStrategy.Start(context.Background()); err != nil {
 		slog.Error("strategy start failed", "strategy", activeStrategy.Name(), "err", err)
 	}
@@ -363,10 +370,6 @@ func RunDashboard(cfg *config.RuntimeConfig, version string) {
 		os.Exit(130)
 	}()
 
-	listener, err := net.Listen("tcp", srv.Addr)
-	if err != nil {
-		fatalStartup("cannot listen on "+srv.Addr, err)
-	}
 	slog.Info("dashboard started", "port", dashPort)
 	if err := srv.Serve(listener); err != http.ErrServerClosed {
 		fatalStartup("server error", err)

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/chromedp/chromedp"
@@ -138,10 +139,49 @@ func retryRemove(path string, maxRetries int) error {
 	return fmt.Errorf("still locked after %d attempts: %w", maxRetries, err)
 }
 
+// stateSaver is the one owner of background session-state saves: it admits
+// them until Cleanup closes it, counts them so Cleanup can wait, and serialises
+// the writes so two saves never interleave on sessions.json.
+type stateSaver struct {
+	mu       sync.Mutex
+	closed   bool
+	inflight sync.WaitGroup
+	write    sync.Mutex
+}
+
+func (s *stateSaver) admit() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return false
+	}
+	s.inflight.Add(1)
+	return true
+}
+
+func (s *stateSaver) closeAndWait() {
+	s.mu.Lock()
+	s.closed = true
+	s.mu.Unlock()
+	s.inflight.Wait()
+}
+
+func (b *Bridge) saveStateAsync() {
+	if b == nil || !b.saves.admit() {
+		return
+	}
+	go func() {
+		defer b.saves.inflight.Done()
+		b.SaveState()
+	}()
+}
+
 func (b *Bridge) SaveState() {
 	if b == nil || b.Config == nil || b.Config.StateDir == "" || b.TabManager == nil {
 		return
 	}
+	b.saves.write.Lock()
+	defer b.saves.write.Unlock()
 
 	targets, err := b.ListTargets()
 	if err != nil {
@@ -190,11 +230,35 @@ func (b *Bridge) SaveState() {
 		return
 	}
 	path := filepath.Join(b.Config.StateDir, "sessions.json")
-	if err := os.WriteFile(path, data, 0644); err != nil {
+	if err := writeFileAtomic(path, data); err != nil {
 		slog.Error("save state: write", "err", err)
 		return
 	}
 	slog.Info("saved tabs", "count", len(tabs), "path", path)
+}
+
+func writeFileAtomic(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	_, writeErr := tmp.Write(data)
+	closeErr := tmp.Close()
+	for _, err := range []error{writeErr, closeErr} {
+		if err != nil {
+			_ = os.Remove(tmp.Name())
+			return err
+		}
+	}
+	if err := os.Chmod(tmp.Name(), 0644); err != nil {
+		_ = os.Remove(tmp.Name())
+		return err
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		_ = os.Remove(tmp.Name())
+		return err
+	}
+	return nil
 }
 
 func (b *Bridge) ClearSavedState() {

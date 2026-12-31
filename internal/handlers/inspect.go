@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/pinchtab/pinchtab/internal/bridge"
@@ -77,6 +76,16 @@ func (h *Handlers) handleInspect(w http.ResponseWriter, r *http.Request, kind in
 	tabID := r.URL.Query().Get("tabId")
 	h.recordReadRequest(r, string(kind), tabID)
 
+	maxChars := 0
+	if kind == inspectKindHTML {
+		d := newQueryDecoder(r.URL.Query())
+		d.PositiveInt("maxChars", &maxChars)
+		if err := d.Err(); err != nil {
+			respondBadQuery(w, err)
+			return
+		}
+	}
+
 	if !h.ensureBrowserOrRespond(w, h.Config) {
 		return
 	}
@@ -94,7 +103,7 @@ func (h *Handlers) handleInspect(w http.ResponseWriter, r *http.Request, kind in
 	payload, err := h.inspectPayload(tCtx, resolvedTabID, targetFrameID, r.URL.Query().Get("selector"), r.URL.Query().Get("ref"), kind)
 	h.publishVocabIfReepoched(w, resolvedTabID, vocabBefore)
 	if err != nil {
-		respondSelectorFailure(w, err)
+		h.respondSelectorFailure(w, err, inspectSelectorParam(r))
 		return
 	}
 
@@ -106,7 +115,7 @@ func (h *Handlers) handleInspect(w http.ResponseWriter, r *http.Request, kind in
 	}
 	if kind == inspectKindHTML {
 		resp.HTML = payload.HTML
-		if maxChars := parsePositiveInt(r.URL.Query().Get("maxChars")); maxChars > 0 {
+		if maxChars > 0 {
 			resp.HTML, resp.Truncated = truncateChars(resp.HTML, maxChars)
 		}
 	}
@@ -198,11 +207,11 @@ func inspectDocumentExpression(kind inspectKind) string {
 func (h *Handlers) inspectByRef(ctx context.Context, tabID, ref string, kind inspectKind) (inspectPayload, error) {
 	cache := h.Bridge.GetRefCache(tabID)
 	if cache == nil {
-		return inspectPayload{}, fmt.Errorf("ref not found: %s (no snapshot cache)", ref)
+		return inspectPayload{}, fmt.Errorf("ref not found: %s (no snapshot cache): %w", ref, bridge.ErrSelectorNoMatch)
 	}
 	target, ok := cache.Lookup(ref)
 	if !ok {
-		return inspectPayload{}, fmt.Errorf("ref not found: %s", ref)
+		return inspectPayload{}, fmt.Errorf("ref not found: %s: %w", ref, bridge.ErrSelectorNoMatch)
 	}
 	return h.inspectByBackendNodeID(ctx, target.BackendNodeID, kind)
 }
@@ -271,17 +280,6 @@ func inspectFunctionDeclaration(kind inspectKind) string {
 
 func (h *Handlers) evalInspectExpression(ctx context.Context, frameID, expr string, out any) error {
 	return h.Bridge.EvaluateInFrame(ctx, frameID, expr, out, bridge.EvalOpts{})
-}
-
-func parsePositiveInt(raw string) int {
-	if raw == "" {
-		return 0
-	}
-	n, err := strconv.Atoi(raw)
-	if err != nil || n <= 0 {
-		return 0
-	}
-	return n
 }
 
 func sortCSSMap(css map[string]any) map[string]any {

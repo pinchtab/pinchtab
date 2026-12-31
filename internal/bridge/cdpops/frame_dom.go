@@ -3,7 +3,9 @@ package cdpops
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/chromedp/chromedp"
 
@@ -41,33 +43,42 @@ func FrameExecutionContextID(ctx context.Context, frameID string) (int64, error)
 	return cdptk.IsolatedContextID(ctx, frameID)
 }
 
+var ErrNodeDetached = errors.New("node detached from its document")
+
+type detachedNodeError struct{ err error }
+
+func (e detachedNodeError) Error() string        { return e.err.Error() }
+func (e detachedNodeError) Unwrap() error        { return e.err }
+func (e detachedNodeError) Is(target error) bool { return target == ErrNodeDetached }
+
+var detachedNodeWordings = []string{
+	"does not belong to the document",
+	"Node is detached from document",
+	"No node found for given backend id",
+}
+
+func MarkDetachedNode(err error) error {
+	for _, wording := range detachedNodeWordings {
+		if strings.Contains(err.Error(), wording) {
+			return detachedNodeError{err}
+		}
+	}
+	return err
+}
+
 // CallFunctionOnNode resolves a backend node to a JS object and invokes the
 // given function declaration on it, decoding the (by-value) result into result
 // when non-nil.
 func CallFunctionOnNode(ctx context.Context, backendNodeID int64, functionDecl string, args []map[string]any, result any) error {
 	return chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
-		var resolveResult json.RawMessage
-		if err := chromedp.FromContext(ctx).Target.Execute(ctx, "DOM.resolveNode", map[string]any{
-			"backendNodeId": backendNodeID,
-		}, &resolveResult); err != nil {
-			return fmt.Errorf("resolve node: %w", err)
-		}
-
-		var resolved struct {
-			Object struct {
-				ObjectID string `json:"objectId"`
-			} `json:"object"`
-		}
-		if err := json.Unmarshal(resolveResult, &resolved); err != nil {
-			return fmt.Errorf("parse resolved node: %w", err)
-		}
-		if resolved.Object.ObjectID == "" {
-			return fmt.Errorf("element not found in DOM (backendNodeId=%d)", backendNodeID)
+		objectID, err := resolveNodeObjectID(ctx, backendNodeID)
+		if err != nil {
+			return err
 		}
 
 		params := map[string]any{
 			"functionDeclaration": functionDecl,
-			"objectId":            resolved.Object.ObjectID,
+			"objectId":            objectID,
 			"returnByValue":       true,
 		}
 		if len(args) > 0 {
@@ -76,7 +87,7 @@ func CallFunctionOnNode(ctx context.Context, backendNodeID int64, functionDecl s
 
 		var callResult json.RawMessage
 		if err := chromedp.FromContext(ctx).Target.Execute(ctx, "Runtime.callFunctionOn", params, &callResult); err != nil {
-			return fmt.Errorf("call function on node: %w", err)
+			return fmt.Errorf("call function on node: %w", MarkDetachedNode(err))
 		}
 
 		var callParsed struct {

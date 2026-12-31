@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -23,7 +22,6 @@ import (
 // Sec-CH-UA header for the life of the tab, which advertised a Windows Edge that sent none
 // of the hints a Windows Edge sends.
 func TestRotatedIdentitySendsClientHintsThatAgreeWithTheUserAgent(t *testing.T) {
-	chromePath := testbrowser.Path(t)
 
 	captured := newHeaderCapture()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -33,22 +31,8 @@ func TestRotatedIdentitySendsClientHintsThatAgreeWithTheUserAgent(t *testing.T) 
 	}))
 	t.Cleanup(server.Close)
 
-	profile := testbrowser.ProfileDir(t)
-	alloc, cancelAlloc := chromedp.NewExecAllocator(context.Background(), append(
-		chromedp.DefaultExecAllocatorOptions[:],
-		chromedp.ExecPath(chromePath),
-		chromedp.UserDataDir(profile),
-		chromedp.Flag("headless", true),
-		chromedp.Flag("no-sandbox", true),
-	)...)
-	ctx, cancelBrowser := chromedp.NewContext(alloc)
-	ctx, cancelTimeout := context.WithTimeout(ctx, 40*time.Second)
-	t.Cleanup(func() {
-		cancelTimeout()
-		cancelBrowser()
-		cancelAlloc()
-		_ = os.RemoveAll(profile)
-	})
+	ctx, cancelTimeout := context.WithTimeout(testbrowser.Context(t), 40*time.Second)
+	t.Cleanup(cancelTimeout)
 
 	// Each load fetches its OWN path and reads back the headers recorded for that path, so a
 	// row cannot be handed a request it did not cause.

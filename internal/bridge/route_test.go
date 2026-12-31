@@ -4,9 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/chromedp/chromedp"
+	"github.com/pinchtab/pinchtab/internal/testbrowser"
 )
 
 func TestGlobMatch(t *testing.T) {
@@ -173,12 +178,12 @@ func TestRouteManager_Match_FirstWins(t *testing.T) {
 	}}
 	rm.mu.Unlock()
 
-	rule, ok, _ := rm.match("tab1", "https://api.example.com/users", "", "GET")
-	if !ok {
+	verdict, _ := rm.match("tab1", "https://api.example.com/users", "", "GET")
+	if !verdict.matched {
 		t.Fatal("expected match")
 	}
-	if rule.Action != RouteActionFulfill {
-		t.Errorf("expected first rule (fulfill) to win, got %s", rule.Action)
+	if verdict.rule.Action != RouteActionFulfill {
+		t.Errorf("expected first rule (fulfill) to win, got %s", verdict.rule.Action)
 	}
 }
 
@@ -190,7 +195,7 @@ func TestRouteManager_Match_NoneMatches(t *testing.T) {
 	}}
 	rm.mu.Unlock()
 
-	if _, ok, _ := rm.match("tab1", "https://api.example.com/users", "", "GET"); ok {
+	if v, _ := rm.match("tab1", "https://api.example.com/users", "", "GET"); v.matched {
 		t.Error("expected no match")
 	}
 }
@@ -203,20 +208,20 @@ func TestRouteManager_Match_ResourceTypeFilter(t *testing.T) {
 	}}
 	rm.mu.Unlock()
 
-	if _, ok, _ := rm.match("tab1", "https://x/img.png", "image", "GET"); ok {
+	if v, _ := rm.match("tab1", "https://x/img.png", "image", "GET"); v.matched {
 		t.Error("rule with ResourceType=script should not match resourceType=image")
 	}
-	if _, ok, _ := rm.match("tab1", "https://x/app.js", "script", "GET"); !ok {
+	if v, _ := rm.match("tab1", "https://x/app.js", "script", "GET"); !v.matched {
 		t.Error("rule with ResourceType=script should match resourceType=script")
 	}
-	if _, ok, _ := rm.match("tab1", "https://x/app.js", "Script", "GET"); !ok {
+	if v, _ := rm.match("tab1", "https://x/app.js", "Script", "GET"); !v.matched {
 		t.Error("ResourceType match should be case-insensitive")
 	}
 }
 
 func TestRouteManager_FulfillAllowedFor_NoAccessor(t *testing.T) {
 	rm := NewRouteManager(nil)
-	if !rm.fulfillForgeryPermittedFor("https://anything.test/") {
+	if rm.fulfillForgeryRefusal("https://anything.test/") != "" {
 		t.Error("nil accessor should allow fulfill on any URL")
 	}
 }
@@ -228,7 +233,7 @@ func TestRouteManager_FulfillAllowedFor_BlockedOnAllowlistedHost(t *testing.T) {
 	allow := []string{"api.example.com"}
 	rm := NewRouteManager(func() []string { return allow })
 
-	if rm.fulfillForgeryPermittedFor("https://api.example.com/users") {
+	if rm.fulfillForgeryRefusal("https://api.example.com/users") == "" {
 		t.Error("allowlisted host should BLOCK fulfill (response forgery on sensitive surface)")
 	}
 }
@@ -237,7 +242,7 @@ func TestRouteManager_FulfillAllowedFor_AllowedOnUnlistedHost(t *testing.T) {
 	allow := []string{"api.example.com"}
 	rm := NewRouteManager(func() []string { return allow })
 
-	if !rm.fulfillForgeryPermittedFor("https://cdn.unrelated.test/asset") {
+	if rm.fulfillForgeryRefusal("https://cdn.unrelated.test/asset") != "" {
 		t.Error("unlisted host should ALLOW fulfill (typical mock target)")
 	}
 }
@@ -246,21 +251,21 @@ func TestRouteManager_FulfillAllowedFor_WildcardSubdomain(t *testing.T) {
 	allow := []string{"*.example.com"}
 	rm := NewRouteManager(func() []string { return allow })
 
-	if rm.fulfillForgeryPermittedFor("https://api.example.com/x") {
+	if rm.fulfillForgeryRefusal("https://api.example.com/x") == "" {
 		t.Error("wildcard match means in-allowlist → fulfill blocked")
 	}
-	if !rm.fulfillForgeryPermittedFor("https://example.com/x") {
+	if rm.fulfillForgeryRefusal("https://example.com/x") != "" {
 		t.Error("apex example.com is NOT covered by *.example.com → fulfill allowed")
 	}
 }
 
 func TestRouteManager_FulfillAllowedFor_EmptyAllowlistMeansNoEnforcement(t *testing.T) {
 	rm := NewRouteManager(func() []string { return nil })
-	if !rm.fulfillForgeryPermittedFor("https://anything.test/") {
+	if rm.fulfillForgeryRefusal("https://anything.test/") != "" {
 		t.Error("empty allowlist should mean no enforcement → fulfill allowed")
 	}
 	rm2 := NewRouteManager(func() []string { return []string{} })
-	if !rm2.fulfillForgeryPermittedFor("https://anything.test/") {
+	if rm2.fulfillForgeryRefusal("https://anything.test/") != "" {
 		t.Error("zero-length allowlist should mean no enforcement → fulfill allowed")
 	}
 }
@@ -392,7 +397,7 @@ func TestRouteManager_FulfillAllowedFor_GlobalWildcardBlocksAll(t *testing.T) {
 		"http://random-blog.test/post",
 		"https://internal.corp/admin",
 	} {
-		if rm.fulfillForgeryPermittedFor(u) {
+		if rm.fulfillForgeryRefusal(u) == "" {
 			t.Errorf("with allowedDomains=['*'] every host should block fulfill (got allowed for %s)", u)
 		}
 	}
@@ -422,7 +427,7 @@ func TestRouteManager_FulfillForgeryPermittedFor_ForbiddenSchemesDenied(t *testi
 			"about:blank",
 			"about:srcdoc",
 		} {
-			if rm.fulfillForgeryPermittedFor(u) {
+			if rm.fulfillForgeryRefusal(u) == "" {
 				t.Errorf("forbidden-scheme URL %q must reject fulfill regardless of allowlist", u)
 			}
 		}
@@ -433,7 +438,7 @@ func TestRouteManager_FulfillForgeryPermittedFor_ForbiddenSchemesDenied(t *testi
 // path never operates on inputs we can't reason about.
 func TestRouteManager_FulfillForgeryPermittedFor_UnparseableURLDenied(t *testing.T) {
 	rm := NewRouteManager(nil)
-	if rm.fulfillForgeryPermittedFor("ht!tp://[invalid") {
+	if rm.fulfillForgeryRefusal("ht!tp://[invalid") == "" {
 		t.Error("unparseable URL must reject fulfill")
 	}
 }
@@ -450,10 +455,10 @@ func TestRouteManager_Match_FulfillSkipsOPTIONSByDefault(t *testing.T) {
 	}}
 	rm.mu.Unlock()
 
-	if _, ok, _ := rm.match("tab1", "https://api.example.com/x", "fetch", "OPTIONS"); ok {
+	if v, _ := rm.match("tab1", "https://api.example.com/x", "fetch", "OPTIONS"); v.matched {
 		t.Error("fulfill rule with no Method must skip OPTIONS preflight")
 	}
-	if _, ok, _ := rm.match("tab1", "https://api.example.com/x", "fetch", "GET"); !ok {
+	if v, _ := rm.match("tab1", "https://api.example.com/x", "fetch", "GET"); !v.matched {
 		t.Error("fulfill rule should still match non-OPTIONS methods")
 	}
 }
@@ -469,7 +474,7 @@ func TestRouteManager_Match_AbortAllowsOPTIONSByDefault(t *testing.T) {
 	}}
 	rm.mu.Unlock()
 
-	if _, ok, _ := rm.match("tab1", "https://api.example.com/x", "fetch", "OPTIONS"); !ok {
+	if v, _ := rm.match("tab1", "https://api.example.com/x", "fetch", "OPTIONS"); !v.matched {
 		t.Error("abort rule with no Method should match OPTIONS too (no CORS bypass risk)")
 	}
 }
@@ -483,10 +488,10 @@ func TestRouteManager_Match_ExplicitOPTIONSOptIn(t *testing.T) {
 	}}
 	rm.mu.Unlock()
 
-	if _, ok, _ := rm.match("tab1", "https://api.example.com/x", "fetch", "OPTIONS"); !ok {
+	if v, _ := rm.match("tab1", "https://api.example.com/x", "fetch", "OPTIONS"); !v.matched {
 		t.Error("fulfill rule with Method=OPTIONS must match OPTIONS")
 	}
-	if _, ok, _ := rm.match("tab1", "https://api.example.com/x", "fetch", "GET"); ok {
+	if v, _ := rm.match("tab1", "https://api.example.com/x", "fetch", "GET"); v.matched {
 		t.Error("fulfill rule with Method=OPTIONS must NOT match GET")
 	}
 }
@@ -499,10 +504,10 @@ func TestRouteManager_Match_MethodFilterCaseInsensitive(t *testing.T) {
 	}}
 	rm.mu.Unlock()
 
-	if _, ok, _ := rm.match("tab1", "https://x/", "fetch", "POST"); !ok {
+	if v, _ := rm.match("tab1", "https://x/", "fetch", "POST"); !v.matched {
 		t.Error("Method filter should be case-insensitive")
 	}
-	if _, ok, _ := rm.match("tab1", "https://x/", "fetch", "GET"); ok {
+	if v, _ := rm.match("tab1", "https://x/", "fetch", "GET"); v.matched {
 		t.Error("Method=POST should not match GET")
 	}
 }
@@ -546,13 +551,13 @@ func TestRouteManager_Match_PerTabIsolation(t *testing.T) {
 	rm.perTab["tab2"] = &tabRouteState{rules: []RouteRule{{Pattern: "tab2-only", Action: RouteActionAbort}}}
 	rm.mu.Unlock()
 
-	if _, ok, _ := rm.match("tab1", "https://anywhere/", "", "GET"); !ok {
+	if v, _ := rm.match("tab1", "https://anywhere/", "", "GET"); !v.matched {
 		t.Error("tab1 should match its own '*' rule")
 	}
-	if _, ok, _ := rm.match("tab2", "https://anywhere/", "", "GET"); ok {
+	if v, _ := rm.match("tab2", "https://anywhere/", "", "GET"); v.matched {
 		t.Error("tab2 must NOT match tab1's rule (cross-tab leak)")
 	}
-	if _, ok, _ := rm.match("tab1", "https://x/tab2-only", "", "GET"); !ok {
+	if v, _ := rm.match("tab1", "https://x/tab2-only", "", "GET"); !v.matched {
 		// tab1's '*' covers everything, so still matches.
 		t.Error("tab1 '*' rule should still match URL containing tab2-only")
 	}
@@ -788,5 +793,87 @@ func TestRouteManager_FailedEnableRollsBackSuppression(t *testing.T) {
 	}
 	if len(calls) != 2 || calls[0] != "tab1=true" || calls[1] != "tab1=false" {
 		t.Fatalf("expected suppress-then-rollback, got %v", calls)
+	}
+}
+
+func TestRouteManager_RefusedFulfillSurfacesInList(t *testing.T) {
+	rm := NewRouteManager(func() []string { return []string{"127.0.0.1"} })
+	rm.perTab["tab1"] = &tabRouteState{rules: []RouteRule{
+		{Pattern: "*/api/*", Action: RouteActionFulfill, ForgeryBlocked: &ForgeryBlocked{}},
+		{Pattern: "*.png", Action: RouteActionAbort},
+	}}
+
+	reason := rm.fulfillForgeryRefusal("http://127.0.0.1:8765/api/x")
+	if reason != forgeryRefusedAllowlisted {
+		t.Fatalf("refusal = %q, want the allowlist policy", reason)
+	}
+	rm.recordForgeryBlocked("tab1", "*/api/*", reason)
+	rm.recordForgeryBlocked("tab1", "*/api/*", reason)
+
+	rules := rm.List("tab1")
+	if got := rules[0].ForgeryBlocked; got == nil || got.Count != 2 || got.Reason != forgeryRefusedAllowlisted {
+		t.Fatalf("forgeryBlocked = %+v, want count 2 with the allowlist reason", got)
+	}
+	if rules[1].ForgeryBlocked != nil {
+		t.Fatalf("an abort rule carries forgeryBlocked %+v", rules[1].ForgeryBlocked)
+	}
+	rules[0].ForgeryBlocked.Count = 99
+	if rm.List("tab1")[0].ForgeryBlocked.Count != 2 {
+		t.Fatal("List handed out the live counter")
+	}
+}
+
+func TestRouteManager_AddRule_RefusesFulfillOnALiteralProtectedURL(t *testing.T) {
+	rm := NewRouteManager(func() []string { return []string{"127.0.0.1"} })
+	for _, pattern := range []string{"http://127.0.0.1:8765/api/*", "http://127.0.0.1/x", "javascript:alert(1)"} {
+		err := rm.AddRule(context.Background(), "tab1", RouteRule{Pattern: pattern, Action: RouteActionFulfill, Body: "{}"})
+		if !errors.Is(err, ErrFulfillForgeryRefused) {
+			t.Errorf("AddRule(%q) = %v, want ErrFulfillForgeryRefused", pattern, err)
+		}
+	}
+	for _, pattern := range []string{"*/api/*", "http://*.test/x", "https://cdn.unrelated.test/x", "127.0.0.1:8765/api"} {
+		if reason := rm.patternFulfillRefusal(pattern); reason != "" {
+			t.Errorf("pattern %q refused up front (%s); it does not name a protected URL literally", pattern, reason)
+		}
+	}
+	if len(rm.List("tab1")) != 0 {
+		t.Fatal("a refused rule was stored")
+	}
+}
+
+func TestRouteManager_RefusedFulfillOnAllowlistedHostReachesRules(t *testing.T) {
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = io.WriteString(w, "real")
+	}))
+	defer site.Close()
+
+	ctx, cancel := context.WithTimeout(testbrowser.Context(t), 30*time.Second)
+	defer cancel()
+	if err := chromedp.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	rm := NewRouteManager(func() []string { return []string{"127.0.0.1"} })
+	const pattern = "*/mocked*"
+	if err := rm.AddRule(ctx, "tab", RouteRule{Pattern: pattern, Action: RouteActionFulfill, Body: "forged"}); err != nil {
+		t.Fatalf("AddRule: %v", err)
+	}
+	defer rm.RemoveTab("tab")
+
+	var body string
+	if err := chromedp.Run(ctx, chromedp.Navigate(site.URL+"/mocked"), chromedp.Evaluate(`document.body.innerText`, &body)); err != nil {
+		t.Fatal(err)
+	}
+	if body != "real" {
+		t.Fatalf("body = %q, want the real page: fulfill on an allowlisted host must fall through", body)
+	}
+
+	rules := rm.List("tab")
+	if len(rules) != 1 || rules[0].ForgeryBlocked == nil {
+		t.Fatalf("rules = %+v, want one fulfill rule carrying forgeryBlocked", rules)
+	}
+	if got := *rules[0].ForgeryBlocked; got.Count < 1 || got.Reason != forgeryRefusedAllowlisted {
+		t.Fatalf("forgeryBlocked = %+v, want at least one refusal naming the allowlist", got)
 	}
 }

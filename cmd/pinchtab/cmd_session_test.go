@@ -214,3 +214,46 @@ func TestSessionCreateSaysNothingExtraWithoutAnID(t *testing.T) {
 		t.Errorf("stderr = %q, want nothing when the response carries no id", stderr)
 	}
 }
+
+func TestSessionRevokeWithoutAnIDRevokesTheSessionFromSessionsMe(t *testing.T) {
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.Method+" "+r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/sessions/me":
+			_, _ = w.Write([]byte(`{"id":"ses_me","agentId":"agent-1","status":"active"}`))
+		case "/sessions/ses_me/revoke":
+			_, _ = w.Write([]byte(`{"status":"ok","closedTabs":["tab-1"]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	stdout := captureStdout(t, func() {
+		revokeSession(cliRuntime{client: &http.Client{}, base: srv.URL, token: "ses_me_token"}, nil)
+	})
+
+	want := []string{"GET /sessions/me", "POST /sessions/ses_me/revoke"}
+	if strings.Join(paths, ",") != strings.Join(want, ",") {
+		t.Fatalf("requests = %v, want %v", paths, want)
+	}
+	if !strings.Contains(stdout, "tab-1") {
+		t.Fatalf("stdout = %q, want the closed tabs", stdout)
+	}
+	if strings.Contains(stdout, "agent-1") {
+		t.Fatalf("stdout = %q, must not echo the /sessions/me lookup", stdout)
+	}
+}
+
+func TestSessionRevokeWithAnIDSkipsTheSessionsMeLookup(t *testing.T) {
+	srv := newSessionServer(`{"status":"ok"}`, http.StatusOK)
+	defer srv.close()
+
+	captureStdout(t, func() { revokeSession(srv.rt(), []string{"ses_given"}) })
+
+	if srv.lastPath != "/sessions/ses_given/revoke" || srv.lastMethod != "POST" {
+		t.Fatalf("request = %s %s, want POST /sessions/ses_given/revoke", srv.lastMethod, srv.lastPath)
+	}
+}

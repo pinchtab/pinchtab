@@ -2,7 +2,7 @@ package handlers
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -32,6 +32,7 @@ type routeRuleRequest struct {
 //
 // @Response 200 application/json {ok, rules}
 // @Response 400 application/json Validation error
+// @Response 403 application/json fulfill_forgery_refused: the pattern names a host or scheme the forgery policy protects
 // @Response 404 application/json Tab not found
 func (h *Handlers) HandleNetworkRoute(w http.ResponseWriter, r *http.Request) {
 	h.handleNetworkRouteFor(w, r, r.URL.Query().Get("tabId"))
@@ -125,21 +126,16 @@ func (h *Handlers) handleNetworkRouteFor(w http.ResponseWriter, r *http.Request,
 		return
 	}
 
-	var req routeRuleRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httpx.Error(w, 400, fmt.Errorf("decode body: %w", err))
+	req, ok := decodeJSONBody[routeRuleRequest](w, r)
+	if !ok {
 		return
 	}
 	if req.Pattern == "" {
-		httpx.Error(w, 400, fmt.Errorf("pattern required"))
+		respondMissingParameter(w, missingParameter("pattern"))
 		return
 	}
 	// Early validation for clean 400s. AddRule re-checks authoritatively so
 	// non-HTTP callers are protected too — these are belt-and-suspenders.
-	if len(req.Body) > bridge.MaxFulfillBodyBytes {
-		httpx.Error(w, 400, fmt.Errorf("body exceeds %d bytes (cap)", bridge.MaxFulfillBodyBytes))
-		return
-	}
 	if req.Status != 0 && (req.Status < 100 || req.Status > 599) {
 		httpx.Error(w, 400, fmt.Errorf("status %d out of HTTP range (100-599)", req.Status))
 		return
@@ -166,6 +162,10 @@ func (h *Handlers) handleNetworkRouteFor(w http.ResponseWriter, r *http.Request,
 		Method:       req.Method,
 	}
 	if err := h.Bridge.AddRouteRule(resolvedID, rule); err != nil {
+		if errors.Is(err, bridge.ErrFulfillForgeryRefused) {
+			httpx.ErrorCode(w, 403, "fulfill_forgery_refused", err.Error(), false, nil)
+			return
+		}
 		httpx.Error(w, 400, err)
 		return
 	}

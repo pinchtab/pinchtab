@@ -46,20 +46,26 @@ func Extract(client *http.Client, base, token string, cmd *cobra.Command) {
 	}
 	capture := apiclient.CaptureVocab(tabID == "")
 
+	var result map[string]any
 	if jsonOutput {
-		apiclient.DoPost(client, base, token, path, body, capture)
-		return
+		result = apiclient.DoPost(client, base, token, path, body, capture)
+	} else {
+		result = apiclient.DoPost(client, base, token, path, body, capture, apiclient.Quiet())
+		printExtractResult(result, withFields || explain, explain)
 	}
-	result := apiclient.DoPostQuiet(client, base, token, path, body, capture)
+	if missing := stringList(result["missing"]); len(missing) > 0 {
+		fmt.Fprintf(os.Stderr, "missing required fields: %s\n", strings.Join(missing, ", "))
+		os.Exit(output.ExitNotFound)
+	}
+}
+
+func printExtractResult(result map[string]any, withFields, explain bool) {
 	output.JSON(result["data"])
-	if withFields || explain {
+	if withFields {
 		fields, _ := result["fields"].(map[string]any)
 		for _, row := range extractFieldRows(fields, "", explain) {
 			fmt.Println(row)
 		}
-	}
-	if missing := stringList(result["missing"]); len(missing) > 0 {
-		fmt.Fprintf(os.Stderr, "missing required fields: %s\n", strings.Join(missing, ", "))
 	}
 	if truncated, _ := result["truncated"].(bool); truncated {
 		fmt.Fprintln(os.Stderr, "truncated: an array hit its item cap; raise --max-items or the schema's maxItems for more")

@@ -130,6 +130,13 @@ Important behavior:
 - `POST /tab` supports `new` and `focus`
 - `POST /close` closes the `tabId` supplied in the JSON body, or the caller's current/default tab when `tabId` is omitted
 
+Navigate failure codes (all 502):
+
+- `host_unresolved`: the host has no DNS record
+- `page_load_failed`: Chrome could not load the page; `details.netError` holds the Chrome reason, such as `ERR_CONNECTION_REFUSED`
+- `auth_required`: the page answered an HTTP authentication challenge; the tab is kept so credentials can be set on it
+- `nav_binary_aborted`: the URL is a binary file; download it instead
+
 ## Handoff And Manual Intervention
 
 ```text
@@ -225,7 +232,10 @@ compare routes need `security.allowMemory` — see [reference/memory.md](referen
 
 `POST /actions` and `POST /macro` answer **200 whatever their steps did**: the envelope
 reports the run, and each step's outcome is its own entry — `{"index", "success", "code",
-"error"}` — beside the top-level `total`, `successful` and `failed` counts. Read `failed`
+"error", "details"}` — beside the top-level `total`, `successful` and `failed` counts. A
+failed step carries the same `code` and `details` the single `POST /action` route answers
+with for that failure, so a stale submit target's `doNotRetry`, an IDPI block or the
+`available` options of an unmatched select are read the same way from both. Read `failed`
 and the per-item entries; a 2xx does not mean the steps worked. A 4xx from these endpoints
 is about the request itself (an empty array, a bad body, a refused capability), never about
 a step.
@@ -242,14 +252,23 @@ on its activity record — see [reference/metrics.md](reference/metrics.md).
 and the action path all answer the same way. The request was well formed and the page
 simply lacks the element, so it is neither a `400` nor a `5xx` — a caller probing for an
 element it is not sure is there does not file a server fault or invite a proxy retry.
-`GET /count` is the one exception and answers `200` with `count: 0`: it is asked a
+A selector the browser cannot parse (`li[`, a malformed XPath) is a `400` with code
+`invalid_selector` on every one of those verbs, `/count` included: nothing on the page
+can ever match it, so it is neither a miss to wait for nor a fault to retry, and the
+message names the selector.
+`GET /count` is the one exception to the miss rule and answers `200` with `count: 0`: it is asked a
 cardinality, and zero is the honest answer to "how many".
+An element that matches but cannot take the action is a `422` instead, with a code that names
+why — see [Element-state refusals](#element-state-refusals).
 
 `/evaluate` is intentionally separate from selector frame scope. `GET/POST /frame` only affects selector-based `/snapshot` and `/action` calls, not arbitrary JavaScript evaluation.
 
+`/evaluate` answers `{"result", "type"}` plus, when the value has them, `subtype` and `description`, so a value JSON cannot carry is never mistaken for `null` or `{}`: `undefined` is `result: null` with `type: "undefined"`; a DOM node is `result: {}` with `subtype: "node"` and its description (`p#p`); `NaN`, `Infinity`, `-0` and a BigInt such as `10n` come back as that literal in `result` (a string) with `unserializable: true`; a Promise returned without `awaitPromise` carries `subtype: "promise"` and a `hint`. JSON-safe values (`1+1`, objects, arrays) keep `result` exactly as before. In text mode the CLI prints the literal and `undefined` bare, a node as `<node body>`, and flags an unserializable literal with a stderr hint so stdout stays parseable.
+
 `GET /action` decodes a subset of the action fields and refuses, with `400` naming the field, any parameter it cannot express rather than silently dropping it — so a modifier chord, a drag, `waitNav` or `humanize` must be sent as `POST /action` with a JSON body. A parameter the action request does not declare at all is refused the same way, with a `did you mean` hint for a near miss, so `?modifers=8` or `?Modifiers=8` no longer dispatches a plain click and answers `200`. The accepted set is the action request's own fields plus the parameters only the GET form carries, which today is `timeout`.
-`timeout` is a per-request action timeout in seconds, honoured when it is above 0 and at most
-60 (any other value falls back to the configured action timeout). The POST body has no
+`timeout` is a per-request action timeout in seconds, above 0 and at most 60; a non-number or a
+value outside that range is refused with `400 bad_request` naming `timeout`, and omitting it uses
+the configured action timeout. The POST body has no
 equivalent field, so a POST action always uses the configured action timeout. Cache-busters and stray parameters must be dropped from the URL.
 
 `GET /snapshot` validates its cost controls the same way but resolves the unknown-parameter
@@ -662,6 +681,7 @@ GET  /clipboard/read
 POST /clipboard/write
 POST /clipboard/copy
 GET  /clipboard/paste
+POST /clipboard/paste
 POST /cache/clear
 GET  /cache/status
 ```
@@ -670,9 +690,13 @@ Notes:
 
 - download and upload endpoints are gated by `security.allowDownload` and `security.allowUpload`
 - cookie endpoints (`GET/POST/DELETE /cookies`, plus tab-scoped variants) are gated by `security.allowCookies`
+- `DELETE /cookies` with no query clears every cookie in the browser and answers `{"status":"cleared"}`; with `?name=<cookie>` it deletes that one cookie and answers `{"status":"deleted","name":"<cookie>"}`. Optional `url`, `domain` and `path` narrow the match; without either `url` or `domain` the cookie is matched against the tab's current page (`tabId` or the path tab). `url`, `domain` or `path` without `name` is a 400
 - download automatically decompresses `.gz` files and returns the decompressed content
 - `security.downloadAllowedDomains` can whitelist specific domains (bypasses SSRF checks for matching domains). Setting `["*"]` matches every host and disables private-IP protection for this endpoint, including loopback. Naming a loopback host (`127.0.0.1`, `localhost`) or using `"*"` lets the download endpoint reach services on the server's own machine, including PinchTab's own local endpoints. A host that is neither matched nor public is refused with code `download_host_blocked`, and the response carries the `config set` line that names it.
 - clipboard endpoints are gated by `security.allowClipboard`
+- the clipboard is a store on the server, not the page's clipboard: a copy event in the page never reaches it, and Ctrl+V in the page never reads it. `POST /clipboard/write` and `POST /clipboard/copy` fill it; `GET /clipboard/read` returns it
+- `POST /clipboard/paste` (optional `tabId` in the body or query) pastes the stored text into the focused element of the tab: it fires a `paste` event carrying the text in `clipboardData`, then inserts the text only if the page did not call `preventDefault`. The reply is `{"success":true,"tabId":...,"delivery":"paste-event"|"insert-text","length":N}`; with nothing focused it answers 409 `clipboard_no_focus`, so focus or click a field first
+- `GET /clipboard/paste` is a deprecated read-only alias of `GET /clipboard/read`; it pastes nothing
 - upload uses a JSON body with `selector` (default `input[type=file]`), `files` (base64) and/or `paths` (files already inside `<stateDir>/uploads`), and optional `fileNames`
 - `fileNames` is index-aligned with `files` and sets the name the page sees in `file.name` — send it, or every upload arrives as `upload-<i>.bin` and forms gating on `accept=".csv"` or `file.name.endsWith(...)` reject it. Without a name the extension is sniffed from content, which cannot identify text formats (`.csv`, `.json`, `.txt`, `.md`, `.html`) because they have no magic bytes. A supplied name wins over the sniffed type even when the two disagree, matching what a browser sends. Only the basename is used: any directory part is dropped.
 
@@ -745,10 +769,12 @@ Notes:
 
 `POST /state/save` body fields:
 
-- `name` — state file name
+- `name` — state file name; defaults to `state-<unix>`. A name is stored exactly as given: one containing `/ \ : * ? " < > |` or starting with a dot is refused with `400 invalid_state_name` by save, show, load and delete, rather than rewritten onto another state
 - `encrypt` — optional, encrypt the state file
 - `tabId` — optional tab identifier
 - `metadata` — optional additional metadata
+
+`POST /state/save` returns `name`, `path`, `cookies` (count), `origins`, `encrypted` and `replaced` — `true` when a state of that name already existed, as `.json` or `.json.enc`, and was overwritten. `previousSavedAt` carries the replaced state's save time when it was plaintext; an encrypted previous state omits it.
 
 `POST /state/load` body fields:
 
@@ -772,6 +798,29 @@ GET /tabs/{id}/state
 Returns lightweight live tab/page runtime state for a tab, including load state, dialog presence, and actionability.
 
 Use it as a cheap readiness probe before actions. Keep the detailed semantics in the API/skill references rather than here.
+
+## Emulation
+
+```text
+POST /emulation/offline
+POST /tabs/{id}/emulation/offline
+POST /emulation/headers
+POST /tabs/{id}/emulation/headers
+```
+
+Offline body fields:
+
+- `offline` — `true` makes every request the tab issues fail as disconnected (page `fetch()` rejects, a navigation does not load) and sets `navigator.onLine` to `false`; `false` restores normal traffic
+- optional `tabId`, `latency`, `downloadThroughput`, `uploadThroughput`
+
+Offline is per tab and lasts until it is turned off or the tab closes; it survives navigation. It is enforced through the same request interception as `/network/route`: while offline is on it wins over every route rule, and turning it off puts the tab's rules back in effect. The response reports `status: offline` only once the interception is in place; if it cannot be installed the request fails instead.
+
+Headers body fields:
+
+- `headers` — object of extra request headers sent on every request the tab issues; `{}` clears them
+- optional `tabId`
+
+Extra headers are per tab and last until replaced, cleared, or the tab closes; they survive navigation.
 
 ## Wait, Network, Dialog, Console, And Errors
 
@@ -809,12 +858,13 @@ Wait body fields:
   - `selector` — CSS / XPath (`xpath:` prefix or leading `//`) / text (`text:` prefix)
   - `text` — substring of `document.body.innerText`
   - `notText` — wait until substring is no longer present
-  - `url` — glob pattern matched against `window.location.href` (`**`, `*`, `?`)
+  - `url` — glob pattern matched against `window.location.href` (`**` and `*` only; a `?` starts the query, which is ignored unless the glob has one; anchored at the end of the URL)
   - `load` — one of:
     - `ready-state` → `document.readyState === 'complete'`
     - `content-loaded` → `document.readyState` in {`interactive`, `complete`}
     - `network-idle` → zero in-flight CDP requests held for `idleFor` ms (default 500, max 10000). Legacy alias `networkidle` accepted.
   - `fn` — JS expression polled until truthy (requires `security.allowEvaluate`)
+    - a fn that does not parse answers `400` with code `invalid_fn` and the SyntaxError on the first poll; a fn still throwing when the timeout expires carries that error as `lastError` on the timeout reply
   - `ms` — fixed sleep in milliseconds, max 30000 (escape hatch; prefer condition-based waits)
 - optional `tabId`
 - optional `timeout` — ms, default 10000, clamped 100–30000
@@ -831,12 +881,13 @@ Network query parameters:
 - `limit`
 - `bufferSize`
 - `broken=true` — answer with the broken-asset list (`broken`, `count`) instead of entries
-- `body=true` on detail requests
+- `body=true` on detail requests — requires `security.allowNetworkIntercept`; without it `GET /network/{requestId}` answers 403 `network_intercept_disabled`
 - `bodyMode=auto|retained-preferred|retained-only|live-only` on detail requests to choose how response bodies are resolved
 - `timeoutMs` on detail requests to bound the retained-body wait window (default 2000, max 30000)
 
 Response body behavior for network detail/export:
 
+- response bodies require `security.allowNetworkIntercept`. With it off, `GET /network` and `/network/stream` drop `responseBody` and `base64Encoded` from every entry (keeping `bodyRetained` and the sizes), and `/network/{requestId}`, `/network/export?body=true` and `/network/export/stream?body=true` answer 403 `network_intercept_disabled`
 - by default, response bodies are fetched on demand from live CDP state and may no longer be available for older requests
 - when `server.retainNetworkBodies=true`, PinchTab opportunistically retains bounded response bodies in the in-memory network buffer and returns the retained body first
 - `bodyMode=retained-preferred` waits briefly for pending retained-body capture before falling back to live CDP
@@ -860,7 +911,7 @@ Network export query parameters:
 - `format` — `har` (default) or `ndjson`. Pluggable: new formats register at startup.
 - `output=file` — save to disk instead of streaming to response
 - `path` — filename when `output=file` (auto-generated if omitted, required for `/export/stream`)
-- `body=true` — include response bodies (fetched on demand by default; retained-body mode can make this durable for bounded entries)
+- `body=true` — include response bodies (fetched on demand by default; retained-body mode can make this durable for bounded entries). Requires `security.allowNetworkIntercept`; without it `/export` and `/export/stream` answer 403 `network_intercept_disabled`
 - `redact` — `true` (default) redacts Cookie/Authorization/Set-Cookie. `false` exports raw headers.
 - all standard network filters (`filter`, `method`, `status`, `type`, `limit`)
 
@@ -872,10 +923,18 @@ fulfill `body`, `contentType` and `status`, plus optional `resourceType` and `me
 takes `pattern` in the query or body and removes every rule when it is omitted; `GET` lists the
 tab's rules.
 
+A fulfill never forges a response for a host in `security.allowedDomains` (or for a `data:`,
+`javascript:`, `file:`, `blob:`, `ftp:`, `chrome:`, `chrome-extension:` or `about:` URL): those are
+the origins the operator marked as trusted, and a forged body would run in their security context
+with their cookies and storage. A matching request goes to the real server instead, and the rule's
+`forgeryBlocked` in `GET` counts those refusals and names the policy. A fulfill whose pattern
+spells out such a host literally (e.g. `http://127.0.0.1:8765/api/*`) is refused at install with
+403 `fulfill_forgery_refused`. To mock a local dev server, leave its host out of `allowedDomains`.
+
 Dialog body fields:
 
 - `action`: `accept` or `dismiss`
-- `text`: optional prompt text
+- `text`: optional prompt text; when absent, accept submits the prompt's default value, and `""` submits an empty string
 - `tabId`: optional on `/dialog`
 
 Console and error routes use query parameters:
@@ -1051,6 +1110,8 @@ Scheduler routes are only present when `scheduler.enabled` is true.
 
 Create returns `sessionToken` — the plaintext token shown only once.
 
+Revoke closes the tabs only the revoked session used before it answers, within the session tab close budget. The reply carries `closedTabIds` (tabs it closed) and `keptTabs` (`{tabId, reason}` for tabs left open, e.g. paused for human handoff, locked by another owner, or a failed close). Tabs another session also used are never closed and appear in neither list.
+
 Agent session routes are only present in full server mode with agent sessions on — `sessions.agent.enabled` true and `sessions.agent.mode` not `off`. The family always answers, so the state is readable from the error code rather than from a bare 404: a bridge returns `sessions_unavailable_bridge_mode`, whose remedy is to run `pinchtab server`, and a full server with them switched off returns `sessions_disabled`. No config value mounts the family in bridge mode.
 
 `sessions_disabled` covers two states, and its `details.hint` says which one. A server that BOOTED with agent sessions off never mounted the family, so switching them on needs a config edit *and* a restart, and the refusal carries no `details.remedy` because that is not one command. A server that booted with them on and was switched off by a config save already mounted the family: the edit applies live, needs no restart, and is carried as the refusal's `details.remedy`.
@@ -1067,7 +1128,7 @@ These gates are not ordinary feature toggles. Enabling them is a documented, non
 
 - `/evaluate` and `/tabs/{id}/evaluate` -> `security.allowEvaluate`
 - `/macro` -> `security.allowMacro`
-- `GET /network/{requestId}`, `POST /network/clear` and the `/network/route` family (plus tab-scoped variants) -> `security.allowNetworkIntercept`
+- `GET /network/{requestId}`, `POST /network/clear`, `/network/export?body=true`, `/network/export/stream?body=true`, the `/network/route` family (plus tab-scoped variants) and response bodies in `GET /network` and `/network/stream` (stripped, not refused) -> `security.allowNetworkIntercept`
 - `/memory/snapshot`, `/memory/snapshot/{snapshotId}/summary` and `/memory/compare` -> `security.allowMemory`
 - `/download` and `/tabs/{id}/download` -> `security.allowDownload`
 - `GET/POST/DELETE /cookies` and `GET/POST/DELETE /tabs/{id}/cookies` -> `security.allowCookies`
@@ -1093,6 +1154,8 @@ Problem Details is currently used for selected precondition and capability failu
 - instance logs SSE unsupported streaming capability or deadline control
 
 Additional endpoints may be migrated over time. Clients should tolerate both error content types and branch on `Content-Type` when parsing failures.
+
+A JSON request body to the browser and tab API is capped at 1 MiB; `POST /upload` has its own cap, `security.uploadMaxRequestBytes`. A body over its cap is refused with `413`; a body that is not valid JSON is a `400`.
 
 ### Refusal guidance: `details.hint` and `details.remedy`
 
@@ -1140,3 +1203,23 @@ the object by key rather than assuming it holds only guidance.
 `pinchtab` renders both fields when a request fails, printing `remedy` into a `Remedy:` line.
 Every value in that slot meets the contract above, whether it came from the server or from
 the CLI's own client-side refusals.
+
+### Element-state refusals
+
+An element that exists but cannot take the requested action answers with one of the codes
+below as `code` (`422`, except where the row names another status), the refused element as `details.element` where it is known, and
+`retryable: true` only when waiting can change the answer. A selector that matches nothing is
+not one of these: it is the `404` `element_not_found` described with the read verbs above.
+
+| Code | Answered by | Retryable | Remedy |
+|---|---|---|---|
+| `not_editable` | `fill`, `select`, `check`, `uncheck`, `focus`, `press` on a ref | yes | The element is disabled: wait until the page enables it, then retry |
+| `not_visible` | `click`, `hover`, `dblclick`, `drag`, `scroll` to an element, `focus`, `press` on a ref, `GET /box` | yes | The element is not rendered: `pinchtab wait <selector>` until it appears, then retry |
+| `not_focusable` | `focus`, `type`, `press` on a ref | no | The element cannot take focus: target a control inside it, or give it a `tabindex` |
+| `not_a_select` | `select` | no | A custom dropdown: click the combobox, then click the option; use `fill` for a text input |
+| `not_checkable` | `check`, `uncheck`, `GET /checked` | no | Not a checkbox, radio, switch or ARIA checkable control: target one that is |
+| `not_uncheckable` | `uncheck` on a checked radio | no | A radio cannot be unchecked: `check` another option in its group |
+| `not_fillable` | `fill` | no | Holds no text: use `check`/`uncheck` for a checkbox or radio, otherwise a text-like input, textarea, select or contenteditable element |
+| `element_replaced` | `422` from `fill` when the page replaced the element's document; `409` before dispatch from `click`, `dblclick`, `fill`, `type`, `check`, `uncheck`, `select`, `press`, `drag` on a stale ref that recovery re-matched onto an element with a different accessible name, with `details.originalRef`, `originalName`, `candidateRef`, `candidateName` and `dispatched: false` | no | Take a fresh snapshot and use the ref of the element you mean |
+
+`pinchtab` exits `3` on every one of these codes.

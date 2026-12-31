@@ -60,7 +60,7 @@ func Frame(client *http.Client, base, token string, args []string, cmd *cobra.Co
 		return
 	}
 
-	result := apiclient.DoPostQuiet(client, base, token, "/frame", body)
+	result := apiclient.DoPost(client, base, token, "/frame", body, apiclient.Quiet())
 	if scoped, ok := result["scoped"].(bool); ok && !scoped {
 		fmt.Println("main")
 		return

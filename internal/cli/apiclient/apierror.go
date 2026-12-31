@@ -9,6 +9,8 @@ import (
 	"os"
 	"strings"
 
+	bridgecdpops "github.com/pinchtab/pinchtab/internal/bridge/cdpops"
+	"github.com/pinchtab/pinchtab/internal/cli/output"
 	"github.com/pinchtab/pinchtab/internal/remedy"
 )
 
@@ -19,6 +21,35 @@ func mustRequest(client *http.Client, token string, r request) (int, []byte) {
 		fatal("Request failed: %v", err)
 	}
 	return status, body
+}
+
+const (
+	codeElementNotFound   = "element_not_found"
+	codeTimeout           = "timeout"
+	codeIDPIBlocked       = "idpi_blocked"
+	codeIDPIDomainBlocked = "idpi_domain_blocked"
+)
+
+// ExitCodeFor is the one mapping from a failed reply to the process exit code.
+// ExitUsage is never returned here: it belongs to the CLI's own argument errors.
+func ExitCodeFor(status int, code string) int {
+	switch {
+	case code == codeElementNotFound || bridgecdpops.IsElementState(code):
+		return output.ExitNotFound
+	case status == http.StatusGatewayTimeout || code == codeTimeout:
+		return output.ExitTimeout
+	case code == codeIDPIBlocked || code == codeIDPIDomainBlocked:
+		return output.ExitIDPIBlocked
+	}
+	return output.ExitRuntime
+}
+
+func exitCodeForBody(status int, body []byte) int {
+	var reply struct {
+		Code string `json:"code"`
+	}
+	_ = json.Unmarshal(body, &reply)
+	return ExitCodeFor(status, reply.Code)
 }
 
 type StatusError struct {
@@ -35,7 +66,7 @@ func (e *StatusError) Error() string { return e.message }
 func exitOnAPIError(r request, status int, body []byte) {
 	if status >= 400 {
 		fmt.Fprint(os.Stderr, renderAPIError(r, status, body)+clearCachedTabOnFailure(status, body))
-		os.Exit(1)
+		os.Exit(exitCodeForBody(status, body))
 	}
 }
 
@@ -48,7 +79,17 @@ func renderAPIError(r request, statusCode int, body []byte) string {
 	if isRouteNotFound(statusCode, body) {
 		return routeNotFoundMessage(r.method, r.url)
 	}
-	return renderAPIErrorBody(statusCode, body)
+	return renderAPIErrorBody(statusCode, body) + renderCallerHint(r, body)
+}
+
+func renderCallerHint(r request, body []byte) string {
+	var errResp struct {
+		Code string `json:"code"`
+	}
+	if len(r.hints) == 0 || json.Unmarshal(body, &errResp) != nil {
+		return ""
+	}
+	return renderGuidance(r.hints[errResp.Code], remedy.None)
 }
 
 // isRouteNotFound reports whether a 404 came from the HTTP mux (no such
@@ -73,7 +114,7 @@ func routeNotFoundMessage(method, rawURL string) string {
 // ExitWithAPIError is the other terminal path. See exitOnAPIError.
 func ExitWithAPIError(statusCode int, body []byte) {
 	fmt.Fprint(os.Stderr, renderAPIErrorBody(statusCode, body)+clearCachedTabOnFailure(statusCode, body))
-	os.Exit(1)
+	os.Exit(exitCodeForBody(statusCode, body))
 }
 
 // CachedTab is what the CLI knows before it issues a request and the server does
@@ -222,9 +263,11 @@ func renderGuidance(hint string, r remedy.Remedy) string {
 	return b.String()
 }
 
+// A transport failure or an unusable instance record is a runtime fault, never a
+// usage error.
 func fatal(format string, args ...any) {
 	fmt.Fprintf(os.Stderr, format+"\n", args...)
-	os.Exit(1)
+	os.Exit(output.ExitRuntime)
 }
 
 // AnnouncedCachedTab reports the cached tab the CLI last announced. It exists for

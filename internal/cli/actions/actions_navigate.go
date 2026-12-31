@@ -1,6 +1,7 @@
 package actions
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"net/http"
@@ -32,9 +33,10 @@ func Reload(client *http.Client, base, token string, cmd *cobra.Command) {
 }
 
 // historyNav is the one body behind back, forward and reload. The server answers
-// all three from a single handler returning {"tabId","url"}, so the CLI reports
-// the landed URL the same way for each rather than keeping three copies that
-// drift — reload used to discard the response and print a bare OK.
+// all three from a single handler returning {"tabId","url","navigated"}, so the
+// CLI reports the landed URL the same way for each rather than keeping three
+// copies that drift. A move with nowhere to go still prints the URL on stdout;
+// the server's hint goes to stderr so a script reading stdout sees no change.
 func historyNav(client *http.Client, base, token, action string, cmd *cobra.Command) {
 	tabID, _ := cmd.Flags().GetString("tab")
 	path := "/" + action
@@ -49,11 +51,16 @@ func historyNav(client *http.Client, base, token, action string, cmd *cobra.Comm
 		return
 	}
 
-	result := apiclient.DoPostQuiet(client, base, token, path, nil)
+	result := apiclient.DoPost(client, base, token, path, nil, apiclient.Quiet())
 	if landed := landedURL(result); landed != "" {
 		output.Value(landed)
 	} else {
 		output.Success()
+	}
+	if navigated, ok := result["navigated"].(bool); ok && !navigated {
+		if hint, _ := result["hint"].(string); hint != "" {
+			output.Hint(hint)
+		}
 	}
 
 	printPostActionOutput(client, base, token, tabID, cmd)
@@ -97,6 +104,7 @@ func Navigate(client *http.Client, base, token string, url string, cmd *cobra.Co
 		result, usedFallback := postNavigate(client, base, token, req, true)
 		resultTabID := tabIDFromNavigateResult(result)
 		reportFallbackNewTab(cmd, usedFallback, req.tabID, resultTabID)
+		warnErrorDocument(result)
 		apiclient.SuggestNextAction("navigate", result)
 		return resultTabID
 	}
@@ -104,6 +112,7 @@ func Navigate(client *http.Client, base, token string, url string, cmd *cobra.Co
 	result, usedFallback := postNavigate(client, base, token, req, false)
 	resultTabID := tabIDFromNavigateResult(result)
 	reportFallbackNewTab(cmd, usedFallback, req.tabID, resultTabID)
+	warnErrorDocument(result)
 	stdout := navigateStdoutFor(cmd)
 	if resultTabID != "" {
 		if stdout.tabID {
@@ -125,6 +134,14 @@ func Navigate(client *http.Client, base, token string, url string, cmd *cobra.Co
 	printPostActionOutput(client, base, token, resultTabID, cmd)
 
 	return resultTabID
+}
+
+// The page loaded, so the command succeeds and stdout keeps its contract; the
+// warning is for the reader about to act on an error page.
+func warnErrorDocument(result map[string]any) {
+	if status, ok := result["status"].(float64); ok && status >= 400 {
+		fmt.Fprintf(os.Stderr, "WARNING: the page loaded with HTTP status %d; you are looking at an error page, not the content you asked for\n", int(status))
+	}
 }
 
 type navigateStdout struct {
@@ -227,19 +244,36 @@ func navigationHTTPClient(client *http.Client, timeoutSeconds float64) *http.Cli
 // postNavigate returns the decoded response and whether the tab-scoped request
 // 404'd and was retried unscoped, which is the case the caller has to report.
 func postNavigate(client *http.Client, base, token string, req navigateRequest, printResponse bool) (map[string]any, bool) {
-	statusCode, respBody, result := apiclient.DoPostQuietWithStatus(client, base, token, req.path, req.body)
+	statusCode, respBody, result := apiclient.DoPostWithStatus(client, base, token, req.path, req.body)
 	usedFallback := false
 	if statusCode == http.StatusNotFound && req.fallbackOnNotFound {
 		usedFallback = true
-		statusCode, respBody, result = apiclient.DoPostQuietWithStatus(client, base, token, "/navigate", req.body)
+		statusCode, respBody, result = apiclient.DoPostWithStatus(client, base, token, "/navigate", req.body)
 	}
 	if statusCode >= 400 {
+		if tabID := keptTabID(respBody); tabID != "" {
+			fmt.Fprintln(os.Stderr, tabID)
+		}
 		apiclient.ExitWithAPIError(statusCode, respBody)
 	}
 	if printResponse {
 		return apiclient.PrintAndDecode(respBody), usedFallback
 	}
 	return result, usedFallback
+}
+
+// keptTabID is the tab an auth_required refusal left open for set credentials.
+func keptTabID(respBody []byte) string {
+	var errResp struct {
+		Code    string `json:"code"`
+		Details struct {
+			TabID string `json:"tabId"`
+		} `json:"details"`
+	}
+	if json.Unmarshal(respBody, &errResp) != nil || errResp.Code != "auth_required" {
+		return ""
+	}
+	return errResp.Details.TabID
 }
 
 // reportFallbackNewTab says so when the fallback left the caller on a second tab.

@@ -8,7 +8,6 @@ import (
 	"net/http"
 
 	"github.com/pinchtab/pinchtab/internal/bridge"
-	"github.com/pinchtab/pinchtab/internal/httpx"
 	"github.com/pinchtab/pinchtab/internal/selector"
 	"github.com/pinchtab/semantic"
 )
@@ -23,9 +22,9 @@ func (h *Handlers) HandleCount(w http.ResponseWriter, r *http.Request) {
 	tabID := r.URL.Query().Get("tabId")
 	h.recordReadRequest(r, "inspect.count", tabID)
 
-	selector := r.URL.Query().Get("selector")
+	selector := inspectSelectorParam(r)
 	if selector == "" {
-		httpx.Error(w, 400, fmt.Errorf("selector query parameter is required"))
+		respondMissingParameter(w, missingParameter("selector").or("ref"))
 		return
 	}
 
@@ -75,7 +74,7 @@ func (h *Handlers) countElements(ctx context.Context, tabID, raw string) (int, e
 		// Snapshot length is the true cardinality of an XPath match set. Scope to
 		// the frame's document/this so it tracks the active frame like css does.
 		expr := fmt.Sprintf(
-			"(function(){var r=document.evaluate(%s,document,null,XPathResult.ORDERED_NODE_SNAPSHOT_TYPE,null);return r.snapshotLength;})()",
+			"document.evaluate(%s,document,null,XPathResult.ORDERED_NODE_SNAPSHOT_TYPE,null).snapshotLength",
 			jsString(sel.Value),
 		)
 		return h.countViaJS(ctx, tabID, expr)
@@ -192,11 +191,25 @@ func textCountExpr(value string) string {
 // countViaJS evaluates a count-producing JS expression, honoring the active
 // frame scope. It is the shared bridge path for the css/xpath/text families.
 func (h *Handlers) countViaJS(ctx context.Context, tabID, expr string) (int, error) {
-	var count int
-	if err := h.evaluateCount(ctx, tabID, expr, &count); err != nil {
+	var reply jsCountReply
+	if err := h.evaluateCount(ctx, tabID, parsedSelectorCountExpr(expr), &reply); err != nil {
 		return 0, err
 	}
-	return count, nil
+	if reply.Invalid != "" {
+		return 0, fmt.Errorf("%w: %s", bridge.ErrInvalidSelector, reply.Invalid)
+	}
+	return reply.Count, nil
+}
+
+type jsCountReply struct {
+	Count   int    `json:"count"`
+	Invalid string `json:"invalid"`
+}
+
+// The DOM throws a SyntaxError for a selector it cannot parse. It is caught in the
+// page so it arrives as a value the bridge sentinel can name, not as exception text.
+func parsedSelectorCountExpr(countExpr string) string {
+	return "(function(){try{return {count:" + countExpr + "}}catch(e){if(e.name==='SyntaxError')return {invalid:e.message};throw e}})()"
 }
 
 func (h *Handlers) evaluateCount(ctx context.Context, tabID, expr string, out any) error {

@@ -45,7 +45,7 @@ func Find(client *http.Client, base, token string, query string, cmd *cobra.Comm
 	capture := apiclient.CaptureVocab(tabID == "")
 
 	if refOnly {
-		result := apiclient.DoPostQuiet(client, base, token, path, body, capture)
+		result := apiclient.DoPost(client, base, token, path, body, capture, apiclient.Quiet())
 		if ref, ok := result["best_ref"].(string); ok && ref != "" {
 			fmt.Println(ref)
 			return
@@ -59,7 +59,7 @@ func Find(client *http.Client, base, token string, query string, cmd *cobra.Comm
 	}
 
 	// Terse: one line per match: <ref>\t<role>\t"<name>"
-	result := apiclient.DoPostQuiet(client, base, token, path, body, capture)
+	result := apiclient.DoPost(client, base, token, path, body, capture, apiclient.Quiet())
 	matches, ok := result["matches"].([]any)
 	if !ok || len(matches) == 0 {
 		// Single result format

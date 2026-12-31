@@ -11,11 +11,11 @@ import (
 	"time"
 
 	"github.com/pinchtab/pinchtab/internal/bridge"
+	"github.com/pinchtab/pinchtab/internal/bridge/observe"
+	"github.com/pinchtab/pinchtab/internal/browserops"
 	"github.com/pinchtab/pinchtab/internal/browsers"
 	"github.com/pinchtab/pinchtab/internal/config"
 	"github.com/pinchtab/pinchtab/internal/httpx"
-	selectorpkg "github.com/pinchtab/pinchtab/internal/selector"
-	"gopkg.in/yaml.v3"
 )
 
 // HandleSnapshot returns the accessibility tree of a tab.
@@ -88,15 +88,8 @@ func estimateSnapshotTokens(bytes int) int {
 // IDPI.Enabled && IDPI.WrapContent — so it is knowable here, ahead of the scan
 // that deliberately runs after truncation. It is also the larger of the two
 // framings, being a fixed advisory paragraph.
-func (h *Handlers) snapshotFramingReserve(format, title, url string, count int, scope *frameDisclosure, hint string, ignored []string, maxTokens int) int {
-	var header string
-	switch format {
-	case "text":
-		header = snapshotTextHeader(title, url, count, scope)
-	default:
-		header = snapshotCompactHeader(title, url, count, scope)
-	}
-	n := len(snapshotFraming(format, header, hint, ignored, true, maxTokens))
+func (h *Handlers) snapshotFramingReserve(format, timestamp, title, url string, count int, scope *frameDisclosure, hint string, ignored []string, maxTokens int) int {
+	n := len(snapshotFraming(format, snapshotHeader(format, timestamp, title, url, count, scope), hint, ignored, true, maxTokens))
 	if h.Config != nil && h.Config.IDPI.Enabled && h.Config.IDPI.WrapContent && h.IDPIGuard != nil {
 		n += len(h.IDPIGuard.WrapContent("", url))
 	}
@@ -105,19 +98,19 @@ func (h *Handlers) snapshotFramingReserve(format, title, url string, count int, 
 
 // snapshotFramingIsReserved reports whether the reply carries the plain-text framing
 // the reserve prices. json and yaml carry no header or advisory — only the node
-// array is budgeted — and a file export writes its own layout.
-func snapshotFramingIsReserved(format, output string) bool {
-	return output != "file" && (format == "compact" || format == "text")
+// array is budgeted.
+func snapshotFramingIsReserved(format string) bool {
+	return format == "compact" || format == "text"
 }
 
 // snapshotNodeBudget is what is left of maxTokens for nodes once the framing is paid
 // for. It holds back one token more than the framing: the truncator rounds its
 // charge down, so it can spend up to three bytes past the budget it is handed.
-func (h *Handlers) snapshotNodeBudget(format, output, title, url string, count int, scope *frameDisclosure, hint string, ignored []string, maxTokens int) int {
-	if !snapshotFramingIsReserved(format, output) {
+func (h *Handlers) snapshotNodeBudget(format, timestamp, title, url string, count int, scope *frameDisclosure, hint string, ignored []string, maxTokens int) int {
+	if !snapshotFramingIsReserved(format) {
 		return maxTokens
 	}
-	reserve := estimateSnapshotTokens(h.snapshotFramingReserve(format, title, url, count, scope, hint, ignored, maxTokens))
+	reserve := estimateSnapshotTokens(h.snapshotFramingReserve(format, timestamp, title, url, count, scope, hint, ignored, maxTokens))
 	return max(maxTokens-reserve-1, 0)
 }
 
@@ -219,7 +212,7 @@ func (h *Handlers) HandleSnapshot(w http.ResponseWriter, r *http.Request) {
 			if !ghostRoute {
 				modalNodeID, modalOpen, modalErr = bridge.TopmostModalNodeID(tCtx, frameScope)
 				if modalErr != nil {
-					respondSelectorFailure(w, modalErr)
+					h.respondSelectorFailure(w, modalErr, selector)
 					return
 				}
 			}
@@ -230,7 +223,7 @@ func (h *Handlers) HandleSnapshot(w http.ResponseWriter, r *http.Request) {
 			if !ghostRoute {
 				afterNodeID, afterOpen, recheckErr := bridge.TopmostModalNodeID(tCtx, frameScope)
 				if recheckErr != nil {
-					respondSelectorFailure(w, fmt.Errorf("recheck topmost dialog: %w", recheckErr))
+					h.respondSelectorFailure(w, fmt.Errorf("recheck topmost dialog: %w", recheckErr), selector)
 					return
 				}
 				if modalNodeID != afterNodeID || modalOpen != afterOpen {
@@ -238,7 +231,7 @@ func (h *Handlers) HandleSnapshot(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			if scopeErr != nil {
-				respondSelectorFailure(w, scopeErr)
+				h.respondSelectorFailure(w, scopeErr, selector)
 				return
 			}
 			rawNodes, scopeNodeID, stable = candidateNodes, candidateScope, true
@@ -303,6 +296,22 @@ func (h *Handlers) HandleSnapshot(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	prev := h.Bridge.GetRefCache(resolvedTabID)
+	var prevNodes []bridge.A11yNode
+	if doDiff && prev != nil {
+		prevNodes = prev.Nodes
+	}
+	var removed []bridge.A11yNode
+	if prevNodes != nil {
+		_, _, removed = bridge.DiffSnapshot(prevNodes, flat)
+	}
+	compactDiff := prevNodes != nil && format == "compact"
+	removedLine := snapshotRemovedLine(removed, -1)
+	var fileStamp string
+	if output == "file" {
+		fileStamp = time.Now().Format(time.RFC3339)
+	}
+
 	truncated := false
 	if maxTokens > 0 {
 		// The budget has to cover the reply, not just the part of it made of nodes.
@@ -316,14 +325,12 @@ func (h *Handlers) HandleSnapshot(w http.ResponseWriter, r *http.Request) {
 		// so where the two readings differ this takes the larger one. The node count
 		// in the header is the pre-truncation one for the same reason — it has at
 		// least as many digits as the count that will be printed.
-		nodeBudget := h.snapshotNodeBudget(format, output, title, url, len(flat), scopeInfo, scopedEmptyHint, controls.Ignored, maxTokens)
-		flat, truncated = bridge.TruncateToTokens(flat, nodeBudget, format)
-	}
-
-	prev := h.Bridge.GetRefCache(resolvedTabID)
-	var prevNodes []bridge.A11yNode
-	if doDiff && prev != nil {
-		prevNodes = prev.Nodes
+		nodeBudget := h.snapshotNodeBudget(format, fileStamp, title, url, len(flat), scopeInfo, scopedEmptyHint, controls.Ignored, maxTokens)
+		if compactDiff {
+			flat, truncated, removedLine = fitCompactDiff(prevNodes, flat, removed, nodeBudget)
+		} else {
+			flat, truncated = bridge.TruncateToTokens(flat, nodeBudget, format)
+		}
 	}
 
 	cache := bridge.EpochRefs(prev, flat)
@@ -339,230 +346,198 @@ func (h *Handlers) HandleSnapshot(w http.ResponseWriter, r *http.Request) {
 	if idpiResult.Blocked {
 		return
 	}
-	wrapContent := idpiResult.WrapContent
-
-	if output == "file" {
-		snapshotDir := filepath.Join(h.Config.StateDir, "snapshots")
-		if err := os.MkdirAll(snapshotDir, 0750); err != nil {
-			httpx.Error(w, 500, fmt.Errorf("create snapshot dir: %w", err))
-			return
-		}
-
-		timestamp := exportTimestamp()
-		var ext string
-		var content []byte
-
-		switch format {
-		case "text":
-			ext = ".txt"
-			textContent := fmt.Sprintf("%s\n# %s\n\n%s",
-				snapshotTextHeader(title, url, len(flat), scopeInfo), time.Now().Format(time.RFC3339),
-				bridge.FormatSnapshotText(flat))
-			content = []byte(textContent)
-		case "yaml":
-			ext = ".yaml"
-			data := scopeInfo.attach(map[string]any{
-				"url":       url,
-				"title":     title,
-				"timestamp": time.Now().Format(time.RFC3339),
-				"nodes":     flat,
-				"count":     len(flat),
-			})
-			if doDiff && prevNodes != nil {
-				added, changed, removed := bridge.DiffSnapshot(prevNodes, flat)
-				data["diff"] = true
-				data["added"] = added
-				data["changed"] = changed
-				data["removed"] = removed
-				data["counts"] = map[string]int{
-					"added":   len(added),
-					"changed": len(changed),
-					"removed": len(removed),
-					"total":   len(flat),
-				}
-			}
-			var err error
-			content, err = yaml.Marshal(data)
-			if err != nil {
-				httpx.Error(w, 500, fmt.Errorf("marshal yaml: %w", err))
-				return
-			}
-		default:
-			ext = ".json"
-			data := scopeInfo.attach(map[string]any{
-				"url":       url,
-				"title":     title,
-				"timestamp": time.Now().Format(time.RFC3339),
-				"nodes":     flat,
-				"count":     len(flat),
-			})
-			if doDiff && prevNodes != nil {
-				added, changed, removed := bridge.DiffSnapshot(prevNodes, flat)
-				data["diff"] = true
-				data["added"] = added
-				data["changed"] = changed
-				data["removed"] = removed
-				data["counts"] = map[string]int{
-					"added":   len(added),
-					"changed": len(changed),
-					"removed": len(removed),
-					"total":   len(flat),
-				}
-			}
-			var err error
-			content, err = json.MarshalIndent(data, "", "  ")
-			if err != nil {
-				httpx.Error(w, 500, fmt.Errorf("marshal snapshot: %w", err))
-				return
-			}
-		}
-
-		var filePath string
-		if outputPath != "" {
-			safe, err := httpx.SafeCreatePath(h.Config.StateDir, outputPath)
-			if err != nil {
-				httpx.Error(w, 400, fmt.Errorf("invalid path: %w", err))
-				return
-			}
-			absBase, _ := filepath.Abs(h.Config.StateDir)
-			absPath, err := filepath.Abs(safe)
-			if err != nil || !strings.HasPrefix(absPath, absBase+string(filepath.Separator)) {
-				httpx.Error(w, 400, fmt.Errorf("invalid output path"))
-				return
-			}
-			filePath = absPath
-			if err := os.MkdirAll(filepath.Dir(filePath), 0750); err != nil {
-				httpx.Error(w, 500, fmt.Errorf("create output dir: %w", err))
-				return
-			}
-			// A caller-named path keeps overwriting: this fix is about generated
-			// default names, and a caller who names a file is entitled to replace it.
-			if err := os.WriteFile(filePath, content, 0600); err != nil {
-				httpx.Error(w, 500, fmt.Errorf("write snapshot: %w", err))
-				return
-			}
-		} else {
-			var err error
-			filePath, err = writeUniqueFile(snapshotDir, "snapshot-"+timestamp, ext, content)
-			if err != nil {
-				httpx.Error(w, 500, fmt.Errorf("write snapshot: %w", err))
-				return
-			}
-		}
-
-		httpx.JSON(w, 200, attachIgnoredParams(map[string]any{
-			"path":      filePath,
-			"size":      len(content),
-			"format":    format,
-			"timestamp": timestamp,
-		}, controls.Ignored))
-		return
+	render := snapshotRender{
+		title:           title,
+		url:             url,
+		scope:           scopeInfo,
+		route:           snapChromeRoute,
+		nodes:           flat,
+		prev:            prevNodes,
+		removed:         removed,
+		removedLine:     removedLine,
+		hint:            scopedEmptyHint,
+		ignored:         controls.Ignored,
+		truncated:       truncated,
+		maxTokens:       maxTokens,
+		vocabularyToken: cache.DomEpoch,
+		idpi:            idpiResult,
+		timestamp:       fileStamp,
+	}
+	if h.IDPIGuard != nil {
+		render.wrap = h.IDPIGuard.WrapContent
 	}
 
-	if doDiff && prevNodes != nil {
-		added, changed, removed := bridge.DiffSnapshot(prevNodes, flat)
-
-		// Compact diff format: show all nodes with [+]/[~] markers
-		if format == "compact" {
-			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-			w.WriteHeader(200)
-			diffHeader := fmt.Sprintf("%s | +%d ~%d -%d",
-				snapshotCompactHeader(title, url, len(flat), scopeInfo), len(added), len(changed), len(removed))
-			_, _ = w.Write([]byte(snapshotFraming(format, diffHeader, "", controls.Ignored, truncated, maxTokens)))
-			content := bridge.FormatSnapshotCompactDiff(flat, added, changed, removed)
-			if wrapContent {
-				content = h.IDPIGuard.WrapContent(content, url)
-			}
-			_, _ = w.Write([]byte(content))
-			return
-		}
-
-		httpx.JSON(w, 200, attachIgnoredParams(scopeInfo.attach(map[string]any{
-			"url":     url,
-			"title":   title,
-			"route":   snapChromeRoute,
-			"diff":    true,
-			"added":   added,
-			"changed": changed,
-			"removed": removed,
-			"counts": map[string]int{
-				"added":   len(added),
-				"changed": len(changed),
-				"removed": len(removed),
-				"total":   len(flat),
-			},
-		}), controls.Ignored))
-		return
-	}
-
-	switch format {
-	case "compact":
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.WriteHeader(200)
-		_, _ = w.Write([]byte(snapshotFraming(format,
-			snapshotCompactHeader(title, url, len(flat), scopeInfo),
-			scopedEmptyHint, controls.Ignored, truncated, maxTokens)))
-		content := bridge.FormatSnapshotCompact(flat)
-		if wrapContent {
-			content = h.IDPIGuard.WrapContent(content, url)
-		}
-		_, _ = w.Write([]byte(content))
-	case "text":
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.WriteHeader(200)
-		_, _ = w.Write([]byte(snapshotFraming(format,
-			snapshotTextHeader(title, url, len(flat), scopeInfo),
-			scopedEmptyHint, controls.Ignored, truncated, maxTokens)))
-		content := bridge.FormatSnapshotText(flat)
-		if wrapContent {
-			content = h.IDPIGuard.WrapContent(content, url)
-		}
-		_, _ = w.Write([]byte(content))
-	case "yaml":
-		data := scopeInfo.attach(map[string]any{
-			"url":   url,
-			"title": title,
-			"nodes": flat,
-			"count": len(flat),
-		})
-		if scopedEmptyHint != "" {
-			data["hint"] = scopedEmptyHint
-		}
-		attachIgnoredParams(data, controls.Ignored)
-		yamlContent, err := yaml.Marshal(data)
+	if output != "file" {
+		content, contentType, _, err := renderSnapshot(format, render)
 		if err != nil {
-			httpx.Error(w, 500, fmt.Errorf("marshal yaml: %w", err))
+			httpx.Error(w, 500, err)
 			return
 		}
-		w.Header().Set("Content-Type", "text/yaml; charset=utf-8")
+		w.Header().Set("Content-Type", contentType)
 		w.WriteHeader(200)
-		_, _ = w.Write(yamlContent)
-	default:
-		resp := scopeInfo.attach(map[string]any{
-			"url":             url,
-			"title":           title,
-			"route":           snapChromeRoute,
-			"nodes":           flat,
-			"count":           len(flat),
-			"vocabularyToken": cache.DomEpoch,
-		})
-		if truncated {
-			resp["truncated"] = true
-			resp["maxTokens"] = maxTokens
-		}
-		if scopedEmptyHint != "" {
-			resp["hint"] = scopedEmptyHint
-		}
-		attachIgnoredParams(resp, controls.Ignored)
-		if idpiResult.Threat {
-			resp["idpiWarning"] = idpiResult.Reason
-		}
-		if wrapContent {
-			resp["untrustedContent"] = true
-			resp["idpiNotice"] = idpiNoticeText
-		}
-		httpx.JSON(w, 200, resp)
+		_, _ = w.Write(content)
+		return
 	}
+
+	snapshotDir := filepath.Join(h.Config.StateDir, "snapshots")
+	if err := os.MkdirAll(snapshotDir, 0750); err != nil {
+		httpx.Error(w, 500, fmt.Errorf("create snapshot dir: %w", err))
+		return
+	}
+	timestamp := exportTimestamp()
+	content, _, ext, err := renderSnapshot(format, render)
+	if err != nil {
+		httpx.Error(w, 500, err)
+		return
+	}
+
+	var filePath string
+	if outputPath != "" {
+		safe, err := httpx.SafeCreatePath(h.Config.StateDir, outputPath)
+		if err != nil {
+			httpx.Error(w, 400, fmt.Errorf("invalid path: %w", err))
+			return
+		}
+		absBase, _ := filepath.Abs(h.Config.StateDir)
+		absPath, err := filepath.Abs(safe)
+		if err != nil || !strings.HasPrefix(absPath, absBase+string(filepath.Separator)) {
+			httpx.Error(w, 400, fmt.Errorf("invalid output path"))
+			return
+		}
+		filePath = absPath
+		if err := os.MkdirAll(filepath.Dir(filePath), 0750); err != nil {
+			httpx.Error(w, 500, fmt.Errorf("create output dir: %w", err))
+			return
+		}
+		// A caller-named path keeps overwriting: this fix is about generated
+		// default names, and a caller who names a file is entitled to replace it.
+		if err := os.WriteFile(filePath, content, 0600); err != nil {
+			httpx.Error(w, 500, fmt.Errorf("write snapshot: %w", err))
+			return
+		}
+	} else {
+		filePath, err = writeUniqueFile(snapshotDir, "snapshot-"+timestamp, ext, content)
+		if err != nil {
+			httpx.Error(w, 500, fmt.Errorf("write snapshot: %w", err))
+			return
+		}
+	}
+
+	httpx.JSON(w, 200, attachIgnoredParams(map[string]any{
+		"path":      filePath,
+		"size":      len(content),
+		"format":    format,
+		"timestamp": timestamp,
+	}, controls.Ignored))
+}
+
+type snapshotRender struct {
+	title, url      string
+	scope           *frameDisclosure
+	route           *browserops.RouteMetadata
+	nodes           []bridge.A11yNode
+	prev            []bridge.A11yNode
+	removed         []bridge.A11yNode
+	removedLine     string
+	hint            string
+	ignored         []string
+	truncated       bool
+	maxTokens       int
+	vocabularyToken string
+	idpi            snapshotIDPIResult
+	wrap            func(content, url string) string
+	timestamp       string
+}
+
+func (in snapshotRender) diff() bool { return in.prev != nil }
+
+func (in snapshotRender) wrapped(content string) string {
+	if in.idpi.WrapContent && in.wrap != nil {
+		return in.wrap(content, in.url)
+	}
+	return content
+}
+
+func renderSnapshot(format string, in snapshotRender) (content []byte, contentType, ext string, err error) {
+	switch {
+	case format == "compact":
+		return []byte(renderSnapshotCompact(in)), "text/plain; charset=utf-8", ".txt", nil
+	case format == "text" && !in.diff():
+		return []byte(renderSnapshotText(in)), "text/plain; charset=utf-8", ".txt", nil
+	case format == "yaml":
+		content, err = observe.MarshalYAML(snapshotData(in))
+		if err != nil {
+			return nil, "", "", fmt.Errorf("marshal yaml: %w", err)
+		}
+		return content, "text/yaml; charset=utf-8", ".yaml", nil
+	default:
+		content, err = json.Marshal(snapshotData(in))
+		if err != nil {
+			return nil, "", "", fmt.Errorf("marshal snapshot: %w", err)
+		}
+		return append(content, '\n'), "application/json", ".json", nil
+	}
+}
+
+func renderSnapshotCompact(in snapshotRender) string {
+	header := snapshotHeader("compact", in.timestamp, in.title, in.url, len(in.nodes), in.scope)
+	if !in.diff() {
+		return snapshotFraming("compact", header, in.hint, in.ignored, in.truncated, in.maxTokens) +
+			in.wrapped(bridge.FormatSnapshotCompact(in.nodes))
+	}
+	added, changed, _ := bridge.DiffSnapshot(in.prev, in.nodes)
+	header += compactDiffCounts(len(added), len(changed), len(in.removed))
+	return snapshotFraming("compact", header, "", in.ignored, in.truncated, in.maxTokens) +
+		in.wrapped(bridge.FormatSnapshotCompactDiff(in.nodes, added, changed)+in.removedLine)
+}
+
+func renderSnapshotText(in snapshotRender) string {
+	header := snapshotHeader("text", in.timestamp, in.title, in.url, len(in.nodes), in.scope)
+	return snapshotFraming("text", header, in.hint, in.ignored, in.truncated, in.maxTokens) +
+		in.wrapped(bridge.FormatSnapshotText(in.nodes))
+}
+
+func snapshotData(in snapshotRender) map[string]any {
+	data := in.scope.attach(map[string]any{
+		"url":             in.url,
+		"title":           in.title,
+		"route":           in.route,
+		"vocabularyToken": in.vocabularyToken,
+	})
+	if in.timestamp != "" {
+		data["timestamp"] = in.timestamp
+	}
+	if in.diff() {
+		added, changed, _ := bridge.DiffSnapshot(in.prev, in.nodes)
+		data["diff"] = true
+		data["added"] = added
+		data["changed"] = changed
+		data["removed"] = in.removed
+		data["counts"] = map[string]int{
+			"added":   len(added),
+			"changed": len(changed),
+			"removed": len(in.removed),
+			"total":   len(in.nodes),
+		}
+	} else {
+		data["nodes"] = in.nodes
+		data["count"] = len(in.nodes)
+		if in.hint != "" {
+			data["hint"] = in.hint
+		}
+	}
+	if in.truncated {
+		data["truncated"] = true
+		data["maxTokens"] = in.maxTokens
+	}
+	if in.idpi.Threat {
+		data["idpiWarning"] = in.idpi.Reason
+	}
+	if in.idpi.WrapContent {
+		data["untrustedContent"] = true
+		data["idpiNotice"] = idpiNoticeText
+	}
+	return attachIgnoredParams(data, in.ignored)
 }
 
 // snapshotCompactHeader and snapshotTextHeader are the one place each header shape is built,
@@ -576,6 +551,67 @@ func snapshotCompactHeader(title, url string, count int, scope *frameDisclosure)
 		parts = append(parts, marker)
 	}
 	return strings.Join(append(parts, fmt.Sprintf("%d nodes", count)), " | ")
+}
+
+func compactDiffCounts(added, changed, removed int) string {
+	return fmt.Sprintf(" | +%d ~%d -%d", added, changed, removed)
+}
+
+// snapshotRemovedLine lists removed refs within maxBytes, ending in an "…and N more"
+// tail once the next ref would not fit; a negative maxBytes lists them all.
+func snapshotRemovedLine(removed []bridge.A11yNode, maxBytes int) string {
+	if len(removed) == 0 {
+		return ""
+	}
+	moreTail := func(n int) string { return fmt.Sprintf(" …and %d more", n) }
+	var b strings.Builder
+	b.WriteString("# removed:")
+	for i, n := range removed {
+		need := b.Len() + len(" ") + len(n.Ref) + len("\n")
+		if rest := len(removed) - i - 1; rest > 0 {
+			need += len(moreTail(rest))
+		}
+		if maxBytes >= 0 && need > maxBytes {
+			b.WriteString(moreTail(len(removed) - i))
+			break
+		}
+		b.WriteByte(' ')
+		b.WriteString(n.Ref)
+	}
+	b.WriteByte('\n')
+	return b.String()
+}
+
+// fitCompactDiff fits a compact diff reply to nodeBudget. The removed line may take
+// half of it, the header counts are priced at their untruncated values, and every
+// kept node carrying a [+] or [~] marker is charged a token for it. The marker
+// charge depends on which nodes survive, so the fit repeats until the kept set
+// carries no more markers than were paid for.
+func fitCompactDiff(prev, nodes, removed []bridge.A11yNode, nodeBudget int) ([]bridge.A11yNode, bool, string) {
+	added, changed, _ := bridge.DiffSnapshot(prev, nodes)
+	removedLine := snapshotRemovedLine(removed, nodeBudget/2*4)
+	budget := nodeBudget - estimateSnapshotTokens(len(compactDiffCounts(len(added), len(changed), len(removed)))+len(removedLine))
+	markersPaid := 0
+	for {
+		kept, truncated := bridge.TruncateToTokens(nodes, max(budget-markersPaid, 0), "compact")
+		keptAdded, keptChanged, _ := bridge.DiffSnapshot(prev, kept)
+		if markers := len(keptAdded) + len(keptChanged); markers > markersPaid {
+			markersPaid = markers
+			continue
+		}
+		return kept, truncated, removedLine
+	}
+}
+
+func snapshotHeader(format, timestamp, title, url string, count int, scope *frameDisclosure) string {
+	if format != "text" {
+		return snapshotCompactHeader(title, url, count, scope)
+	}
+	header := snapshotTextHeader(title, url, count, scope)
+	if timestamp != "" {
+		header += "\n# " + timestamp
+	}
+	return header
 }
 
 func snapshotTextHeader(title, url string, count int, scope *frameDisclosure) string {
@@ -611,11 +647,7 @@ func (h *Handlers) scopedSnapshotNodes(
 	if rawSelector == "" {
 		return rawNodes, scopeNodeID, nil
 	}
-	if modalOpen {
-		scopeNodeID, err = bridge.ResolveUnifiedSelectorWithinNode(ctx, selectorpkg.Parse(rawSelector), h.Bridge.GetRefCache(tabID), modalNodeID)
-	} else {
-		scopeNodeID, err = h.resolveSelectorNodeID(ctx, tabID, rawSelector)
-	}
+	scopeNodeID, err = h.resolveSelectorNodeIDWithinNode(ctx, tabID, rawSelector, scopeNodeID)
 	if err != nil {
 		return nil, 0, frameScopedSelectorError("selector", err)
 	}

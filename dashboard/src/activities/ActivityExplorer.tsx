@@ -259,6 +259,9 @@ export default function ActivityExplorer({
             onFilterChange={updateFilter}
             onProfileChange={handleProfileChange}
             onInstanceChange={handleInstanceChange}
+            onAllRecordersChange={(allRecorders) =>
+              setFilters((current) => ({ ...current, allRecorders }))
+            }
           />
         </SidebarPanel>
       )}
@@ -312,6 +315,7 @@ export default function ActivityExplorer({
         summary={summary}
         embedded={embedded}
         showTab={!embedded}
+        showRecorder={effectiveFilters.allRecorders}
         onFilterChange={updateFilter}
       />
     </div>

@@ -23,8 +23,8 @@ type countFrameBridge struct {
 func (b *countFrameBridge) EvaluateInFrame(ctx context.Context, frameID string, expression string, result any, opts bridge.EvalOpts) error {
 	b.lastFrameID = frameID
 	b.lastExpression = expression
-	if ptr, ok := result.(*int); ok {
-		*ptr = 7
+	if reply, ok := result.(*jsCountReply); ok {
+		reply.Count = 7
 	}
 	return nil
 }
@@ -58,8 +58,8 @@ func TestHandleCount_ValidCount(t *testing.T) {
 		if !strings.Contains(expression, "document.querySelectorAll") {
 			t.Fatalf("expected querySelectorAll expression, got %s", expression)
 		}
-		if ptr, ok := out.(*int); ok {
-			*ptr = 5
+		if reply, ok := out.(*jsCountReply); ok {
+			reply.Count = 5
 		}
 		return nil
 	}
@@ -92,8 +92,8 @@ func TestHandleCount_ExplicitCSSPrefixUsesCSSValue(t *testing.T) {
 		if !strings.Contains(expression, "button.submit") {
 			t.Fatalf("expected CSS selector in expression, got %s", expression)
 		}
-		if ptr, ok := out.(*int); ok {
-			*ptr = 3
+		if reply, ok := out.(*jsCountReply); ok {
+			reply.Count = 3
 		}
 		return nil
 	}
@@ -140,8 +140,8 @@ type captureExprBridge struct {
 func (b *captureExprBridge) EvaluateInFrame(ctx context.Context, frameID string, expression string, result any, opts bridge.EvalOpts) error {
 	b.lastFrameID = frameID
 	b.lastExpression = expression
-	if ptr, ok := result.(*int); ok {
-		*ptr = b.returnCount
+	if reply, ok := result.(*jsCountReply); ok {
+		reply.Count = b.returnCount
 	}
 	return nil
 }
@@ -152,8 +152,8 @@ func newCountHarness(t *testing.T, returnCount int) (*Handlers, *string) {
 	var lastExpr string
 	h.evalRuntime = func(ctx context.Context, expression string, out any, opts bridge.EvalOpts) error {
 		lastExpr = expression
-		if ptr, ok := out.(*int); ok {
-			*ptr = returnCount
+		if reply, ok := out.(*jsCountReply); ok {
+			reply.Count = returnCount
 		}
 		return nil
 	}

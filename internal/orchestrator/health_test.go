@@ -63,6 +63,9 @@ func TestMonitor_SetsLastFailureReasonOnProcessExit(t *testing.T) {
 	if !strings.Contains(inst.Error, "process exited before health check") {
 		t.Errorf("expected process-exit error message, got %q", inst.Error)
 	}
+	if view := o.instanceViewLocked(inst); view.Error != inst.Error {
+		t.Errorf("/instances error = %q, want %q", view.Error, inst.Error)
+	}
 }
 
 type roundTripFunc func(*http.Request) (*http.Response, error)

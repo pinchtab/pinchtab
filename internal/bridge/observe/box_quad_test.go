@@ -139,8 +139,8 @@ func TestCaptureBoundsAgreeWithBoxAndClientRect(t *testing.T) {
 
 			assertSameBox(t, "capture boundingBox (AnnotateBounds)", annotatedBox(t, fixture.ctx, nodeID), clientRect)
 
-			borderBox, ok := ElementBorderBox(fixture.ctx, nodeID)
-			if !ok {
+			borderBox, err := ElementBorderBox(fixture.ctx, nodeID)
+			if err != nil {
 				t.Fatal("ElementBorderBox reported no box")
 			}
 			assertSameBox(t, "/box (ElementBorderBox)", borderBox, clientRect)
@@ -156,8 +156,8 @@ func TestBoxQuadFixtureDistinguishesContentFromBorder(t *testing.T) {
 	fixture := newScrollFixtureFrom(t, boxQuadFixtureHTML, 0, 0)
 
 	thick := buttonNodeID(t, fixture.ctx, "thick")
-	border, ok := ElementBorderBox(fixture.ctx, thick)
-	if !ok {
+	border, err := ElementBorderBox(fixture.ctx, thick)
+	if err != nil {
 		t.Fatal("ElementBorderBox reported no box for the bordered element")
 	}
 	content := contentBoxAABB(t, fixture.ctx, thick)
@@ -173,8 +173,8 @@ func TestBoxQuadFixtureDistinguishesContentFromBorder(t *testing.T) {
 	}
 
 	plain := buttonNodeID(t, fixture.ctx, "target")
-	plainBorder, ok := ElementBorderBox(fixture.ctx, plain)
-	if !ok {
+	plainBorder, err := ElementBorderBox(fixture.ctx, plain)
+	if err != nil {
 		t.Fatal("ElementBorderBox reported no box for the unstyled element")
 	}
 	assertSameBox(t, "unstyled control content quad", contentBoxAABB(t, fixture.ctx, plain), plainBorder)

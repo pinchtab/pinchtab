@@ -6,7 +6,7 @@ GROUP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${GROUP_DIR}/../../helpers/cli.sh"
 
 # ─────────────────────────────────────────────────────────────────
-start_test "pinchtab nav on a dialog-blocked tab exits 1 immediately with the dialog hint"
+start_test "pinchtab nav on a dialog-blocked tab exits 2 immediately with the dialog hint"
 
 pt_ok nav "${FIXTURES_URL}/buttons.html"
 
@@ -18,7 +18,7 @@ pt nav "${FIXTURES_URL}/form.html"
 T1=$(get_time_ms)
 ELAPSED=$((T1 - T0))
 
-assert_exit_code 1 "nav on a blocked tab exits 1"
+assert_exit_code 2 "nav on a blocked tab exits 2"
 if [ "$ELAPSED" -lt 5000 ]; then
   pass_assert "nav refused in ${ELAPSED}ms"
 else

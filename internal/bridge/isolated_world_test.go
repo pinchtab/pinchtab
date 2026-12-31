@@ -38,20 +38,8 @@ const hijackFixtureHTML = `<body>
 
 func newHijackFixture(t *testing.T) context.Context {
 	t.Helper()
-	alloc, cancelAlloc := chromedp.NewExecAllocator(context.Background(), append(
-		chromedp.DefaultExecAllocatorOptions[:],
-		chromedp.ExecPath(testbrowser.Path(t)),
-		chromedp.UserDataDir(testbrowser.ProfileDir(t)),
-		chromedp.Flag("headless", true),
-		chromedp.Flag("no-sandbox", true),
-	)...)
-	ctx, cancelBrowser := chromedp.NewContext(alloc)
-	ctx, cancelTimeout := context.WithTimeout(ctx, 30*time.Second)
-	t.Cleanup(func() {
-		cancelTimeout()
-		cancelBrowser()
-		cancelAlloc()
-	})
+	ctx, cancelTimeout := context.WithTimeout(testbrowser.Context(t), 30*time.Second)
+	t.Cleanup(cancelTimeout)
 
 	dataURL := "data:text/html;base64," + base64.StdEncoding.EncodeToString([]byte(hijackFixtureHTML))
 	if err := chromedp.Run(ctx,
@@ -186,7 +174,6 @@ var mainWorldResolvers = map[string]string{
 	"internal/bridge/semantic_metadata.go":  "metadata enrichment reads an already-chosen node",
 	"internal/bridge/tab_auto_switch.go":    "tab switching acts on an already-chosen target",
 	"internal/bridge/cdpops/element_ops.go": "element ops act on an already-chosen node",
-	"internal/bridge/cdpops/frame_dom.go":   "callFunctionOn helper for an already-chosen node",
 	"internal/bridge/cdpops/pointer.go":     "pointer actions act on an already-chosen node",
 }
 

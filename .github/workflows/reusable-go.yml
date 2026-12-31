@@ -17,21 +17,10 @@ permissions:
 
 jobs:
   windows-test:
-    name: Test (windows)
     if: inputs.windows_tests
-    runs-on: windows-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.ref }}
-
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-
-      - name: Test
-        run: go test -count=1 ./...
+    uses: ./.github/workflows/reusable-windows.yml
+    with:
+      ref: ${{ inputs.ref }}
 
   build:
     name: Build & Vet
@@ -131,7 +120,7 @@ jobs:
           ./scripts/build-dashboard.sh
 
       - name: golangci-lint
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: v2.10.1
 
@@ -157,7 +146,7 @@ jobs:
           go-version-file: go.mod
 
       - name: Install gosec
-        run: go install github.com/securego/gosec/v2/cmd/gosec@latest
+        run: go install github.com/securego/gosec/v2/cmd/gosec@v2.31.0
 
       - name: Run gosec
         env:

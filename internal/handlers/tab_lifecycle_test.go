@@ -2,10 +2,12 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/pinchtab/pinchtab/internal/bridge"
@@ -25,6 +27,7 @@ func TestCloseTabClassifiesBridgeErrors(t *testing.T) {
 		{name: "missing tab is 404", err: &bridge.TabNotFoundError{TabID: "DEADBEEF00000000"}, want: http.StatusNotFound},
 		{name: "last tab precondition is 409", err: bridge.ErrCannotCloseLastTab, want: http.StatusConflict},
 		{name: "internal failure stays 500", err: fmt.Errorf("tab manager not initialized"), want: http.StatusInternalServerError},
+		{name: "close that left the tab open is 500", err: fmt.Errorf("close tab DEADBEEF00000000: %w", context.DeadlineExceeded), want: http.StatusInternalServerError},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := New(&mockBridge{closeTabErr: tc.err}, &config.RuntimeConfig{}, nil, nil, nil)
@@ -63,5 +66,18 @@ func TestCloseTabSucceeds(t *testing.T) {
 func TestErrCannotCloseLastTabIsMatchable(t *testing.T) {
 	if !errors.Is(fmt.Errorf("wrap: %w", bridge.ErrCannotCloseLastTab), bridge.ErrCannotCloseLastTab) {
 		t.Fatal("ErrCannotCloseLastTab is not matchable through errors.Is")
+	}
+}
+
+func TestCloseLastTabNamesTheHiddenBlankTab(t *testing.T) {
+	h := New(&mockBridge{closeTabErr: bridge.ErrCannotCloseLastTab}, &config.RuntimeConfig{}, nil, nil, nil)
+	mux := http.NewServeMux()
+	h.RegisterRoutes(mux, nil)
+
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/tabs/DEADBEEF00000000/close", nil))
+
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "cannot_close_last_tab") || !strings.Contains(w.Body.String(), "about:blank") {
+		t.Fatalf("got %d %s, want 409 cannot_close_last_tab naming a hidden about:blank tab", w.Code, w.Body.String())
 	}
 }

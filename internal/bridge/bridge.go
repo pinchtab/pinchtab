@@ -69,6 +69,8 @@ type Bridge struct {
 
 	stealthLaunchMode stealth.LaunchMode
 
+	saves stateSaver
+
 	captureFunc func(ctx context.Context, format string, quality int) ([]byte, error)
 }
 
@@ -224,7 +226,7 @@ func (b *Bridge) reinitWiring(browserCtx context.Context, opts reinitWiringOpts)
 // path-specific setup (e.g. New's StartBrowserGuards) afterward.
 func (b *Bridge) wireTabManager(browserCtx context.Context) {
 	b.TabManager = NewTabManager(browserCtx, b.Config, b.IdMgr, b.LogStore, b.tabSetup)
-	b.SetOnAfterClose(func() { go b.SaveState() })
+	b.SetOnAfterClose(b.saveStateAsync)
 	b.SetDialogManager(b.Dialogs)
 	b.SetNetworkMonitor(b.netMonitor)
 	b.SetRouteManager(b.routeMgr)
@@ -264,7 +266,7 @@ func (b *Bridge) CreateTab(url string) (string, context.Context, context.CancelF
 	}
 	tabID, ctx, cancel, err := tm.CreateTab(url)
 	if err == nil {
-		go b.SaveState()
+		b.saveStateAsync()
 	}
 	return tabID, ctx, cancel, err
 }
@@ -276,7 +278,7 @@ func (b *Bridge) CreateTabInBrowserContext(url, browserContextID string) (string
 	}
 	tabID, ctx, cancel, err := tm.CreateTabInBrowserContext(url, browserContextID)
 	if err == nil {
-		go b.SaveState()
+		b.saveStateAsync()
 	}
 	return tabID, ctx, cancel, err
 }
@@ -320,7 +322,6 @@ func (b *Bridge) CloseTab(tabID string) error {
 	if err != nil {
 		return err
 	}
-	// SaveState is triggered via TabManager.onAfterClose, set during construction.
 	return tm.CloseTab(tabID)
 }
 
@@ -421,7 +422,8 @@ func (b *Bridge) Navigate(ctx context.Context, url string, params NavigateParams
 		}
 		return &NavigateResult{URL: url}, nil
 	}
-	if err := NavigatePageWithRedirectLimit(ctx, url, params.MaxRedirects); err != nil {
+	status, err := NavigatePageWithRedirectLimit(ctx, url, params.MaxRedirects)
+	if err != nil {
 		return nil, err
 	}
 
@@ -433,8 +435,9 @@ func (b *Bridge) Navigate(ctx context.Context, url string, params NavigateParams
 	title, _ := WaitForTitle(ctx, 2*time.Second)
 
 	return &NavigateResult{
-		URL:   finalURL,
-		Title: title,
+		URL:    finalURL,
+		Title:  title,
+		Status: status,
 	}, nil
 }
 

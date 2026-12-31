@@ -65,8 +65,6 @@ COPY --chmod=0755 docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 USER pinchtab
 WORKDIR /data
 
-# HOME and XDG_CONFIG_HOME point into the persistent volume so config
-# and Chrome profiles survive container restarts.
 ENV HOME=/data \
     XDG_CONFIG_HOME=/data/.config
 

@@ -64,7 +64,7 @@ func TestJSChallenge_CanHandle(t *testing.T) {
 		title: "Browser Integrity Check",
 		url:   "https://example.com/challenge",
 		htmlSeq: []string{
-			`<script>window._cf_chl_opt = {}</script>`,
+			`<script>if(navigator.webdriver){location.href='/blocked'}</script>`,
 		},
 	}
 	ok, err := s.CanHandle(context.Background(), page)
@@ -82,7 +82,7 @@ func TestJSChallenge_SolveResolves(t *testing.T) {
 		title: "Browser Integrity Check",
 		url:   "https://example.com/challenge",
 		htmlSeq: []string{
-			`<script>window._cf_chl_opt = {}</script>`,
+			`<script>if(navigator.webdriver){location.href='/blocked'}</script>`,
 			`<html><body>still loading</body></html>`,
 			`<html><body>ok</body></html>`,
 		},
@@ -107,7 +107,7 @@ func TestJSChallenge_SolveWaitError(t *testing.T) {
 		title: "Browser Integrity Check",
 		url:   "https://example.com/challenge",
 		htmlSeq: []string{
-			`<script>window._cf_chl_opt = {}</script>`,
+			`<script>if(navigator.webdriver){location.href='/blocked'}</script>`,
 		},
 	}
 	executor := &jsMockExecutor{waitErr: errors.New("wait fail")}
@@ -127,9 +127,9 @@ func TestJSChallenge_SolveContextCancel(t *testing.T) {
 		title: "Browser Integrity Check",
 		url:   "https://example.com/challenge",
 		htmlSeq: []string{
-			`<script>window._cf_chl_opt = {}</script>`,
-			`<script>window._cf_chl_opt = {}</script>`,
-			`<script>window._cf_chl_opt = {}</script>`,
+			`<script>if(navigator.webdriver){location.href='/blocked'}</script>`,
+			`<script>if(navigator.webdriver){location.href='/blocked'}</script>`,
+			`<script>if(navigator.webdriver){location.href='/blocked'}</script>`,
 		},
 	}
 	executor := &jsMockExecutor{}
@@ -150,7 +150,7 @@ func TestJSChallenge_UsesSharedDetection(t *testing.T) {
 	intent := autosolver.DetectChallengeIntent(
 		"Browser Integrity Check",
 		"https://example.com/challenge",
-		`<script>window._cf_chl_opt = {}</script>`,
+		`<script>if(navigator.webdriver){location.href='/blocked'}</script>`,
 	)
 	if intent == nil {
 		t.Fatal("expected shared detection intent")

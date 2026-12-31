@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 
@@ -86,7 +87,11 @@ func handleRecordStop(c *Client) func(context.Context, mcp.CallToolRequest) (*mc
 			return mcp.NewToolResultError(msg), nil
 		}
 
-		body, code, err := c.Post(ctx, "/record/stop", map[string]any{})
+		stopBody := map[string]any{}
+		if tabID := optString(r, "tabId"); tabID != "" {
+			stopBody["tabId"] = tabID
+		}
+		body, code, err := c.Post(ctx, "/record/stop", stopBody)
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
@@ -196,6 +201,10 @@ func safeRecordPath(file string) (string, error) {
 
 func handleRecordStatus(c *Client) func(context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	return func(ctx context.Context, r mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		return toolResult(c.Get(ctx, "/record/status", nil))
+		q := url.Values{}
+		if tabID := optString(r, "tabId"); tabID != "" {
+			q.Set("tabId", tabID)
+		}
+		return toolResult(c.Get(ctx, "/record/status", q))
 	}
 }

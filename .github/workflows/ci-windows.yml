@@ -1,0 +1,17 @@
+name: CI / Windows
+
+# Weekly and on demand: the Windows suite is too slow for every pull request,
+# and release.yml runs the same job before publishing.
+on:
+  schedule:
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    uses: ./.github/workflows/reusable-windows.yml
+    with:
+      ref: ${{ github.sha }}

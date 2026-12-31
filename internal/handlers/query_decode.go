@@ -2,9 +2,12 @@ package handlers
 
 import (
 	"fmt"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+
+	"github.com/pinchtab/pinchtab/internal/httpx"
 )
 
 // queryTruthy reports whether a query value is a recognized boolean-true literal
@@ -86,6 +89,19 @@ func (d *queryDecoder) Int(key string, dst *int) {
 	*dst = n
 }
 
+func (d *queryDecoder) PositiveInt(key string, dst *int) {
+	v := strings.TrimSpace(d.q.Get(key))
+	if v == "" {
+		return
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n <= 0 {
+		d.fail(key, "positive integer", v)
+		return
+	}
+	*dst = n
+}
+
 // Int64 sets *dst from key when present; a malformed value records an error.
 func (d *queryDecoder) Int64(key string, dst *int64) {
 	v := strings.TrimSpace(d.q.Get(key))
@@ -98,4 +114,8 @@ func (d *queryDecoder) Int64(key string, dst *int64) {
 		return
 	}
 	*dst = n
+}
+
+func respondBadQuery(w http.ResponseWriter, err error) {
+	httpx.ErrorCode(w, http.StatusBadRequest, "bad_request", err.Error(), false, nil)
 }

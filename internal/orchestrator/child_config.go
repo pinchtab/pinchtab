@@ -2,7 +2,6 @@ package orchestrator
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,18 +18,22 @@ func (o *Orchestrator) childInstanceBaseURL(port string) string {
 	return httpBaseURL(host, port)
 }
 
-func portConflictError(port string, inspection PortInspection) error {
-	if inspection.PID > 0 {
-		process := fmt.Sprintf("pid %d", inspection.PID)
-		if command := strings.TrimSpace(inspection.Command); command != "" {
-			process = fmt.Sprintf("%s (%s)", process, command)
-		}
-		if strings.Contains(strings.ToLower(inspection.Command), "pinchtab") {
-			return fmt.Errorf("instance port %s is already in use by %s; stop the stale process and restart PinchTab, for example: kill %d", port, process, inspection.PID)
-		}
-		return fmt.Errorf("instance port %s is already in use by %s; stop the process and restart PinchTab, for example: kill %d", port, process, inspection.PID)
+// childEnv is the environment a spawned bridge runs with: the parent's PINCHTAB_*
+// variables are dropped so the child config is the only source of settings, except
+// the state key, which stays in the environment so an env-supplied secret is never
+// written to disk.
+func (o *Orchestrator) childEnv(port, configPath string) []string {
+	overrides := map[string]string{
+		"PINCHTAB_PORT":   port,
+		"PINCHTAB_CONFIG": configPath,
 	}
-	return fmt.Errorf("instance port %s is already in use on this machine", port)
+	if o.internalToken != "" {
+		overrides["PINCHTAB_INTERNAL_TOKEN"] = o.internalToken
+	}
+	if key := os.Getenv(config.StateEncryptionKeyEnv); key != "" {
+		overrides[config.StateEncryptionKeyEnv] = key
+	}
+	return mergeEnvWithOverrides(filterEnvWithPrefixes(os.Environ(), "PINCHTAB_"), overrides)
 }
 
 // buildChildFileConfig builds the per-child FileConfig; nil effectiveCfg falls back to o.cfg().

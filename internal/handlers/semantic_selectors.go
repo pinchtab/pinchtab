@@ -10,20 +10,70 @@ import (
 )
 
 func (h *Handlers) applySemanticActionSelector(ctx context.Context, tabID string, sel selector.Selector, req *bridge.ActionRequest) (bool, error) {
-	return h.applySemanticActionSelectorInScope(ctx, tabID, h.selectorFrameID(tabID), 0, sel, req)
+	_, handled, err := h.resolveSemanticActionTarget(ctx, tabID, h.selectorFrameID(tabID), 0, sel, req)
+	return handled, err
 }
 
 func (h *Handlers) applySemanticActionSelectorInFrame(ctx context.Context, tabID, frameID string, sel selector.Selector, req *bridge.ActionRequest) (bool, error) {
-	return h.applySemanticActionSelectorInScope(ctx, tabID, frameID, 0, sel, req)
+	_, handled, err := h.resolveSemanticTarget(ctx, tabID, frameID, 0, sel, req)
+	return handled, err
 }
 
-func (h *Handlers) applySemanticActionSelectorInScope(ctx context.Context, tabID, frameID string, scopeBackendNodeID int64, sel selector.Selector, req *bridge.ActionRequest) (bool, error) {
+type TargetResolution struct {
+	Ref        string  `json:"ref,omitempty"`
+	Role       string  `json:"role,omitempty"`
+	Name       string  `json:"name,omitempty"`
+	Score      float64 `json:"score,omitempty"`
+	Confidence string  `json:"confidence,omitempty"`
+	MatchCount int     `json:"matchCount,omitempty"`
+	Hint       string  `json:"hint,omitempty"`
+}
+
+func semanticResolutionOf(result semantic.FindResult) TargetResolution {
+	resolved := TargetResolution{Ref: result.BestRef, Score: result.BestScore, Confidence: result.ConfidenceLabel()}
+	for _, match := range result.Matches {
+		if match.Ref == result.BestRef {
+			resolved.Role = match.Role
+			resolved.Name = match.Name
+			break
+		}
+	}
+	return resolved
+}
+
+type LowConfidenceMatchError struct {
+	Query string
+	Best  TargetResolution
+}
+
+func (e *LowConfidenceMatchError) Error() string {
+	return fmt.Sprintf("semantic selector %q: best match %s (%s %q) scored %.2f, confidence %s; confirm it and act by ref", e.Query, e.Best.Ref, e.Best.Role, e.Best.Name, e.Best.Score, e.Best.Confidence)
+}
+
+func (e *LowConfidenceMatchError) Is(target error) bool { return target == ErrElementNotFound }
+
+func (e *LowConfidenceMatchError) Details() map[string]any {
+	return map[string]any{"bestCandidate": e.Best, "dispatched": false}
+}
+
+func (h *Handlers) resolveSemanticActionTarget(ctx context.Context, tabID, frameID string, scopeBackendNodeID int64, sel selector.Selector, req *bridge.ActionRequest) (*TargetResolution, bool, error) {
+	candidate := *req
+	resolved, handled, err := h.resolveSemanticTarget(ctx, tabID, frameID, scopeBackendNodeID, sel, &candidate)
+	if err == nil && resolved != nil && resolved.Confidence == "low" {
+		query, _ := sel.SemanticQuery()
+		return nil, true, &LowConfidenceMatchError{Query: query, Best: *resolved}
+	}
+	*req = candidate
+	return resolved, handled, err
+}
+
+func (h *Handlers) resolveSemanticTarget(ctx context.Context, tabID, frameID string, scopeBackendNodeID int64, sel selector.Selector, req *bridge.ActionRequest) (*TargetResolution, bool, error) {
 	query, ok := sel.SemanticQuery()
 	if !ok {
-		return false, nil
+		return nil, false, nil
 	}
 	if h.Matcher == nil {
-		return true, ErrSemanticMatcherUnavailable
+		return nil, true, ErrSemanticMatcherUnavailable
 	}
 
 	var (
@@ -58,17 +108,27 @@ func (h *Handlers) applySemanticActionSelectorInScope(ctx context.Context, tabID
 		descs, err = h.semanticDescriptorsForTabInFrame(ctx, tabID, frameID)
 	}
 	if err != nil {
-		return true, err
+		return nil, true, err
+	}
+	countsMatches := isStructuredLocator(sel)
+	topK := 1
+	if countsMatches {
+		topK = len(descs)
 	}
 	result, err := h.Matcher.Find(ctx, query, descs, semantic.FindOptions{
 		Threshold: 0.3,
-		TopK:      1,
+		TopK:      topK,
 	})
 	if err != nil {
-		return true, fmt.Errorf("semantic selector: %w", err)
+		return nil, true, fmt.Errorf("semantic selector: %w", err)
 	}
 	if result.BestRef == "" {
-		return true, h.emptySemanticMatchError(ctx, sel, query, descs)
+		return nil, true, h.emptySemanticMatchError(ctx, sel, query, descs)
+	}
+	resolved := semanticResolutionOf(result)
+	if countsMatches {
+		resolved.MatchCount = len(result.Matches)
+		resolved.Hint = ambiguousMatchHint(sel, resolved.MatchCount)
 	}
 
 	if scopeBackendNodeID != 0 {
@@ -77,27 +137,27 @@ func (h *Handlers) applySemanticActionSelectorInScope(ctx context.Context, tabID
 				req.Ref = ""
 				req.NodeID = node.NodeID
 				req.Selector = ""
-				return true, nil
+				return &resolved, true, nil
 			}
 		}
-		return true, fmt.Errorf("semantic selector %q matched ref %s but no dialog node is available", query, result.BestRef)
+		return nil, true, fmt.Errorf("semantic selector %q matched ref %s but no dialog node is available", query, result.BestRef)
 	}
 
 	cache := h.Bridge.GetRefCache(tabID)
 	if cache == nil {
-		return true, fmt.Errorf("semantic selector %q: no snapshot cache available", query)
+		return nil, true, fmt.Errorf("semantic selector %q: no snapshot cache available", query)
 	}
 	target, ok := cache.Lookup(result.BestRef)
 	if !ok || target.BackendNodeID == 0 {
 		// The snapshot named a ref the cache no longer holds: from the caller's side
 		// that is a stale selector, not a broken server, so it carries the not-found
 		// sentinel like the other misses.
-		return true, fmt.Errorf("%w: semantic selector %q matched ref %s but no node is available", ErrElementNotFound, query, result.BestRef)
+		return nil, true, fmt.Errorf("%w: semantic selector %q matched ref %s but no node is available", ErrElementNotFound, query, result.BestRef)
 	}
 	req.Ref = result.BestRef
 	req.NodeID = target.BackendNodeID
 	req.Selector = ""
-	return true, nil
+	return &resolved, true, nil
 }
 
 func (h *Handlers) semanticDescriptorsForTabInFrame(ctx context.Context, tabID, frameID string) ([]semantic.ElementDescriptor, error) {
@@ -157,4 +217,15 @@ func (h *Handlers) countSemanticMatches(ctx context.Context, base string, descs 
 		return 0
 	}
 	return len(result.Matches)
+}
+
+// A structured locator filters candidates by kind before scoring, so every
+// candidate over the threshold is a real match; a free-text query's are not.
+func isStructuredLocator(sel selector.Selector) bool {
+	switch sel.Kind {
+	case selector.KindRole, selector.KindLabel, selector.KindPlaceholder,
+		selector.KindAlt, selector.KindTitle, selector.KindTestID:
+		return true
+	}
+	return false
 }

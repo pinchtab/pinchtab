@@ -43,11 +43,12 @@ type Orchestrator struct {
 	detachedStops sync.WaitGroup
 	sessionCloses sync.WaitGroup
 
-	sessionCloseMu      sync.Mutex
-	sessionCloseCtx     context.Context
-	cancelSessionCloses context.CancelFunc
-	sessionCloseSlotSem chan struct{}
-	sessionClosesEnded  bool
+	sessionCloseMu         sync.Mutex
+	sessionCloseCtx        context.Context
+	cancelSessionCloses    context.CancelFunc
+	sessionCloseSlotSem    chan struct{}
+	sessionClosesEnded     bool
+	sessionsClosedByRevoke map[string]struct{}
 
 	// monitors tracks the per-instance startup monitors for the same reason.
 	// A monitor writes instance state for up to instanceStartupTimeout after
@@ -110,8 +111,7 @@ func (o *Orchestrator) EmitEvent(eventType string, inst *bridge.Instance) {
 
 type InstanceInternal struct {
 	bridge.Instance
-	URL   string
-	Error string
+	URL string
 
 	authToken string
 	cdpPort   int
@@ -125,6 +125,7 @@ type InstanceInternal struct {
 	effectiveBinary   string
 
 	lastFailureReason LaunchFailureReason
+	launchBlocked     bool
 }
 
 type LaunchOptions struct {
@@ -371,51 +372,6 @@ func (o *Orchestrator) cfgToken() string {
 		return ""
 	}
 	return cfg.Token
-}
-
-func (o *Orchestrator) AllowsEvaluate() bool {
-	cfg := o.cfg()
-	return cfg != nil && cfg.AllowEvaluate
-}
-
-func (o *Orchestrator) AllowsMacro() bool {
-	cfg := o.cfg()
-	return cfg != nil && cfg.AllowMacro
-}
-
-func (o *Orchestrator) AllowsScreencast() bool {
-	cfg := o.cfg()
-	return cfg != nil && cfg.AllowScreencast
-}
-
-func (o *Orchestrator) AllowsDownload() bool {
-	cfg := o.cfg()
-	return cfg != nil && cfg.AllowDownload
-}
-
-func (o *Orchestrator) AllowsCookies() bool {
-	cfg := o.cfg()
-	return cfg != nil && cfg.AllowCookies
-}
-
-func (o *Orchestrator) AllowsUpload() bool {
-	cfg := o.cfg()
-	return cfg != nil && cfg.AllowUpload
-}
-
-func (o *Orchestrator) AllowsStateExport() bool {
-	cfg := o.cfg()
-	return cfg != nil && cfg.AllowStateExport
-}
-
-func (o *Orchestrator) AllowsNetworkIntercept() bool {
-	cfg := o.cfg()
-	return cfg != nil && cfg.AllowNetworkIntercept
-}
-
-func (o *Orchestrator) AllowsMemory() bool {
-	cfg := o.cfg()
-	return cfg != nil && cfg.AllowMemory
 }
 
 func (o *Orchestrator) SetPortRange(start, end int) {

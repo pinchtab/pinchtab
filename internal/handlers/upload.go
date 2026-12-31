@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/pinchtab/pinchtab/internal/activity"
+	"github.com/pinchtab/pinchtab/internal/bridge"
 	"github.com/pinchtab/pinchtab/internal/httpx"
 	"github.com/pinchtab/pinchtab/internal/routes"
 )
@@ -86,7 +87,7 @@ func (h *Handlers) HandleUpload(w http.ResponseWriter, r *http.Request) {
 
 	var req uploadRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httpx.Error(w, 400, fmt.Errorf("invalid JSON body: %w", err))
+		httpx.Error(w, httpx.StatusForJSONDecodeError(err), fmt.Errorf("invalid JSON body: %w", err))
 		return
 	}
 
@@ -95,7 +96,7 @@ func (h *Handlers) HandleUpload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if len(req.Files) == 0 && len(req.Paths) == 0 {
-		httpx.Error(w, 400, fmt.Errorf("either 'files' (base64) or 'paths' (sandbox paths) required"))
+		respondMissingParameter(w, missingParameter("files").or("paths").withHint("files carries base64 content, paths names sandbox files"))
 		return
 	}
 	if len(req.Files)+len(req.Paths) > maxFiles {
@@ -204,7 +205,17 @@ func (h *Handlers) HandleUpload(w http.ResponseWriter, r *http.Request) {
 
 	nodeID, err := h.Bridge.ResolveSelectorToNodeID(tCtx, req.Selector, h.Bridge.GetRefCache(resolvedTabID), h.selectorFrameID(resolvedTabID))
 	if err != nil {
-		respondSelectorFailure(w, fmt.Errorf("%w: upload selector %q: %v", ErrElementNotFound, req.Selector, err))
+		h.respondSelectorFailure(w, fmt.Errorf("%w: upload selector %q: %v", ErrElementNotFound, req.Selector, err), req.Selector)
+		return
+	}
+
+	before, err := bridge.ReadFileInputState(tCtx, h.Bridge, nodeID)
+	if err != nil {
+		httpx.Error(w, 500, fmt.Errorf("upload: inspect file input: %w", err))
+		return
+	}
+	if !before.Multiple && len(allPaths) > 1 {
+		httpx.ErrorCode(w, http.StatusUnprocessableEntity, "single_file_input", "this input accepts one file; send one per input", false, map[string]any{"sent": len(allPaths)})
 		return
 	}
 

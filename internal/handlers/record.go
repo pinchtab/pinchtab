@@ -144,7 +144,7 @@ func (rec *recorder) start(tabCtx context.Context, tabID, owner, format string, 
 		rec.stopReason = ""
 	}
 	if rec.state != stateIdle {
-		return fmt.Errorf("recording already in progress")
+		return fmt.Errorf("recording already in progress on tab %s", rec.tabID)
 	}
 
 	tmpDir, err := os.MkdirTemp("", "pinchtab-recording-*")
@@ -172,6 +172,16 @@ func (rec *recorder) start(tabCtx context.Context, tabID, owner, format string, 
 
 	go rec.captureLoop()
 	return nil
+}
+
+// recordingTab is the tab a live or encoding recording belongs to, "" when idle.
+func (rec *recorder) recordingTab() string {
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	if rec.state == stateIdle || rec.state == stateFinished || rec.state == stateAborted {
+		return ""
+	}
+	return rec.tabID
 }
 
 func (rec *recorder) stop(callerOwner, outputPath string) (RecordStopResult, error) {

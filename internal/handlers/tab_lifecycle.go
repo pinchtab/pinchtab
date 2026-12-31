@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -19,15 +18,16 @@ type browserContextTabCreator interface {
 	CreateTabInBrowserContext(url, browserContextID string) (string, context.Context, context.CancelFunc, error)
 }
 
+type tabLifecycleRequest struct {
+	Action           string `json:"action"`
+	TabID            string `json:"tabId"`
+	URL              string `json:"url"`
+	BrowserContextID string `json:"browserContextId"`
+}
+
 func (h *Handlers) HandleTab(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Action           string `json:"action"`
-		TabID            string `json:"tabId"`
-		URL              string `json:"url"`
-		BrowserContextID string `json:"browserContextId"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodySize)).Decode(&req); err != nil {
-		httpx.Error(w, 400, fmt.Errorf("decode: %w", err))
+	req, ok := decodeJSONBody[tabLifecycleRequest](w, r)
+	if !ok {
 		return
 	}
 
@@ -45,7 +45,7 @@ func (h *Handlers) HandleTab(w http.ResponseWriter, r *http.Request) {
 
 	case "focus":
 		if req.TabID == "" {
-			httpx.Error(w, 400, fmt.Errorf("tabId required"))
+			respondMissingParameter(w, missingParameter("tabId"))
 			return
 		}
 		if !h.ensureBrowserOrRespond(w, h.Config) {
@@ -177,7 +177,7 @@ func (h *Handlers) closeTab(w http.ResponseWriter, r *http.Request, tabID string
 			// annotation when the tab died with the browser.
 			WriteTabContextError(w, err, 404)
 		case errors.Is(err, bridge.ErrCannotCloseLastTab):
-			httpx.ErrorCode(w, http.StatusConflict, "cannot_close_last_tab", err.Error(), false, nil)
+			httpx.ErrorCode(w, http.StatusConflict, "cannot_close_last_tab", err.Error()+"; the last tab may be a blank or internal tab (such as about:blank) that the tab list hides", false, nil)
 		default:
 			httpx.Error(w, 500, err)
 		}

@@ -78,13 +78,8 @@ func (h *Handlers) endpointSecurityStates() map[string]endpointSecurityState {
 			[]string{"GET /cookies", "POST /cookies", "DELETE /cookies", "GET /tabs/{id}/cookies", "POST /tabs/{id}/cookies", "DELETE /tabs/{id}/cookies"}),
 		"upload": capState(routes.CapUpload, h.uploadEnabled(),
 			[]string{"POST /upload", "POST /tabs/{id}/upload"}),
-		// clipboard has no capability gate in the route catalog, so its metadata stays local.
-		"clipboard": {
-			Enabled: h.clipboardEnabled(),
-			Setting: clipboardSetting,
-			Message: httpx.DisabledEndpointMessage("clipboard", clipboardSetting),
-			Paths:   []string{"GET /clipboard/read", "POST /clipboard/write", "POST /clipboard/copy", "GET /clipboard/paste"},
-		},
+		"clipboard": capState(routes.CapClipboard, h.clipboardEnabled(),
+			[]string{"GET /clipboard/read", "POST /clipboard/write", "POST /clipboard/copy", "GET /clipboard/paste", "POST /clipboard/paste"}),
 		"stateExport": capState(routes.CapStateExport, h.stateExportEnabled(),
 			[]string{
 				"GET /storage", "POST /storage", "DELETE /storage",

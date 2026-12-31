@@ -15,6 +15,13 @@ func copyStringSlice(items []string) []string {
 	return append([]string(nil), items...)
 }
 
+func stringPtrIfSet(v string) *string {
+	if v == "" {
+		return nil
+	}
+	return &v
+}
+
 func ptr[T any](v T) *T {
 	return &v
 }
@@ -480,6 +487,7 @@ func securityConfigFromRuntime(cfg *RuntimeConfig) SecurityConfig {
 		AllowUpload:            ptr(cfg.AllowUpload),
 		AllowClipboard:         ptr(cfg.AllowClipboard),
 		AllowStateExport:       ptr(cfg.AllowStateExport),
+		StateEncryptionKey:     stringPtrIfSet(cfg.StateEncryptionKey),
 		UploadMaxRequestBytes:  ptr(cfg.EffectiveUploadMaxRequestBytes()),
 		UploadMaxFiles:         ptr(cfg.EffectiveUploadMaxFiles()),
 		UploadMaxFileBytes:     ptr(cfg.EffectiveUploadMaxFileBytes()),

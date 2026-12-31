@@ -16,6 +16,7 @@ var remedyVerbsWithoutMCPTool = map[string]string{
 	"config":   "config editing is CLI/HTTP only",
 	"profiles": "profile management is CLI only",
 	"download": "no pinchtab_download tool; downloads are a CLI/HTTP path",
+	"set":      "no MCP tool sets HTTP credentials on a tab; emulation setters are CLI/HTTP only",
 }
 
 // A declared remedy is one pinchtab CLI line the CLI renders verbatim; an MCP agent runs

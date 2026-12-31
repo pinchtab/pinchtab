@@ -420,14 +420,18 @@ func (b *Bridge) RestartBrowser(cfg *config.RuntimeConfig) error {
 // Cleanup releases browser resources and removes temporary profile directories.
 // Must be called on shutdown to prevent Chrome process and disk leaks.
 func (b *Bridge) Cleanup() {
-	if b != nil && b.externalAttachMode() {
+	if b == nil {
+		return
+	}
+	b.saves.closeAndWait()
+	if b.externalAttachMode() {
 		b.clearAttachIndicators()
 	}
 	// External attach: the browser is not owned by PinchTab. CDPAttachURL is
 	// the current bridge flag; RemoteCDPURL is the legacy/server alias. Use the
 	// resolved launch mode as the source of truth so either configuration form
 	// can never fall through to profile-scoped process termination.
-	if b != nil && b.externalAttachMode() {
+	if b.externalAttachMode() {
 		if b.BrowserCancel != nil {
 			b.BrowserCancel()
 			slog.Debug("remote-CDP: browser context cancelled (external browser left running)")

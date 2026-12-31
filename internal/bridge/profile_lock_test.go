@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -84,22 +85,124 @@ func TestIsProfileLockError(t *testing.T) {
 	}
 }
 
-func TestParseChromeProfileProcesses(t *testing.T) {
-	t.Parallel()
-
-	profileDir := "/data/.config/pinchtab/profiles/default"
-	out := []byte("  36 /usr/bin/chromium-browser --user-data-dir=/data/.config/pinchtab/profiles/default --remote-debugging-port=9222\n  99 /usr/bin/chromium-browser --user-data-dir=/tmp/other\n")
-
-	got := parseChromeProfileProcesses(out, profileDir)
-	want := []chromeProfileProcess{
-		{
-			PID:     "36",
-			Command: "/usr/bin/chromium-browser --user-data-dir=/data/.config/pinchtab/profiles/default --remote-debugging-port=9222",
-		},
+func stubProfileOwnerProcess(t *testing.T, profileDir string, table []osProcess) {
+	t.Helper()
+	t.Setenv("TMPDIR", t.TempDir())
+	origTable, origRunning, origKill := processTableFunc, chromePIDIsRunning, killChromePIDsFunc
+	t.Cleanup(func() {
+		processTableFunc, chromePIDIsRunning, killChromePIDsFunc = origTable, origRunning, origKill
+	})
+	processTableFunc = func() []osProcess { return table }
+	chromePIDIsRunning = func(pid int) (bool, error) { return pid == 1234, nil }
+	killChromePIDsFunc = func(pids []int) int {
+		t.Fatalf("killed %v, want the owner's chrome left alone", pids)
+		return 0
 	}
+	pidFile := profileLockPath(profileDir)
+	if err := os.WriteFile(pidFile, []byte("1234"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	stale := time.Now().Add(-2 * lockStartupGrace)
+	if err := os.Chtimes(pidFile, stale, stale); err != nil {
+		t.Fatal(err)
+	}
+}
 
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("parseChromeProfileProcesses() = %#v, want %#v", got, want)
+func TestProfileOwnershipReadsTheSharedProcessTable(t *testing.T) {
+	profileDir := t.TempDir()
+	chrome := osProcess{PID: 99, PPID: 1234, Args: []string{"/usr/bin/chromium-browser", userDataDirFlag + profileDir}}
+	stubProfileOwnerProcess(t, profileDir, []osProcess{
+		{PID: 1234, PPID: 1, Args: []string{"/usr/local/bin/pinchtab", "server"}},
+		chrome,
+		{PID: 100, PPID: 1, Args: []string{"/usr/bin/chromium-browser", userDataDirFlag + "/tmp/other"}},
+	})
+
+	processes, err := findChromeProfileProcesses(profileDir)
+	want := []chromeProfileProcess{{PID: "99", Command: "/usr/bin/chromium-browser " + userDataDirFlag + profileDir}}
+	if err != nil || !reflect.DeepEqual(processes, want) {
+		t.Fatalf("findChromeProfileProcesses() = %#v, %v; want %#v", processes, err, want)
+	}
+	if owned, pid := isProfileOwnedByRunningPinchtab(profileDir); !owned || pid != 1234 {
+		t.Fatalf("isProfileOwnedByRunningPinchtab() = %v, %d; want true, 1234", owned, pid)
+	}
+	var inUse *ProfileInUseError
+	if err := CleanupOrphanedChromeProcesses(profileDir); !errors.As(err, &inUse) || inUse.OwnerPID != 1234 {
+		t.Fatalf("CleanupOrphanedChromeProcesses() = %v, want ProfileInUseError owned by 1234", err)
+	}
+}
+
+func TestProfileOwnershipIgnoresAReusedNonPinchtabPID(t *testing.T) {
+	profileDir := t.TempDir()
+	stubProfileOwnerProcess(t, profileDir, []osProcess{
+		{PID: 1234, PPID: 1, Args: []string{"/usr/bin/python3", "worker.py"}},
+		{PID: 99, PPID: 1234, Args: []string{"/usr/bin/chromium-browser", userDataDirFlag + profileDir}},
+	})
+
+	if owned, pid := isProfileOwnedByRunningPinchtab(profileDir); owned {
+		t.Fatalf("isProfileOwnedByRunningPinchtab() = true, %d; want false for a reused pid", pid)
+	}
+}
+
+func TestProcessChecksAnswerFromTheSharedTable(t *testing.T) {
+	origTable := processTableFunc
+	t.Cleanup(func() { processTableFunc = origTable })
+	table := []osProcess{
+		{PID: 1234, PPID: 1, Args: []string{"/usr/local/bin/pinchtab", "server"}},
+		{PID: 4321, PPID: 1, Args: []string{"/usr/bin/python3", "worker.py"}},
+	}
+	tests := []struct {
+		name     string
+		table    []osProcess
+		pid      int
+		running  bool
+		pinchtab bool
+	}{
+		{"pinchtab in table", table, 1234, true, true},
+		{"other process in table", table, 4321, true, false},
+		{"pid absent from table", table, 5, false, false},
+		{"empty table fails closed", nil, 5, true, true},
+		{"non-positive pid", table, 0, false, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			processTableFunc = func() []osProcess { return tt.table }
+			running, err := isChromePIDRunning(tt.pid)
+			if err != nil || running != tt.running {
+				t.Errorf("isChromePIDRunning(%d) = %v, %v; want %v", tt.pid, running, err, tt.running)
+			}
+			if got := isPinchTabProcess(tt.pid); got != tt.pinchtab {
+				t.Errorf("isPinchTabProcess(%d) = %v, want %v", tt.pid, got, tt.pinchtab)
+			}
+		})
+	}
+}
+
+func TestKillProcessesDelegatesParsedPIDsToKillChromePIDs(t *testing.T) {
+	origKill := killChromePIDsFunc
+	t.Cleanup(func() { killChromePIDsFunc = origKill })
+	var got []int
+	killChromePIDsFunc = func(pids []int) int { got = pids; return len(pids) }
+
+	err := killProcesses([]chromeProfileProcess{{PID: "12"}, {PID: "x"}, {PID: "-1"}, {PID: "34"}})
+
+	if err != nil || !reflect.DeepEqual(got, []int{12, 34}) {
+		t.Fatalf("killProcesses() = %v, killed %v; want [12 34]", err, got)
+	}
+}
+
+func TestProfileOwnershipFailsClosedWithoutAProcessTable(t *testing.T) {
+	profileDir := t.TempDir()
+	stubProfileOwnerProcess(t, profileDir, nil)
+
+	if _, err := findChromeProfileProcesses(profileDir); !errors.Is(err, errProcessTableUnavailable) {
+		t.Fatalf("findChromeProfileProcesses() error = %v, want errProcessTableUnavailable", err)
+	}
+	if owned, pid := isProfileOwnedByRunningPinchtab(profileDir); !owned || pid != 1234 {
+		t.Fatalf("isProfileOwnedByRunningPinchtab() = %v, %d; want true, 1234", owned, pid)
+	}
+	var inUse *ProfileInUseError
+	if err := CleanupOrphanedChromeProcesses(profileDir); !errors.As(err, &inUse) || inUse.OwnerPID != 1234 {
+		t.Fatalf("CleanupOrphanedChromeProcesses() = %v, want ProfileInUseError owned by 1234", err)
 	}
 }
 

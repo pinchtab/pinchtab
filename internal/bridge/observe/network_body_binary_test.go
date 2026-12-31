@@ -146,20 +146,7 @@ func TestBinaryResponseBodiesCarryTheCDPFlagOnEveryPath(t *testing.T) {
 
 func browserContext(t *testing.T) (context.Context, context.CancelFunc) {
 	t.Helper()
-	chromePath := testbrowser.Path(t)
-	alloc, cancelAlloc := chromedp.NewExecAllocator(context.Background(), append(
-		chromedp.DefaultExecAllocatorOptions[:],
-		chromedp.ExecPath(chromePath),
-		chromedp.Flag("headless", true),
-		chromedp.Flag("no-sandbox", true),
-	)...)
-	ctx, cancelCtx := chromedp.NewContext(alloc)
-	ctx, cancelTimeout := context.WithTimeout(ctx, 30*time.Second)
-	return ctx, func() {
-		cancelTimeout()
-		cancelCtx()
-		cancelAlloc()
-	}
+	return context.WithTimeout(testbrowser.Context(t), 30*time.Second)
 }
 
 // waitForSettledEntries waits until every named path has an entry whose body work is

@@ -31,7 +31,7 @@ func EnableDialogEvents(ctx context.Context) error {
 	return bridgetabs.EnableDialogEvents(ctx)
 }
 
-func HandlePendingDialog(ctx context.Context, tabID string, dm *DialogManager, accept bool, promptText string) (*DialogResult, error) {
+func HandlePendingDialog(ctx context.Context, tabID string, dm *DialogManager, accept bool, promptText *string) (*DialogResult, error) {
 	return bridgetabs.HandlePendingDialog(ctx, tabID, dm, accept, promptText)
 }
 

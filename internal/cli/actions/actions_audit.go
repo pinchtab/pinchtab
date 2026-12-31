@@ -14,6 +14,7 @@ import (
 
 	"github.com/pinchtab/pinchtab/internal/audit"
 	auditreport "github.com/pinchtab/pinchtab/internal/audit/report"
+	"github.com/pinchtab/pinchtab/internal/authn"
 	"github.com/pinchtab/pinchtab/internal/cli/apiclient"
 	"github.com/spf13/cobra"
 )
@@ -402,17 +403,17 @@ func exportAuditPDF(client *http.Client, base, token, dir string, report audit.A
 // GET /pdf.
 func serverPDFPrinter(client *http.Client, base, token string) auditreport.PDFPrinter {
 	return func(html []byte) ([]byte, error) {
-		status, _, tab := apiclient.DoPostQuietWithStatus(client, base, token, "/tab", map[string]any{"action": "new"})
+		status, _, tab := apiclient.DoPostWithStatus(client, base, token, "/tab", map[string]any{"action": "new"})
 		tabID, _ := tab["tabId"].(string)
 		if status >= 400 || tabID == "" {
 			return nil, fmt.Errorf("create print tab: HTTP %d", status)
 		}
 		defer func() {
-			_, _, _ = apiclient.DoPostQuietWithStatus(client, base, token, "/close", map[string]any{"tabId": tabID})
+			_, _, _ = apiclient.DoPostWithStatus(client, base, token, "/close", map[string]any{"tabId": tabID})
 		}()
 
 		doc, _ := json.Marshal(string(html))
-		status, body, _ := apiclient.DoPostQuietWithStatus(client, base, token, "/evaluate", map[string]any{
+		status, body, _ := apiclient.DoPostWithStatus(client, base, token, "/evaluate", map[string]any{
 			"tabId":      tabID,
 			"expression": fmt.Sprintf("document.open(); document.write(%s); document.close(); true", doc),
 		})
@@ -428,8 +429,8 @@ func fetchRawPDF(client *http.Client, base, token, tabID string) ([]byte, error)
 	if err != nil {
 		return nil, err
 	}
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
+	if auth := authn.AuthorizationHeaderValue(token); auth != "" {
+		req.Header.Set("Authorization", auth)
 	}
 	resp, err := client.Do(req)
 	if err != nil {

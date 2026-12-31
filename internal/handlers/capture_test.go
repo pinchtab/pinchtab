@@ -97,7 +97,6 @@ func TestHandleCapture_BoundsAndBeyondViewportParse(t *testing.T) {
 		"/capture?withBounds=0&beyondViewport=0",
 		"/capture?scale=0.5",
 		"/capture?scale=2.0",
-		"/capture?scale=not-a-number",
 	}
 	for _, url := range cases {
 		h := New(&mockBridge{failTab: true}, &config.RuntimeConfig{}, nil, nil, nil)
@@ -153,23 +152,11 @@ type captureFixture struct {
 
 func newCaptureFixture(t *testing.T) captureFixture {
 	t.Helper()
-	chromePath := testbrowser.Path(t)
 
 	dataURL := "data:text/html;base64," + base64.StdEncoding.EncodeToString([]byte(capturePairFixtureHTML))
-	alloc, cancelAlloc := chromedp.NewExecAllocator(context.Background(), append(
-		chromedp.DefaultExecAllocatorOptions[:],
-		chromedp.ExecPath(chromePath),
-		chromedp.UserDataDir(testbrowser.ProfileDir(t)),
-		chromedp.Flag("headless", true),
-		chromedp.Flag("no-sandbox", true),
-	)...)
-	ctx, cancelBrowser := chromedp.NewContext(alloc)
+	ctx := testbrowser.Context(t)
 	ctx, cancelTimeout := context.WithTimeout(ctx, 60*time.Second)
-	t.Cleanup(func() {
-		cancelTimeout()
-		cancelBrowser()
-		cancelAlloc()
-	})
+	t.Cleanup(cancelTimeout)
 
 	var scrolled bool
 	if err := chromedp.Run(ctx,

@@ -55,7 +55,12 @@ func readLog(client *http.Client, base, token string, cmd *cobra.Command, path, 
 }
 
 func clearLog(client *http.Client, base, token string, cmd *cobra.Command, path, doneMsg string) {
-	if apiclient.DoPost(client, base, token, path+"?"+tabParams(cmd).Encode(), nil) != nil {
+	target := path + "?" + tabParams(cmd).Encode()
+	if v, _ := cmd.Flags().GetBool("json"); v {
+		apiclient.DoPost(client, base, token, target, nil)
+		return
+	}
+	if apiclient.DoPost(client, base, token, target, nil, apiclient.Quiet()) != nil {
 		fmt.Println(doneMsg)
 	}
 }

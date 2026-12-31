@@ -2,6 +2,7 @@ package staticfetch
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pinchtab/pinchtab/internal/elementstate"
 	"github.com/pinchtab/pinchtab/internal/netguard"
 )
 
@@ -467,5 +469,74 @@ func TestStaticBrowser_SelfClosingScriptStripped(t *testing.T) {
 	}
 	if strings.Contains(text.Text, "x.js") {
 		t.Fatalf("script content leaked into text: %q", text.Text)
+	}
+}
+
+const fillPage = `<html><body>
+<input id="name" type="text"><input id="plain"><input id="bogus" type="bogus"><input id="shout" type="EMAIL"><input id="cb" type="checkbox"><input id="r" type="radio">
+<input id="f" type="file"><button id="go">Go</button><textarea id="bio"></textarea>
+<select id="size"><option value="s">Small</option><option value="l">Large</option></select>
+<div id="note" contenteditable="true"></div>
+</body></html>`
+
+func typeByID(t *testing.T, lite *Browser, id, text string) error {
+	t.Helper()
+	tab, err := lite.resolveTab("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	el := tab.window.Document().GetElementById(id)
+	if el == nil {
+		t.Fatalf("no #%s on the fixture page", id)
+	}
+	return lite.Type(context.Background(), "", tab.assignRef(el), text)
+}
+
+func TestStaticBrowserTypeFillsOnlyWhatTheBridgeFills(t *testing.T) {
+	ts := newTestServer(fillPage)
+	defer ts.Close()
+	lite := NewBrowser()
+	defer func() { _ = lite.Close() }()
+	if _, err := lite.Navigate(context.Background(), ts.URL); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, id := range []string{"name", "plain", "bogus", "shout", "bio", "note"} {
+		if err := typeByID(t, lite, id, "hello"); err != nil {
+			t.Errorf("Type #%s: %v, want it filled", id, err)
+		}
+	}
+	if err := typeByID(t, lite, "size", "Large"); err != nil {
+		t.Errorf("Type #size by option text: %v", err)
+	}
+
+	for id, wantReason := range map[string]string{
+		"cb": "use check or uncheck",
+		"r":  "use check or uncheck",
+		"f":  "holds no text",
+		"go": "is not fillable",
+	} {
+		err := typeByID(t, lite, id, "hello")
+		var state *elementstate.Error
+		if !errors.As(err, &state) || state.State != elementstate.NotFillable {
+			t.Errorf("Type #%s = %v, want the bridge's not_fillable refusal", id, err)
+			continue
+		}
+		if !strings.Contains(state.Reason, wantReason) || !strings.Contains(state.Element, id) {
+			t.Errorf("Type #%s refused as %q on %q, want %q naming the element", id, state.Reason, state.Element, wantReason)
+		}
+	}
+
+	tab, _ := lite.resolveTab("")
+	doc := tab.window.Document()
+	if v, _ := doc.GetElementById("cb").GetAttribute("value"); v == "hello" {
+		t.Error("the refused checkbox had its value written anyway")
+	}
+	if got := doc.GetElementById("bio").TextContent(); got != "hello" {
+		t.Errorf("textarea content = %q, want hello", got)
+	}
+	large, err := doc.GetElementById("size").QuerySelector("option[value=l]")
+	if err != nil || large == nil || !large.HasAttribute("selected") {
+		t.Errorf("the Large option is not selected after Type (err %v)", err)
 	}
 }

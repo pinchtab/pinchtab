@@ -79,7 +79,7 @@ func TestCaptureInfersFormatFromOutputExtension(t *testing.T) {
 		{"png extension infers png", "x.png", "", pngMagic},
 		{"jpg extension defaults jpeg", "x.jpg", "", jpegMagic},
 		{"uppercase .PNG infers png", "x.PNG", "", pngMagic},
-		{"explicit format overrides extension", "x.png", "jpeg", jpegMagic},
+		{"explicit format applies to an extensionless name", "x", "png", pngMagic},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out := filepath.Join(t.TempDir(), tc.outName)

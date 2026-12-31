@@ -230,6 +230,47 @@ func TestHandleNetwork_Limit(t *testing.T) {
 	}
 }
 
+func TestNetworkHandlersRefuseInvalidFilters(t *testing.T) {
+	nm := bridge.NewNetworkMonitor(100)
+	seedBuffer(nm, "tab1")
+	h := newNetworkTestHandler(nm)
+
+	handlers := map[string]http.HandlerFunc{
+		"/network":               h.HandleNetwork,
+		"/network/stream":        h.HandleNetworkStream,
+		"/network/export":        h.HandleNetworkExport,
+		"/network/export/stream": h.HandleNetworkExportStream,
+	}
+	cases := []struct{ query, param string }{
+		{"status=teapot", "status"},
+		{"status=40x", "status"},
+		{"status=600", "status"},
+		{"limit=abc", "limit"},
+		{"limit=0", "limit"},
+		{"limit=-3", "limit"},
+	}
+	for path, handle := range handlers {
+		for _, tc := range cases {
+			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+			w := httptest.NewRecorder()
+			handle(w, httptest.NewRequest("GET", path+"?"+tc.query, nil).WithContext(ctx))
+			cancel()
+			if w.Code != http.StatusBadRequest {
+				t.Errorf("%s?%s = %d, want 400", path, tc.query, w.Code)
+				continue
+			}
+			var resp struct {
+				Code  string `json:"code"`
+				Error string `json:"error"`
+			}
+			_ = json.Unmarshal(w.Body.Bytes(), &resp)
+			if resp.Code != "bad_request" || !strings.Contains(resp.Error, tc.param) {
+				t.Errorf("%s?%s = %s, want bad_request naming %s", path, tc.query, w.Body.String(), tc.param)
+			}
+		}
+	}
+}
+
 func TestHandleNetwork_NilMonitor(t *testing.T) {
 	h := newNetworkTestHandler(nil)
 
@@ -763,15 +804,16 @@ func TestHandleNetworkByID_NoBufferForTab(t *testing.T) {
 
 func TestParseBufferSize(t *testing.T) {
 	tests := []struct {
-		query string
-		want  int
+		query   string
+		want    int
+		wantErr bool
 	}{
-		{"", 0},
-		{"bufferSize=200", 200},
-		{"bufferSize=0", 0},
-		{"bufferSize=-1", 0},
-		{"bufferSize=abc", 0},
-		{"bufferSize=500", 500},
+		{"", 0, false},
+		{"bufferSize=200", 200, false},
+		{"bufferSize=500", 500, false},
+		{"bufferSize=0", 0, true},
+		{"bufferSize=-1", 0, true},
+		{"bufferSize=abc", 0, true},
 	}
 	for _, tt := range tests {
 		url := "/network"
@@ -779,9 +821,9 @@ func TestParseBufferSize(t *testing.T) {
 			url += "?" + tt.query
 		}
 		req := httptest.NewRequest("GET", url, nil)
-		got := parseBufferSize(req)
-		if got != tt.want {
-			t.Errorf("parseBufferSize(%q) = %d, want %d", tt.query, got, tt.want)
+		got, err := parseBufferSize(req)
+		if got != tt.want || (err != nil) != tt.wantErr {
+			t.Errorf("parseBufferSize(%q) = %d, %v; want %d, error %v", tt.query, got, err, tt.want, tt.wantErr)
 		}
 	}
 }
@@ -1014,4 +1056,149 @@ func keysOf(m map[string]any) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+func seedRetainedBody(nm *bridge.NetworkMonitor) *bridge.NetworkBuffer {
+	buf := nm.GetOrCreateBufferForTest("tab1")
+	buf.Add(bridge.NetworkEntry{
+		RequestID: "data-1", URL: "https://api.example.com/data.json", Method: "GET", ResourceType: "XHR", Status: 200, Finished: true,
+		ResponseBody: `{"v":42}`, BodyRetained: true,
+	})
+	return buf
+}
+
+func TestNetworkBodiesStayBehindTheCapability(t *testing.T) {
+	nm := bridge.NewNetworkMonitor(100)
+	seedRetainedBody(nm)
+	h := New(&networkMockBridge{nm: nm}, &config.RuntimeConfig{RetainNetworkBodies: true}, nil, nil, nil)
+
+	t.Run("list drops the body but keeps bodyRetained", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		h.HandleNetwork(w, httptest.NewRequest("GET", "/network?tabId=tab1", nil))
+		if w.Code != 200 || strings.Contains(w.Body.String(), "responseBody") || !strings.Contains(w.Body.String(), `"bodyRetained":true`) {
+			t.Fatalf("status = %d body = %s, want 200 with bodyRetained and no responseBody", w.Code, w.Body.String())
+		}
+	})
+	t.Run("stream drops the body", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		w := httptest.NewRecorder()
+		done := make(chan struct{})
+		go func() {
+			h.HandleNetworkStream(w, httptest.NewRequest("GET", "/network/stream?tabId=tab1", nil).WithContext(ctx))
+			close(done)
+		}()
+		time.Sleep(50 * time.Millisecond)
+		nm.GetOrCreateBufferForTest("tab1").Add(bridge.NetworkEntry{RequestID: "data-2", URL: "https://api.example.com/more.json", Method: "GET", Finished: true, ResponseBody: `{"v":43}`, BodyRetained: true})
+		time.Sleep(50 * time.Millisecond)
+		cancel()
+		<-done
+		if !strings.Contains(w.Body.String(), "data-2") || strings.Contains(w.Body.String(), "responseBody") {
+			t.Fatalf("stream = %s, want the entry without responseBody", w.Body.String())
+		}
+	})
+	for _, tc := range []struct {
+		name string
+		call func(w http.ResponseWriter)
+	}{
+		{"export?body=true", func(w http.ResponseWriter) {
+			h.HandleNetworkExport(w, httptest.NewRequest("GET", "/network/export?tabId=tab1&body=true", nil))
+		}},
+		{"export/stream?body=true", func(w http.ResponseWriter) {
+			ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+			defer cancel()
+			h.HandleNetworkExportStream(w, httptest.NewRequest("GET", "/network/export/stream?tabId=tab1&body=true&path=probe.ndjson&format=ndjson", nil).WithContext(ctx))
+		}},
+	} {
+		t.Run(tc.name+" is refused", func(t *testing.T) {
+			w := httptest.NewRecorder()
+			tc.call(w)
+			if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "network_intercept_disabled") || strings.Contains(w.Body.String(), `{"v":42}`) {
+				t.Fatalf("status = %d body = %s, want 403 network_intercept_disabled and no body", w.Code, w.Body.String())
+			}
+		})
+	}
+	t.Run("export without body still works", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		h.HandleNetworkExport(w, httptest.NewRequest("GET", "/network/export?tabId=tab1&format=ndjson", nil))
+		if w.Code != 200 || strings.Contains(w.Body.String(), `{"v":42}`) {
+			t.Fatalf("status = %d body = %s, want 200 without the body", w.Code, w.Body.String())
+		}
+	})
+}
+
+func TestNetworkListAndDetailAgreeOnTheBodyWhenAllowed(t *testing.T) {
+	nm := bridge.NewNetworkMonitor(100)
+	seedRetainedBody(nm)
+	h := newNetworkTestHandler(nm)
+
+	list := httptest.NewRecorder()
+	h.HandleNetwork(list, httptest.NewRequest("GET", "/network?tabId=tab1", nil))
+	var listed struct {
+		Entries []bridge.NetworkEntry `json:"entries"`
+	}
+	if err := json.Unmarshal(list.Body.Bytes(), &listed); err != nil || len(listed.Entries) != 1 {
+		t.Fatalf("list = %s (%v), want one entry", list.Body.String(), err)
+	}
+
+	detailReq := httptest.NewRequest("GET", "/network/data-1?tabId=tab1&body=true", nil)
+	detailReq.SetPathValue("requestId", "data-1")
+	detail := httptest.NewRecorder()
+	h.HandleNetworkByID(detail, detailReq)
+	var got map[string]any
+	if err := json.Unmarshal(detail.Body.Bytes(), &got); err != nil {
+		t.Fatalf("detail = %s: %v", detail.Body.String(), err)
+	}
+
+	if listed.Entries[0].ResponseBody != `{"v":42}` || got["responseBody"] != listed.Entries[0].ResponseBody {
+		t.Fatalf("list body %q vs detail body %v, want both {\"v\":42}", listed.Entries[0].ResponseBody, got["responseBody"])
+	}
+}
+
+func TestParseWaitRetainedTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		query   string
+		want    time.Duration
+		wantErr bool
+	}{
+		{"", defaultWaitRetainedTimeout, false},
+		{"timeoutMs=20", 20 * time.Millisecond, false},
+		{"timeoutMs=0", 0, false},
+		{"timeoutMs=-5", 0, false},
+		{"timeoutMs=999999", maxWaitRetainedTimeout, false},
+		{"timeoutMs=abc", 0, true},
+		{"timeoutMs=1.5", 0, true},
+	} {
+		got, err := parseWaitRetainedTimeout(httptest.NewRequest("GET", "/network/x?"+tc.query, nil))
+		if (err != nil) != tc.wantErr || (!tc.wantErr && got != tc.want) {
+			t.Errorf("parseWaitRetainedTimeout(%q) = %v, %v; want %v, error %v", tc.query, got, err, tc.want, tc.wantErr)
+		}
+	}
+}
+
+func TestHandleNetworkByIDRefusesABadTimeoutMsWhateverTheBodyState(t *testing.T) {
+	cases := map[string]struct {
+		entry bridge.NetworkEntry
+		query string
+	}{
+		"body pending":      {bridge.NetworkEntry{RequestID: "r", Finished: true, BodyPending: true}, "body=true&bodyMode=retained-preferred&timeoutMs=abc"},
+		"body arrived":      {bridge.NetworkEntry{RequestID: "r", Finished: true, BodyRetained: true, ResponseBody: "{}"}, "body=true&bodyMode=retained-preferred&timeoutMs=abc"},
+		"no body requested": {bridge.NetworkEntry{RequestID: "r", Finished: true}, "timeoutMs=abc"},
+		"unknown request":   {bridge.NetworkEntry{RequestID: "other", Finished: true}, "timeoutMs=1.5"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			nm := bridge.NewNetworkMonitor(100)
+			nm.GetOrCreateBufferForTest("tab1").Add(tc.entry)
+			h := newNetworkTestHandler(nm)
+
+			req := httptest.NewRequest("GET", "/network/r?"+tc.query, nil)
+			req.SetPathValue("requestId", "r")
+			w := httptest.NewRecorder()
+			h.HandleNetworkByID(w, req)
+			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"bad_request"`) || !strings.Contains(w.Body.String(), "timeoutMs") {
+				t.Fatalf("%s = %d %s, want 400 bad_request naming timeoutMs", tc.query, w.Code, w.Body.String())
+			}
+		})
+	}
 }

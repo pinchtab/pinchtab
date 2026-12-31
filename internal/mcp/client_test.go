@@ -144,6 +144,29 @@ func TestClientAuthHeaderAbsentWhenNoToken(t *testing.T) {
 	}
 }
 
+func TestClientAuthHeaderSchemeFollowsTheTokenKind(t *testing.T) {
+	for token, want := range map[string]string{
+		"ses_abc123":   "Session ses_abc123",
+		"server-token": "Bearer server-token",
+	} {
+		t.Run(token, func(t *testing.T) {
+			var got string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				got = r.Header.Get("Authorization")
+				_, _ = io.WriteString(w, `{}`)
+			}))
+			defer srv.Close()
+
+			if _, _, err := NewClient(srv.URL, token).Get(context.Background(), "/health", nil); err != nil {
+				t.Fatal(err)
+			}
+			if got != want {
+				t.Fatalf("Authorization = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 // Option 3: MCP calls the public front door with a bearer token, so the ingress strip layer
 // drops inbound X-PinchTab-* headers. It must not set X-PinchTab-Source (a silent no-op that
 // falsely claimed attribution) and correctly falls back to "client"; X-Agent-Id is not

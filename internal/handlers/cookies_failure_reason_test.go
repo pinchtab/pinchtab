@@ -12,8 +12,7 @@ import (
 	"github.com/pinchtab/pinchtab/internal/config"
 )
 
-// refusingCookieBridge stores nothing and says why, which is what CDP does for a domain
-// mismatch, an invalid SameSite or Secure on a plain-http URL.
+// refusingCookieBridge stores nothing and says why, the shape of a CDP refusal.
 type refusingCookieBridge struct {
 	*mockBridge
 	reason string
@@ -31,15 +30,15 @@ type errCookieRefused struct{ reason string }
 
 func (e errCookieRefused) Error() string { return e.reason }
 
-// The counts alone are not actionable: a domain mismatch, an invalid SameSite and
-// Secure-on-http are all "failed: 1" and want three different corrections. A caller that
-// learns only the count cannot tell a malformed request from a retryable one, and both the
-// CLI and the MCP tool can only report what the endpoint says.
+// The counts alone are not actionable: every refusal is "failed: 1" and each wants a
+// different correction. A caller that learns only the count cannot tell a malformed
+// request from a retryable one, and both the CLI and the MCP tool can only report what
+// the endpoint says.
 func TestHandleSetCookies_ReportsWhyACookieWasRefused(t *testing.T) {
-	h := New(&refusingCookieBridge{mockBridge: &mockBridge{}, reason: "invalid sameSite value"},
+	h := New(&refusingCookieBridge{mockBridge: &mockBridge{}, reason: "domain mismatch"},
 		&config.RuntimeConfig{AllowCookies: true}, nil, nil, nil)
 
-	body := `{"cookies":[{"name":"sid","value":"abc","sameSite":"Sometimes"}]}`
+	body := `{"cookies":[{"name":"sid","value":"abc","domain":"other.example"}]}`
 	req := httptest.NewRequest("POST", "/cookies", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
@@ -72,7 +71,7 @@ func TestHandleSetCookies_ReportsWhyACookieWasRefused(t *testing.T) {
 	if got.Failures[0].Name != "sid" || got.Failures[0].Index != 0 {
 		t.Errorf("failure = %+v, want index 0 and name sid so a multi-cookie request says which", got.Failures[0])
 	}
-	if !strings.Contains(got.Failures[0].Error, "invalid sameSite value") {
+	if !strings.Contains(got.Failures[0].Error, "domain mismatch") {
 		t.Errorf("failure error = %q, want the reason the browser gave", got.Failures[0].Error)
 	}
 }
@@ -80,7 +79,7 @@ func TestHandleSetCookies_ReportsWhyACookieWasRefused(t *testing.T) {
 // A request where everything landed must not carry an empty failures array — a caller
 // checking for the key's presence would read that as a partial failure.
 func TestHandleSetCookies_OmitsFailuresWhenEveryCookieLands(t *testing.T) {
-	h := New(&mockBridge{}, &config.RuntimeConfig{AllowCookies: true}, nil, nil, nil)
+	h := New(&cookieJarBridge{}, &config.RuntimeConfig{AllowCookies: true}, nil, nil, nil)
 
 	body := `{"url":"https://example.com/","cookies":[{"name":"sid","value":"abc"}]}`
 	req := httptest.NewRequest("POST", "/cookies", strings.NewReader(body))

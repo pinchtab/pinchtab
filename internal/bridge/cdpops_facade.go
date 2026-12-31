@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"time"
@@ -15,17 +16,18 @@ var (
 	ImageBlockPatterns  = bridgecdpops.ImageBlockPatterns
 	MediaBlockPatterns  = bridgecdpops.MediaBlockPatterns
 	ErrTooManyRedirects = bridgecdpops.ErrTooManyRedirects
+	ErrPageLoadFailed   = bridgecdpops.ErrPageLoadFailed
 	ErrElementOccluded  = bridgecdpops.ErrElementOccluded
 	ErrElementHidden    = bridgecdpops.ErrElementHidden
 	ErrElementBlocked   = bridgecdpops.ErrElementBlocked
 	ErrElementOffscreen = bridgecdpops.ErrElementOffscreen
 )
 
-func NavigatePage(ctx context.Context, url string) error {
+func NavigatePage(ctx context.Context, url string) (int, error) {
 	return bridgecdpops.NavigatePage(ctx, url)
 }
 
-func NavigatePageWithRedirectLimit(ctx context.Context, url string, maxRedirects int) error {
+func NavigatePageWithRedirectLimit(ctx context.Context, url string, maxRedirects int) (int, error) {
 	return bridgecdpops.NavigatePageWithRedirectLimit(ctx, url, maxRedirects)
 }
 
@@ -51,9 +53,12 @@ func ScrollIntoViewAndGetBox(ctx context.Context, nodeID int64) (map[string]any,
 	if err := bridgecdpops.ScrollIntoViewIfNeeded(ctx, nodeID); err != nil {
 		return nil, err
 	}
-	box, ok := ElementBorderBox(ctx, nodeID)
-	if !ok {
+	box, err := ElementBorderBox(ctx, nodeID)
+	if errors.Is(err, ErrNoBoxModel) {
 		return nil, fmt.Errorf("element has no box model (backendNodeId=%d)", nodeID)
+	}
+	if err != nil {
+		return nil, err
 	}
 	return map[string]any{
 		"scrolled": true,
@@ -138,7 +143,7 @@ func FillByNodeID(ctx context.Context, nodeID int64, value string) error {
 	return bridgecdpops.FillByNodeID(ctx, nodeID, value)
 }
 
-func SelectByNodeID(ctx context.Context, nodeID int64, value string) error {
+func SelectByNodeID(ctx context.Context, nodeID int64, value string) (string, error) {
 	return bridgecdpops.SelectByNodeID(ctx, nodeID, value)
 }
 
@@ -147,5 +152,5 @@ func ReadInputValue(ctx context.Context, nodeID int64) (string, error) {
 }
 
 func ScrollByNodeID(ctx context.Context, nodeID int64) error {
-	return bridgecdpops.ScrollByNodeID(ctx, nodeID)
+	return bridgecdpops.ScrollIntoViewIfNeeded(ctx, nodeID)
 }

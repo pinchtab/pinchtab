@@ -34,7 +34,10 @@ Notes:
   (an explicit `scrollX`/`scrollY` of zero on both axes is an error). An explicit zero on one
   axis (`--dy 0 --dx 500`) is a real scroll and passes through. Only a request with no delta
   and no target at all scrolls down by the default 120px
-- a direction keyword (`up`, `down`, `left`, `right`) scrolls 800px per step
+- a direction keyword (`up`, `down`, `left`, `right`) scrolls 800px per step; `top` and
+  `bottom` jump to that end of the page (`pinchtab scroll bottom`)
+- the raw API jumps to a page end with `{"kind":"scroll","scrollTo":"bottom"}` (or `"top"`);
+  it takes no selector, coordinates or distance, and the result reports the landing `scrollY`
 
 - use `--snap` to output an interactive snapshot after scrolling
 - use `--snap-diff` to output only the changes from the previous snapshot

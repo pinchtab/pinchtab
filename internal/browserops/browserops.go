@@ -71,6 +71,7 @@ type SnapshotNode struct {
 	Value       string `json:"value,omitempty"`
 	Depth       int    `json:"depth"`
 	Interactive bool   `json:"interactive,omitempty"`
+	Parent      string `json:"-"`
 }
 
 type SnapshotResult struct {

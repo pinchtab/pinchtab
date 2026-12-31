@@ -152,6 +152,7 @@ func allCapabilities(t *testing.T, tmpDir string) *config.RuntimeConfig {
 		AllowCookies:          true,
 		AllowNetworkIntercept: true,
 		AllowUpload:           true,
+		AllowClipboard:        true,
 		AllowStateExport:      true,
 		AllowMemory:           true,
 
@@ -561,7 +562,7 @@ var mustDeclareDialogGuard = []string{
 	"GET /value", "GET /attr", "GET /count", "GET /box", "GET /visible", "GET /enabled", "GET /checked",
 	"GET /pdf", "POST /pdf", "GET /timing", "GET /a11y/audit", "GET /memory", "POST /memory/snapshot",
 	"POST /action", "POST /actions", "POST /macro", "POST /wait", "POST /find", "POST /extract", "POST /evaluate",
-	"POST /upload", "POST /solve", "POST /solve/{name}", "GET /download",
+	"POST /upload", "POST /solve", "POST /solve/{name}", "GET /download", "POST /clipboard/paste",
 	"POST /emulation/viewport", "POST /emulation/geolocation", "POST /emulation/offline",
 	"POST /emulation/headers", "POST /emulation/credentials", "POST /emulation/media",
 	"POST /fingerprint/rotate",

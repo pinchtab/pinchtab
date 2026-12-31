@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -130,6 +129,18 @@ func (h *Handlers) resolveSelectorNodeIDInFrame(ctx context.Context, tabID, raw,
 		return req.NodeID, err
 	}
 	return bridge.ResolveUnifiedSelectorInFrame(ctx, sel, cache, frameID)
+}
+
+func (h *Handlers) resolveSelectorNodeIDWithinNode(ctx context.Context, tabID, raw string, scopeBackendNodeID int64) (int64, error) {
+	if scopeBackendNodeID == 0 {
+		return h.resolveSelectorNodeID(ctx, tabID, raw)
+	}
+	sel := selector.Parse(raw)
+	req := bridge.ActionRequest{}
+	if _, handled, err := h.resolveSemanticTarget(ctx, tabID, h.selectorFrameID(tabID), scopeBackendNodeID, sel, &req); handled {
+		return req.NodeID, err
+	}
+	return bridge.ResolveUnifiedSelectorWithinNode(ctx, sel, h.Bridge.GetRefCache(tabID), scopeBackendNodeID)
 }
 
 func ownerRefForFrame(cache *bridge.RefCache, frameID string) string {
@@ -398,8 +409,8 @@ func (h *Handlers) HandleFrame(w http.ResponseWriter, r *http.Request) {
 	tabID := r.URL.Query().Get("tabId")
 	var req frameRequest
 	if r.Method != http.MethodGet {
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodySize)).Decode(&req); err != nil {
-			httpx.Error(w, 400, fmt.Errorf("decode: %w", err))
+		var ok bool
+		if req, ok = decodeJSONBody[frameRequest](w, r); !ok {
 			return
 		}
 		if req.TabID != "" {
@@ -425,7 +436,7 @@ func (h *Handlers) HandleFrame(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.TrimSpace(req.Target) == "" {
-		httpx.Error(w, 400, fmt.Errorf("missing required field 'target'"))
+		respondMissingParameter(w, missingParameter("target"))
 		return
 	}
 

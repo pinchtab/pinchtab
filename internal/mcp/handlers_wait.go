@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -68,5 +69,27 @@ func callWaitEndpoint(ctx context.Context, c *Client, r mcp.CallToolRequest, pay
 	if tabID := optString(r, "tabId"); tabID != "" {
 		payload["tabId"] = tabID
 	}
-	return toolResult(c.Post(ctx, routedPath(r, "/wait"), payload))
+	body, code, err := c.Post(ctx, routedPath(r, "/wait"), payload)
+	if err == nil && code < 400 {
+		if reason := waitNotSatisfied(body); reason != "" {
+			return mcp.NewToolResultError(reason), nil
+		}
+	}
+	return toolResult(body, code, err)
+}
+
+func waitNotSatisfied(body []byte) string {
+	var reply struct {
+		Waited    *bool  `json:"waited"`
+		Error     string `json:"error"`
+		LastError string `json:"lastError"`
+	}
+	if json.Unmarshal(body, &reply) != nil || reply.Waited == nil || *reply.Waited {
+		return ""
+	}
+	reason := "wait not satisfied: " + reply.Error
+	if reply.LastError != "" {
+		reason += "; last error: " + reply.LastError
+	}
+	return reason
 }

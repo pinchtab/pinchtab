@@ -7,7 +7,9 @@ pinchtab server                         # Start the full server (dashboard + API
 pinchtab server -b                      # Start it detached; logs go to <stateDir>/server.log
 pinchtab server -v                      # Full startup banner, and log at debug level
 pinchtab server --log-level warn        # Record warnings and errors only
-pinchtab server stop                    # Stop the running server (foreground or background)
+pinchtab server list [--json]           # List detached servers from their pid files: port, pid, URL, started-at, alive|stale
+pinchtab server list --prune            # Also remove pid files whose process is gone or reused (never signals a process); rows print pruned=true
+pinchtab server stop [--port <port>]    # Stop the running server (foreground or background)
 pinchtab server restart                 # Stop + restart in background (applies config changes)
 pinchtab bridge                         # Start the bridge-only runtime
 pinchtab bridge --log-level debug       # Bridge threshold (same precedence as server)
@@ -16,7 +18,7 @@ pinchtab dashboard                      # Open the dashboard in your browser (--
 pinchtab session create --agent-id <id> # Create an agent session (--grant limits it to capability groups)
 pinchtab session list                   # List agent sessions
 pinchtab session info                   # Show the current agent session
-pinchtab session revoke <session-id>    # Revoke an agent session
+pinchtab session revoke [session-id]    # Revoke an agent session (no id: your own, from PINCHTAB_SESSION)
 pinchtab daemon                         # Show daemon status
 pinchtab daemon install                 # Install as a background service
 pinchtab daemon start                   # Start the background service
@@ -214,7 +216,7 @@ pinchtab styles [selector]              # Computed styles (root element when omi
 pinchtab title                          # Current tab title
 pinchtab url                            # Current tab URL
 pinchtab value <ref>                    # Current value of a form element
-pinchtab attr <ref> <name>              # Value of one HTML attribute
+pinchtab attr <ref> <name>              # Value of one HTML attribute (exit 3 when absent)
 pinchtab box <ref>                      # Bounding box of an element
 pinchtab checked <ref>                  # Whether an element is checked
 pinchtab enabled <ref>                  # Whether an element is enabled
@@ -290,12 +292,12 @@ pinchtab keyboard type <text>           # Type at the focused element
 pinchtab keyboard inserttext <text>     # Insert text without key events
 pinchtab keydown <key>                  # Hold a key down
 pinchtab keyup <key>                    # Release a key
-pinchtab wait <selector>                # Wait for selector to be visible
-pinchtab wait <selector> --state hidden # Wait for selector to disappear
+pinchtab wait <ref|selector>            # Wait for the element to be rendered (present but display:none keeps waiting); e5, ref:e5, css, xpath: or text:
+pinchtab wait <ref|selector> --state hidden # Wait for the element to be hidden or removed; an unknown ref answers 404 ref_not_found
 pinchtab wait <ms>                      # Fixed duration sleep (escape hatch; max 30000ms — prefer condition-based waits)
 pinchtab wait --text <text>             # Wait for page text to appear
 pinchtab wait --not-text <text>         # Wait for page text to disappear
-pinchtab wait --url <glob>              # Wait for URL match (glob: **, *, ?)
+pinchtab wait --url <glob>              # Wait for URL match (glob: ** and * only, a ? starts the query; must match the URL's end, query ignored unless the glob has one: **/dashboard fits /dashboard?tab=1, not ?next=/dashboard)
 pinchtab wait --load <state>            # state: ready-state | content-loaded | network-idle
                                         #   ready-state    → document.readyState === 'complete'
                                         #   content-loaded → readyState in {interactive, complete}
@@ -303,7 +305,7 @@ pinchtab wait --load <state>            # state: ready-state | content-loaded | 
 pinchtab wait --fn <expression>         # Wait for JS to become truthy
 pinchtab wait ... --timeout-ms <ms>     # Override timeout in ms (default 10000, max 30000); --timeout is a deprecated alias
 pinchtab network                        # List captured network requests
-pinchtab network <requestId>            # Show one request in detail
+pinchtab network <requestId>            # Show one request in detail (needs security.allowNetworkIntercept, else 403 network_intercept_disabled)
 pinchtab network --stream               # Stream network entries
 pinchtab network --clear                # Clear captured network data
 pinchtab network route <url> --abort    # Block matching requests (--body '<json>' fulfills instead)
@@ -312,7 +314,7 @@ pinchtab network rules                  # List interception rules
 # HAR / NDJSON export is available over HTTP (no dedicated CLI subcommand):
 #   curl http://127.0.0.1:9867/network/export                 → HAR 1.2 archive
 #   curl http://127.0.0.1:9867/network/export?format=ndjson   → NDJSON (one entry per line)
-#   curl http://127.0.0.1:9867/network/export?body=1          → include response bodies
+#   curl http://127.0.0.1:9867/network/export?body=true       → include response bodies (needs security.allowNetworkIntercept)
 #   curl http://127.0.0.1:9867/network/export/stream          → live HAR stream
 # Per-tab variants live under /tabs/{id}/network/export[/stream].
 pinchtab dialog accept [text]           # Accept alert/confirm/prompt
@@ -324,10 +326,12 @@ pinchtab errors --clear                 # Clear browser error logs
 pinchtab clipboard read                 # Read server-side clipboard text
 pinchtab clipboard write <text>         # Write clipboard text
 pinchtab clipboard copy <text>          # Alias for write
-pinchtab clipboard paste                # Alias for read
+pinchtab clipboard paste [--tab <id>]   # Paste the stored text into the tab's focused element
 pinchtab cache clear                    # Clear browser HTTP disk cache
 pinchtab cache status                   # Check if cache can be cleared
 ```
+
+The clipboard is a store on the server, not the page's: a copy event in the page does not reach it, and Ctrl+V does not read it. `clipboard paste` fires a `paste` event carrying the text on the focused element and, if the page did not call `preventDefault`, inserts the text; with nothing focused it fails and names the tab, so focus or click a field first.
 
 Manual handoff and resume are available via CLI and API:
 
@@ -414,6 +418,7 @@ pinchtab state delete <name>            # Delete a saved state file
 pinchtab state clean --older-than <h>   # Remove state files older than <h> hours (default 24)
 pinchtab cookies get                    # Cookies for the tab's current page (--name, --url)
 pinchtab cookies set <name> <value>     # Set a cookie (--domain, --path, --secure, --http-only, --same-site)
+pinchtab cookies delete <name>          # Delete one cookie (--url, --domain, --path; default: the tab's current page)
 pinchtab cookies clear                  # Clear ALL browser cookies, every origin
 ```
 
@@ -608,3 +613,16 @@ pinchtab network --json                 # JSON: {"entries":[...],"count":5}
 **For scripts and automation**: Always use `--json` when piping output or parsing programmatically. Human-readable formats may change between versions and are not guaranteed to be stable. The JSON schema is the stable contract.
 
 Commands with `--json` include: `tab`, `frame`, `network`, `click`, `type`, `scroll`, `nav`, `back`, `forward`, `reload`, `wait`, `find`, `extract`, `eval`, and most action commands.
+
+## Exit Codes
+
+Every command exits with the code its failure class documents, so a script can branch on `$?` without parsing stderr:
+
+| Exit | Meaning |
+| ---- | ------- |
+| 0 | Success |
+| 1 | Usage: a bad flag, a missing argument or an unknown command. The CLI's own check, never a server reply |
+| 2 | Runtime: the server answered 4xx/5xx with any other code (401, 500, tab_not_found, ...), or the request never reached it (connection refused) |
+| 3 | Not found: the ref or selector did not resolve (`element_not_found`), or the element cannot take the action (`not_fillable`, `not_focusable`, `not_checkable`, `not_uncheckable`, `not_editable`, `not_visible`, `not_a_select`, `element_replaced`), or `attr` asked for an attribute the element does not carry |
+| 4 | Timeout: a 504, or an error code of `timeout` |
+| 5 | IDPI: blocked by the prompt-injection guard (`idpi_blocked`, `idpi_domain_blocked`) |

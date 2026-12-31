@@ -118,6 +118,8 @@ pinchtab press Tab
 pinchtab press Escape
 ```
 
+Key names are case-insensitive. A key that is neither a named key nor a single character (a typo such as `Entr`) is refused with `unknown_key` and nothing is typed.
+
 ### `pinchtab hover <ref>`
 Hover over an element to trigger tooltips or hover styles.
 
@@ -148,7 +150,8 @@ pinchtab scroll 800            # scroll page down 800px
 pinchtab scroll -300           # scroll page up 300px
 pinchtab scroll --dy -300      # the same, as a flag
 pinchtab scroll --dx -120      # scroll page left 120px
-pinchtab scroll down           # named direction: down, left, right, up
+pinchtab scroll down           # named direction: down, left, right, up, top, bottom (top/bottom jump to the page end)
+pinchtab scroll bottom         # jump to the end of the page, e.g. to load more of an infinite feed
 pinchtab scroll '#footer'      # scroll a CSS selector into view
 pinchtab scroll e20            # scroll an element ref into view
 pinchtab scroll 800 --snap-diff
@@ -291,6 +294,8 @@ pinchtab network --filter api
 pinchtab network <requestId> --body
 ```
 
+`pinchtab network <requestId>` and body exports (`/network/export?body=true`) need `security.allowNetworkIntercept`; with it off they answer 403 `network_intercept_disabled`.
+
 > **Sensitive data:** Request bodies and exports may contain cookies, tokens, or personal data. Obtain explicit approval before inspecting bodies or exporting data, keep redaction enabled, and delete artifacts after use.
 
 ### `pinchtab console`
@@ -327,6 +332,7 @@ pinchtab cookies get --name session             # one cookie
 pinchtab cookies get --url https://example.com  # read another origin
 pinchtab cookies set session abc123             # reuse a session without replaying a saved state
 pinchtab cookies set session ""                 # blank the value without deleting the cookie
+pinchtab cookies delete session                 # one cookie, matched against the tab's current page (--url/--domain/--path)
 pinchtab cookies clear                          # every cookie in the browser, all origins
 ```
 
@@ -340,8 +346,9 @@ pinchtab cookies clear                          # every cookie in the browser, a
 | `--secure` | `set` | Mark the cookie Secure |
 | `--http-only` | `set` | Mark the cookie HttpOnly |
 | `--tab <id>` | `get`, `set` | Target a specific tab |
+| `--json` | all | Print the full JSON reply (`get` prints it by default; `set`, `delete`, `clear` say `OK` without it) |
 
-`cookies clear` affects **all origins** and cannot be scoped to one tab or one domain — there is no per-cookie removal verb, and `--tab` is deliberately not offered on it. Nothing in the CLI restores what it removes: re-set what you need with `cookies set`, or reload a saved state with `state load`.
+`cookies clear` affects **all origins** and cannot be scoped to one tab or one domain (`cookies delete <name>` is the per-cookie verb), and `--tab` is deliberately not offered on it. Nothing in the CLI restores what it removes: re-set what you need with `cookies set`, or reload a saved state with `state load`.
 
 Requires `security.allowCookies: true`.
 
@@ -367,15 +374,18 @@ pinchtab storage clear --all              # both stores in one call
 | `--key <key>` | `get`, `delete` | Same as the `<key>` argument; give one or the other, never both |
 | `--all` | `clear` | Clear both stores in one call |
 | `--tab <id>` | all | Target a specific tab |
+| `--json` | all | Print the full JSON reply (every storage verb already does by default; the flag is accepted for parity) |
 
 `storage delete` needs a key: a bare `storage delete` is refused and names `storage clear`, which is the only verb that wipes a store. `storage clear` clears the store `--type` selects — localStorage unless you pass `--type session` — for the tab's origin, and `clear --all` empties both. `--all` is registered on `clear` only; `delete --all` is refused as an unknown flag.
 
 ### `pinchtab clipboard`
-Read and write the server's shared clipboard (not the page's).
+A store on the server, not the page's clipboard: a copy in the page does not reach it, and `press Control+v` does not read it. `paste` delivers the stored text to the tab's focused element (a `paste` event first, then insertText unless the page handled the event) and fails when nothing is focused.
 
 ```bash
-pinchtab clipboard write "text"   # alias: copy
-pinchtab clipboard read           # alias: paste
+pinchtab clipboard write "text"        # alias: copy
+pinchtab clipboard read
+pinchtab clipboard paste --tab <id>    # focus or click the field first
+pinchtab clipboard read --json         # {"text": ...}; every clipboard verb takes --json for the full reply
 ```
 
 ### `pinchtab memory`
@@ -443,8 +453,8 @@ List running PinchTab instances across profiles (`pinchtab instances` is a depre
 ### Other commands agents commonly need
 
 ```bash
-pinchtab wait "#results"          # a selector, or `wait 500` for ms; also --text, --url, --load
-pinchtab back | forward | reload
+pinchtab wait "#results"          # a ref (e5) or selector, waits until rendered (--state hidden: hidden or removed); `wait 500` for ms; also --text, --url, --load
+pinchtab back | forward | reload   # print the URL the tab is on; at the edge of the history back/forward move nothing and say so on stderr (--json: "navigated": false with a hint)
 pinchtab title | url | html
 pinchtab pdf --output page.pdf
 pinchtab dialog accept | dismiss  # answer a JS dialog; other page commands refuse with dialog_blocked while one is open
@@ -458,6 +468,19 @@ pinchtab state save <name> | load <name> | show <name> | delete <name> | list | 
 `pinchtab <command> --help` is the authoritative flag list.
 
 ---
+
+## Exit Codes
+
+Branch on the exit code before reading stderr: 3 means re-snapshot and pick another ref, 4 means retry or raise the budget, 5 means the page is blocked by policy, 2 means the server or the connection failed, 1 means your own invocation is wrong.
+
+| Exit | Meaning |
+| ---- | ------- |
+| 0 | Success |
+| 1 | Usage: a bad flag, a missing argument or an unknown command. The CLI's own check, never a server reply |
+| 2 | Runtime: the server answered 4xx/5xx with any other code (401, 500, tab_not_found, ...), or the request never reached it (connection refused) |
+| 3 | Not found: the ref or selector did not resolve (`element_not_found`), or the element cannot take the action (`not_fillable`, `not_focusable`, `not_checkable`, `not_uncheckable`, `not_editable`, `not_visible`, `not_a_select`, `element_replaced`), or `attr` asked for an attribute the element does not carry |
+| 4 | Timeout: a 504, or an error code of `timeout` |
+| 5 | IDPI: blocked by the prompt-injection guard (`idpi_blocked`, `idpi_domain_blocked`) |
 
 ## Known Quirks Summary
 

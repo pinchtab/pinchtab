@@ -2,16 +2,24 @@ package handlers
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 
+	"github.com/chromedp/cdproto/page"
+	"github.com/chromedp/chromedp"
 	"github.com/pinchtab/pinchtab/internal/bridge"
 	"github.com/pinchtab/pinchtab/internal/config"
-	"strings"
-	"unicode/utf8"
+	"github.com/pinchtab/pinchtab/internal/srccensus"
+	"github.com/pinchtab/pinchtab/internal/testbrowser"
+	"github.com/pinchtab/semantic"
 )
 
 func TestHandleText_NoTab(t *testing.T) {
@@ -667,6 +675,199 @@ func TestWriteTextResponse_MarkdownReusesTheTextGuard(t *testing.T) {
 		text, _ := envelope["text"].(string)
 		if !strings.Contains(text, "untrusted_web_content") {
 			t.Errorf("mode %q: body is not wrapped as untrusted content:\n%s", mode, text)
+		}
+	}
+}
+
+func TestHandleTextRefusesAnUnknownFormat(t *testing.T) {
+	h := New(&mockBridge{failTab: true}, &config.RuntimeConfig{}, nil, nil, nil)
+	for _, tc := range []struct {
+		format, wantHint string
+		wantStatus       int
+	}{
+		{format: "markdown", wantStatus: http.StatusBadRequest, wantHint: "mode=markdown"},
+		{format: "josn", wantStatus: http.StatusBadRequest},
+		{format: "text", wantStatus: http.StatusNotFound},
+		{format: "json", wantStatus: http.StatusNotFound},
+		{format: "plain", wantStatus: http.StatusNotFound},
+	} {
+		t.Run(tc.format, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			h.HandleText(w, httptest.NewRequest("GET", "/text?tabId=T&format="+tc.format, nil))
+			if w.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d: %s", w.Code, tc.wantStatus, w.Body.String())
+			}
+			if tc.wantStatus != http.StatusBadRequest {
+				return
+			}
+			var payload struct {
+				Code    string         `json:"code"`
+				Error   string         `json:"error"`
+				Details map[string]any `json:"details"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil {
+				t.Fatalf("decode: %v body=%s", err, w.Body.String())
+			}
+			if payload.Code != "invalid_format" || !strings.Contains(payload.Error, "json|text|plain") {
+				t.Errorf("refusal = %s, want invalid_format listing json|text|plain", w.Body.String())
+			}
+			hint, _ := payload.Details["hint"].(string)
+			if tc.wantHint == "" && hint != "" || !strings.Contains(hint, tc.wantHint) {
+				t.Errorf("hint = %q, want %q", hint, tc.wantHint)
+			}
+		})
+	}
+}
+
+func TestHandleTextTellsAnEmptyElementFromAMissingOne(t *testing.T) {
+	ctx := testbrowser.Context(t)
+	ctx, cancelTimeout := context.WithTimeout(ctx, 30*time.Second)
+	t.Cleanup(cancelTimeout)
+
+	html := `<h1>Title</h1><p id="out"></p>` +
+		`<iframe id="f" srcdoc="<p id='out'>framed</p><p id='inner'>only in frame</p>"></iframe>`
+	if err := chromedp.Run(ctx,
+		chromedp.Navigate("data:text/html;base64,"+base64.StdEncoding.EncodeToString([]byte(html))),
+		chromedp.WaitVisible("#f", chromedp.ByID)); err != nil {
+		t.Fatal(err)
+	}
+	var frameID string
+	if err := chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
+		tree, err := page.GetFrameTree().Do(ctx)
+		if err != nil {
+			return err
+		}
+		if len(tree.ChildFrames) != 1 {
+			return fmt.Errorf("want one child frame, got %d", len(tree.ChildFrames))
+		}
+		frameID = string(tree.ChildFrames[0].Frame.ID)
+		return nil
+	})); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := &config.RuntimeConfig{ActionTimeout: 5 * time.Second, DefaultBrowser: config.BrowserChrome, StateDir: t.TempDir()}
+	b := bridge.New(context.Background(), ctx, cfg)
+	b.RegisterTab("tab-text", ctx)
+	emptyNodeID, err := bridge.ResolveCSSToNodeID(ctx, "#out")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.SetRefCache("tab-text", &bridge.RefCache{Targets: map[string]bridge.RefTarget{"e0": {BackendNodeID: emptyNodeID}}})
+	h := New(b, cfg, nil, nil, nil)
+
+	read := func(t *testing.T, query string) (int, string) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		h.HandleText(w, httptest.NewRequest(http.MethodGet, "/text?tabId=tab-text&"+query, nil))
+		if w.Code != http.StatusOK {
+			return w.Code, w.Body.String()
+		}
+		var payload struct {
+			Text *string `json:"text"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil || payload.Text == nil {
+			t.Fatalf("decode %s: %v", w.Body.String(), err)
+		}
+		return w.Code, *payload.Text
+	}
+
+	for _, sel := range []string{"#out", "css:#out", "//p[@id='out']", "xpath://p[@id='out']"} {
+		if code, text := read(t, "selector="+url.QueryEscape(sel)); code != http.StatusOK || text != "" {
+			t.Errorf("empty element %s = %d %q, want 200 \"\"", sel, code, text)
+		}
+	}
+	if code, text := read(t, "ref=e0"); code != http.StatusOK || text != "" {
+		t.Errorf("empty element by ref = %d %q, want 200 \"\"", code, text)
+	}
+	for _, sel := range []string{"h1", "text:Title"} {
+		if code, text := read(t, "selector="+url.QueryEscape(sel)); code != http.StatusOK || text != "Title" {
+			t.Errorf("%s = %d %q, want 200 \"Title\"", sel, code, text)
+		}
+	}
+	for _, sel := range []string{"#missing", "//p[@id='missing']", "text:no such words", "ref:e9"} {
+		code, body := read(t, "selector="+url.QueryEscape(sel))
+		if code != http.StatusNotFound || !strings.Contains(body, "element_not_found") {
+			t.Errorf("missing %s = %d %s, want 404 element_not_found", sel, code, body)
+		}
+	}
+
+	b.SetFrameScope("tab-text", bridge.FrameScope{FrameID: frameID})
+	if code, text := read(t, "selector=%23inner"); code != http.StatusOK || text != "only in frame" {
+		t.Errorf("frame-scoped read = %d %q, want the frame's element", code, text)
+	}
+}
+
+type namedMatcher struct {
+	semantic.ElementMatcher
+	name  string
+	score float64
+}
+
+func (m namedMatcher) Find(_ context.Context, _ string, elements []semantic.ElementDescriptor, _ semantic.FindOptions) (semantic.FindResult, error) {
+	for _, el := range elements {
+		if el.Name == m.name {
+			return semantic.FindResult{
+				BestRef:   el.Ref,
+				BestScore: m.score,
+				Matches:   []semantic.ElementMatch{{Ref: el.Ref, Score: m.score, Role: el.Role, Name: el.Name}},
+			}, nil
+		}
+	}
+	return semantic.FindResult{}, nil
+}
+
+func newBrowserHandler(t *testing.T, ctx context.Context, tabID string) *Handlers {
+	t.Helper()
+	cfg := &config.RuntimeConfig{ActionTimeout: 5 * time.Second, DefaultBrowser: config.BrowserChrome, StateDir: t.TempDir()}
+	b := bridge.New(context.Background(), ctx, cfg)
+	b.RegisterTab(tabID, ctx)
+	return New(b, cfg, nil, nil, nil)
+}
+
+func TestHandleTextResolvesASemanticSelectorLikeBox(t *testing.T) {
+	ctx := testbrowser.Context(t)
+	ctx, cancelTimeout := context.WithTimeout(ctx, 30*time.Second)
+	t.Cleanup(cancelTimeout)
+	html := `<button id="cancel">Cancel</button><button>Delete account</button>`
+	if err := chromedp.Run(ctx,
+		chromedp.Navigate("data:text/html;base64,"+base64.StdEncoding.EncodeToString([]byte(html))),
+		chromedp.WaitVisible("#cancel", chromedp.ByID)); err != nil {
+		t.Fatal(err)
+	}
+	h := newBrowserHandler(t, ctx, "tab-semantic")
+	read := func() (int, string) {
+		w := httptest.NewRecorder()
+		h.HandleText(w, httptest.NewRequest(http.MethodGet, "/text?tabId=tab-semantic&selector="+url.QueryEscape("find:cancel button"), nil))
+		return w.Code, w.Body.String()
+	}
+
+	h.Matcher = namedMatcher{name: "Cancel", score: 0.9}
+	if code, body := read(); code != http.StatusOK || !strings.Contains(body, `"text":"Cancel"`) {
+		t.Fatalf("high-confidence find = %d %s, want 200 with the button text", code, body)
+	}
+
+	h.Matcher = namedMatcher{name: "Delete account", score: 0.4}
+	box := httptest.NewRecorder()
+	h.HandleGetBox(box, httptest.NewRequest(http.MethodGet, "/box?tabId=tab-semantic&selector="+url.QueryEscape("find:cancel button"), nil))
+	if box.Code != http.StatusOK || !strings.Contains(box.Body.String(), `"ref":"`) {
+		t.Fatalf("low-confidence find on /box = %d %s, want 200 with the best match", box.Code, box.Body.String())
+	}
+	if code, body := read(); code != http.StatusOK || !strings.Contains(body, `"text":"Delete account"`) {
+		t.Fatalf("low-confidence find on /text = %d %s, want 200 with the best match's text like /box", code, body)
+	}
+}
+
+func TestOnlyTheScopedResolversCallTheBridgeSelectorResolver(t *testing.T) {
+	allowed := map[string]bool{"action_selector_resolution.go": true, "frame.go": true}
+	pkg := srccensus.Load(t, ".", handlersSourceFileFloor)
+	sites := pkg.CallsAllowingNone("bridge.ResolveUnifiedSelector")
+	for _, callee := range []string{"bridge.ResolveUnifiedSelectorInFrame", "bridge.ResolveUnifiedSelectorWithinNode"} {
+		sites = append(sites, pkg.Calls(t, callee)...)
+	}
+	for _, site := range sites {
+		if !allowed[site.File] {
+			t.Errorf("%s resolves a selector without the semantic step: %s", site.File, site)
 		}
 	}
 }

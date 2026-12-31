@@ -31,7 +31,7 @@ func (h *Handlers) HandleDownload(w http.ResponseWriter, r *http.Request) {
 	}
 	dlURL := r.URL.Query().Get("url")
 	if dlURL == "" {
-		httpx.Error(w, 400, fmt.Errorf("url parameter required"))
+		respondMissingParameter(w, missingParameter("url"))
 		return
 	}
 	maxDownloadBytes := h.Config.EffectiveDownloadMaxBytes()
@@ -219,7 +219,7 @@ func (h *Handlers) writeDownloadResponse(w http.ResponseWriter, body []byte, mim
 
 	if output == "file" {
 		if filePath == "" {
-			httpx.Error(w, 400, fmt.Errorf("path required when output=file"))
+			respondMissingParameter(w, missingParameter("path").withHint("output=file needs a destination path"))
 			return
 		}
 		safe, pathErr := httpx.SafeCreatePath(h.Config.StateDir, filePath)

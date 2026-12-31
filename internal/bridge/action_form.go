@@ -7,42 +7,62 @@ import (
 	"time"
 
 	"github.com/chromedp/chromedp"
+	bridgecdpops "github.com/pinchtab/pinchtab/internal/bridge/cdpops"
 )
 
-const checkableStateJS = `function() {
+// CheckableStateJS is the one definition of a checkable control, shared by the
+// check actions and GET /checked.
+const CheckableStateJS = `function() {
 	var tag = this.tagName ? this.tagName.toLowerCase() : "";
 	var type = (this.type || "").toLowerCase();
 	if (tag === "input" && (type === "checkbox" || type === "radio")) {
 		return {kind: type, state: this.checked ? "true" : "false"};
 	}
 	var role = (this.getAttribute && this.getAttribute("role") || "").toLowerCase();
-	if (role === "checkbox") {
+	if (["checkbox", "radio", "switch", "menuitemcheckbox", "menuitemradio"].indexOf(role) >= 0) {
 		var aria = (this.getAttribute("aria-checked") || "").toLowerCase();
 		if (aria === "true" || aria === "false" || aria === "mixed") {
-			return {kind: "aria-checkbox", state: aria};
+			return {kind: "aria-" + role, state: aria};
 		}
-		return {error: "role=checkbox requires aria-checked=true, false, or mixed"};
+		return {error: "role=" + role + " requires aria-checked=true, false, or mixed"};
 	}
-	return {error: "element is not a checkbox, radio, or role=checkbox control (got " + tag + "[type=" + type + "][role=" + role + "])"};
+	return {error: "element is not a checkbox, radio, or ARIA checkable control (got " + tag + "[type=" + type + "][role=" + role + "])"};
 }`
 
-type checkableState struct {
+// CheckableState is what CheckableStateJS reports: State is "true", "false" or
+// "mixed", or Error names why the element is not checkable.
+type CheckableState struct {
 	Error string `json:"error"`
 	Kind  string `json:"kind"`
 	State string `json:"state"`
 }
 
-func readCheckableState(ctx context.Context, objectID string) (checkableState, error) {
+func (s CheckableState) Refusal() error {
+	if s.Error == "" {
+		return nil
+	}
+	return &bridgecdpops.ElementStateError{State: bridgecdpops.ElementNotCheckable, Reason: s.Error}
+}
+
+func (s CheckableState) UncheckRefusal() error {
+	if s.State != "true" || (s.Kind != "radio" && s.Kind != "aria-radio" && s.Kind != "aria-menuitemradio") {
+		return nil
+	}
+	return &bridgecdpops.ElementStateError{State: bridgecdpops.ElementNotUncheckable,
+		Reason: "a checked radio cannot be unchecked: check another option in its group instead"}
+}
+
+func readCheckableState(ctx context.Context, objectID string) (CheckableState, error) {
 	var callResult json.RawMessage
 	err := chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
 		return chromedp.FromContext(ctx).Target.Execute(ctx, "Runtime.callFunctionOn", map[string]any{
-			"functionDeclaration": checkableStateJS,
+			"functionDeclaration": CheckableStateJS,
 			"objectId":            objectID,
 			"returnByValue":       true,
 		}, &callResult)
 	}))
 	if err != nil {
-		return checkableState{}, err
+		return CheckableState{}, err
 	}
 	var response struct {
 		Result struct {
@@ -50,24 +70,31 @@ func readCheckableState(ctx context.Context, objectID string) (checkableState, e
 		} `json:"result"`
 	}
 	if err := json.Unmarshal(callResult, &response); err != nil {
-		return checkableState{}, err
+		return CheckableState{}, err
 	}
-	var state checkableState
+	var state CheckableState
 	if err := json.Unmarshal(response.Result.Value, &state); err != nil {
-		return checkableState{}, err
+		return CheckableState{}, err
 	}
-	if state.Error != "" {
-		return checkableState{}, fmt.Errorf("%s", state.Error)
+	if err := state.Refusal(); err != nil {
+		return CheckableState{}, err
 	}
 	return state, nil
 }
 
 func (b *Bridge) actionFocus(ctx context.Context, req ActionRequest) (map[string]any, error) {
+	nodeID := req.NodeID
 	if req.Selector != "" {
-		return map[string]any{"focused": true}, chromedp.Run(ctx, chromedp.Focus(req.Selector, chromedp.ByQuery))
+		node, err := firstNodeBySelector(ctx, req.Selector)
+		if err != nil {
+			return nil, err
+		}
+		nodeID = int64(node.BackendNodeID)
 	}
-	if req.NodeID > 0 {
-		return map[string]any{"focused": true}, focusBackendNode(ctx, req.NodeID)
+	if nodeID > 0 {
+		if err := focusBackendNode(ctx, nodeID); err != nil {
+			return nil, err
+		}
 	}
 	return map[string]any{"focused": true}, nil
 }
@@ -77,20 +104,22 @@ func (b *Bridge) actionSelect(ctx context.Context, req ActionRequest) (map[strin
 	if !supplied {
 		return nil, fmt.Errorf(`select requires "value" (or "text"); send "value": "" to select an empty-valued option`)
 	}
-	// Both paths route through SelectByNodeID so they share its
-	// value-then-text match fallback. This lets callers pass either the
-	// `<option value="...">` attribute or the option's visible text.
-	if req.NodeID > 0 {
-		return map[string]any{"selected": val}, SelectByNodeID(ctx, req.NodeID, val)
-	}
-	if req.Selector != "" {
+	nodeID := req.NodeID
+	if nodeID <= 0 {
+		if req.Selector == "" {
+			return nil, NewInvalidActionRequestError("need selector or ref")
+		}
 		node, err := firstNodeBySelector(ctx, req.Selector)
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"selected": val}, SelectByNodeID(ctx, int64(node.BackendNodeID), val)
+		nodeID = int64(node.BackendNodeID)
 	}
-	return nil, NewInvalidActionRequestError("need selector or ref")
+	matchedBy, err := SelectByNodeID(ctx, nodeID, val)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"selected": val, "matchedBy": matchedBy}, nil
 }
 
 func (b *Bridge) actionCheck(ctx context.Context, req ActionRequest) (map[string]any, error) {
@@ -105,58 +134,38 @@ func (b *Bridge) actionUncheck(ctx context.Context, req ActionRequest) (map[stri
 // If wantChecked is true, it ensures the element is checked; if false, unchecked.
 // It only clicks if the current state differs from the desired state.
 func checkUncheck(ctx context.Context, req ActionRequest, wantChecked bool) (map[string]any, error) {
-	// Resolve the element to an objectId via backendNodeId or CSS selector.
-	var resolveJS string
-	if req.NodeID > 0 {
-		// Resolve via backendNodeId using DOM.resolveNode (done below).
-	} else if req.Selector != "" {
-		resolveJS = req.Selector
-	} else {
-		return nil, NewInvalidActionRequestError("need selector, ref, or nodeId")
+	nodeID := req.NodeID
+	if nodeID <= 0 {
+		if req.Selector == "" {
+			return nil, NewInvalidActionRequestError("need selector, ref, or nodeId")
+		}
+		node, err := firstNodeBySelector(ctx, req.Selector)
+		if err != nil {
+			return nil, err
+		}
+		nodeID = int64(node.BackendNodeID)
+	}
+	if err := bridgecdpops.RefuseDisabled(ctx, nodeID); err != nil {
+		return nil, err
 	}
 
 	var objectID string
 	err := chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
-		if req.NodeID > 0 {
-			var result json.RawMessage
-			if err := chromedp.FromContext(ctx).Target.Execute(ctx, "DOM.resolveNode", map[string]any{
-				"backendNodeId": req.NodeID,
-			}, &result); err != nil {
-				return err
-			}
-			var resolved struct {
-				Object struct {
-					ObjectID string `json:"objectId"`
-				} `json:"object"`
-			}
-			if err := json.Unmarshal(result, &resolved); err != nil {
-				return err
-			}
-			objectID = resolved.Object.ObjectID
-			return nil
-		}
-		// CSS selector path
-		var evalResult json.RawMessage
-		if err := chromedp.FromContext(ctx).Target.Execute(ctx, "Runtime.evaluate", map[string]any{
-			"expression":    fmt.Sprintf(`document.querySelector(%q)`, resolveJS),
-			"returnByValue": false,
-		}, &evalResult); err != nil {
+		var result json.RawMessage
+		if err := chromedp.FromContext(ctx).Target.Execute(ctx, "DOM.resolveNode", map[string]any{
+			"backendNodeId": nodeID,
+		}, &result); err != nil {
 			return err
 		}
-		var er struct {
-			Result struct {
+		var resolved struct {
+			Object struct {
 				ObjectID string `json:"objectId"`
-				Type     string `json:"type"`
-				Subtype  string `json:"subtype"`
-			} `json:"result"`
+			} `json:"object"`
 		}
-		if err := json.Unmarshal(evalResult, &er); err != nil {
+		if err := json.Unmarshal(result, &resolved); err != nil {
 			return err
 		}
-		if er.Result.ObjectID == "" || er.Result.Subtype == "null" {
-			return fmt.Errorf("element not found: %s", resolveJS)
-		}
-		objectID = er.Result.ObjectID
+		objectID = resolved.Object.ObjectID
 		return nil
 	}))
 	if err != nil {
@@ -170,23 +179,15 @@ func checkUncheck(ctx context.Context, req ActionRequest, wantChecked bool) (map
 	desired := "false"
 	if wantChecked {
 		desired = "true"
+	} else if err := state.UncheckRefusal(); err != nil {
+		return nil, err
 	}
 
 	// Click only if state needs to change. Use the JS-dispatch path so the
 	// toggle isn't gated on the headless=new CDP renderer ack chain.
 	if state.State != desired {
-		if req.NodeID > 0 {
-			if err := JSClickByBackendNode(ctx, req.NodeID); err != nil {
-				return nil, err
-			}
-		} else {
-			node, err := firstNodeBySelector(ctx, req.Selector)
-			if err != nil {
-				return nil, err
-			}
-			if err := JSClickByBackendNode(ctx, int64(node.BackendNodeID)); err != nil {
-				return nil, err
-			}
+		if err := JSClickByBackendNode(ctx, nodeID); err != nil {
+			return nil, err
 		}
 	}
 

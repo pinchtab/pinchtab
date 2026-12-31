@@ -411,6 +411,25 @@ func handleGetText(c *Client) func(context.Context, mcp.CallToolRequest) (*mcp.C
 		if v, ok := optInt(r, "maxChars"); ok && v > 0 {
 			q.Set("maxChars", strconv.Itoa(v))
 		}
-		return toolResult(c.Get(ctx, "/text", routedQuery(r, q)))
+		target, wrongKey, wrongType := firstSelectorString(r, selectorArgKeys...)
+		if wrongType != "" {
+			return wrongTypeRefusal("get_text", wrongKey, wrongType, ""), nil
+		}
+		if target != "" {
+			q.Set("selector", target)
+		}
+		body, code, err := c.Get(ctx, "/text", routedQuery(r, q))
+		if err == nil && target != "" && errorCode(body) == "element_not_found" {
+			return mcp.NewToolResultError(fmt.Sprintf("%q matched no element: HTTP %d: %s", target, code, string(body))), nil
+		}
+		return toolResult(body, code, err)
 	}
+}
+
+func errorCode(body []byte) string {
+	var resp struct {
+		Code string `json:"code"`
+	}
+	_ = json.Unmarshal(body, &resp)
+	return resp.Code
 }

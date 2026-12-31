@@ -13,6 +13,7 @@ filled by DOM-metadata enrichment.
 | `extract-product.json` | `tests/e2e/fixtures/extract-product.html` |
 | `extract-article.json` | `tests/e2e/fixtures/extract-article.html` |
 | `extract-list.json`    | `tests/e2e/fixtures/extract-list.html`    |
+| `extract-kv.json`      | `extract-kv.html` (beside it)             |
 
 ## How these were produced
 
@@ -28,6 +29,13 @@ curl -s -X POST http://127.0.0.1:9999/navigate \
 curl -s http://127.0.0.1:9999/snapshot -H 'Authorization: Bearer e2e-token'
 # → the `nodes` array committed here, wrapped as {url, title, nodes}
 ```
+
+`extract-kv.json` was captured from a HEAD bridge (`pinchtab bridge --port 9977`)
+serving `extract-kv.html` over `python3 -m http.server`, with `pinchtab snap --full`.
+It is the label-then-value layout (`SKU: <b>AB-1</b>`, `<dt>Color</dt><dd>blue</dd>`,
+a value wrapped in a link (`<dd><a>cotton</a></dd>`), a label that is its own block
+followed by unrelated paragraphs and a heading (`<p>Finish:</p><p>matte</p><p>Ships…</p><h2>Reviews</h2>`),
+and a `Warranty:` label with no value) that `TestResolve_LabelledValuesReadTheValueNotTheLabel` pins.
 
 All fixtures render identically headed and headless (no JS). Re-capture with the
 same commands when a fixture changes shape; the volatile `nodeId`/`frameId`

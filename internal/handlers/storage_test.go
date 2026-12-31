@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -87,6 +88,37 @@ func TestHandleStorage_StateExportGateEnabled(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestStorageGetAndClearShareOneTypeVocabulary(t *testing.T) {
+	h := New(&mockBridge{}, &config.RuntimeConfig{AllowStateExport: true}, nil, nil, nil)
+	h.evalJS = func(_ context.Context, _ string, out *string) error {
+		*out = `{"success":true,"local":[],"session":[],"origin":"http://example.com"}`
+		return nil
+	}
+	for _, storageType := range []string{"", "local", "session", "all"} {
+		for _, method := range []string{http.MethodGet, http.MethodDelete} {
+			w := httptest.NewRecorder()
+			h.HandleStorage(w, storageRequest(method, storageType))
+			if w.Code != http.StatusOK {
+				t.Errorf("%s type=%q = %d: %s", method, storageType, w.Code, w.Body.String())
+			}
+		}
+	}
+	for _, method := range []string{http.MethodGet, http.MethodDelete} {
+		w := httptest.NewRecorder()
+		h.HandleStorage(w, storageRequest(method, "bogus"))
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "bogus") || !strings.Contains(w.Body.String(), "local, session, all") {
+			t.Errorf("%s type=bogus = %d %s; want 400 naming the value and the accepted set", method, w.Code, w.Body.String())
+		}
+	}
+}
+
+func storageRequest(method, storageType string) *http.Request {
+	if method == http.MethodGet {
+		return httptest.NewRequest(method, "/storage?type="+storageType, nil)
+	}
+	return httptest.NewRequest(method, "/storage", strings.NewReader(fmt.Sprintf(`{"type":%q}`, storageType)))
 }
 
 func TestEndpointSecurityState_IncludesStorageMutations(t *testing.T) {
@@ -272,5 +304,55 @@ func TestOpenAPI_StorageModeledOnceWithMethodMetadata(t *testing.T) {
 		if _, ok := meta["x-pinchtab-enabled"]; !ok {
 			t.Fatalf("/storage.%s missing x-pinchtab-enabled", method)
 		}
+	}
+}
+
+func TestStorageDeleteTakesTypeAndKeyFromTheQueryWhenTheBodyOmitsThem(t *testing.T) {
+	h := New(&mockBridge{}, &config.RuntimeConfig{AllowStateExport: true}, nil, nil, nil)
+	var scripts []string
+	h.evalJS = func(_ context.Context, expr string, out *string) error {
+		scripts = append(scripts, expr)
+		*out = `{"success":true,"origin":"http://example.com"}`
+		return nil
+	}
+	for _, tc := range []struct {
+		target, body string
+		status       int
+		clears       []string
+		keeps        []string
+	}{
+		{"/storage?type=bogus", "", http.StatusBadRequest, nil, nil},
+		{"/storage?type=session", "", http.StatusOK, []string{"sessionStorage.clear()"}, []string{"localStorage"}},
+		{"/storage?type=local&key=token", "", http.StatusOK, []string{`localStorage.removeItem("token")`}, []string{"sessionStorage"}},
+		{"/storage?type=session", `{"type":"local"}`, http.StatusOK, []string{"localStorage.clear()"}, []string{"sessionStorage"}},
+		{"/storage?type=bogus", `{"type":"local"}`, http.StatusOK, []string{"localStorage.clear()"}, []string{"sessionStorage"}},
+	} {
+		t.Run(tc.target+" "+tc.body, func(t *testing.T) {
+			scripts = nil
+			w := httptest.NewRecorder()
+			h.HandleStorage(w, httptest.NewRequest(http.MethodDelete, tc.target, strings.NewReader(tc.body)))
+			if w.Code != tc.status {
+				t.Fatalf("status %d %s, want %d", w.Code, w.Body.String(), tc.status)
+			}
+			if tc.status != http.StatusOK {
+				if len(scripts) != 0 {
+					t.Fatalf("a refused delete ran %d scripts", len(scripts))
+				}
+				return
+			}
+			if len(scripts) != 1 {
+				t.Fatalf("ran %d scripts, want 1", len(scripts))
+			}
+			for _, want := range tc.clears {
+				if !strings.Contains(scripts[0], want) {
+					t.Errorf("script does not run %s:\n%s", want, scripts[0])
+				}
+			}
+			for _, untouched := range tc.keeps {
+				if strings.Contains(scripts[0], untouched) {
+					t.Errorf("script touches %s:\n%s", untouched, scripts[0])
+				}
+			}
+		})
 	}
 }

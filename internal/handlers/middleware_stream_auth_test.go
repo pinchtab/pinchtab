@@ -22,12 +22,7 @@ import (
 	"github.com/pinchtab/pinchtab/internal/srccensus"
 )
 
-func shortenStreamRevalidate(t *testing.T) {
-	t.Helper()
-	prev := streamRevalidateInterval
-	streamRevalidateInterval = 25 * time.Millisecond
-	t.Cleanup(func() { streamRevalidateInterval = prev })
-}
+const testStreamRevalidate = 25 * time.Millisecond
 
 // blockingSSE commits a text/event-stream response, writes one event, then holds
 // the connection open until its request context is cancelled — standing in for
@@ -80,7 +75,6 @@ func awaitStreamEnd(t *testing.T, resp *http.Response, started <-chan struct{}, 
 // come from the handler committing text/event-stream, not from what the client
 // asked for. A holder of a logged-out cookie opens the stream exactly this way.
 func TestStreamEndsWhenCookieSessionRevoked(t *testing.T) {
-	shortenStreamRevalidate(t)
 
 	cfg := &config.RuntimeConfig{Token: "server-secret"}
 	sessions := browsersession.NewManager(browsersession.Config{})
@@ -90,7 +84,7 @@ func TestStreamEndsWhenCookieSessionRevoked(t *testing.T) {
 	}
 
 	started := make(chan struct{})
-	handler := AuthMiddlewareWithSessions(config.NewLive(cfg), sessions, nil, blockingSSE(started))
+	handler := streamAuthMiddleware(config.NewLive(cfg), sessions, nil, testStreamRevalidate, blockingSSE(started))
 	srv := httptest.NewServer(handler)
 	defer srv.Close()
 
@@ -144,7 +138,6 @@ func TestStreamHandlersBehindSessionAuthCanClearTheirWriteDeadline(t *testing.T)
 }
 
 func TestStreamEndsWhenAgentSessionRevoked(t *testing.T) {
-	shortenStreamRevalidate(t)
 
 	cfg := &config.RuntimeConfig{Token: "server-secret"}
 	store := session.NewStore(session.Config{Enabled: true, MaxLifetime: time.Hour, IdleTimeout: time.Hour})
@@ -154,7 +147,7 @@ func TestStreamEndsWhenAgentSessionRevoked(t *testing.T) {
 	}
 
 	started := make(chan struct{})
-	handler := AuthMiddlewareWithSessions(config.NewLive(cfg), nil, store, blockingSSE(started))
+	handler := streamAuthMiddleware(config.NewLive(cfg), nil, store, testStreamRevalidate, blockingSSE(started))
 	srv := httptest.NewServer(handler)
 	defer srv.Close()
 
@@ -178,7 +171,6 @@ func TestStreamEndsWhenAgentSessionRevoked(t *testing.T) {
 // TestNonStreamRequestSpawnsNoStreamGoroutine is the must-stay-green row: a short
 // request that never commits a stream must start no poller goroutine.
 func TestNonStreamRequestSpawnsNoStreamGoroutine(t *testing.T) {
-	shortenStreamRevalidate(t)
 
 	cfg := &config.RuntimeConfig{Token: "server-secret"}
 	sessions := browsersession.NewManager(browsersession.Config{})

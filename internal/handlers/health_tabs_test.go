@@ -180,13 +180,14 @@ func TestHandleTabs_TransientTabsListedOnlyWhenFlagged(t *testing.T) {
 		{TargetID: "own-port", URL: "http://localhost:9867/dashboard", Type: "page"},
 	}
 	cases := []struct {
-		name  string
-		query string
-		want  []string
+		name       string
+		query      string
+		want       []string
+		wantHidden int
 	}{
-		{name: "default", query: "", want: []string{"real"}},
+		{name: "default", query: "", want: []string{"real"}, wantHidden: 3},
 		{name: "flagged", query: "?" + IncludeTransientTabsQuery + "=1", want: []string{"real", "blank", "file", "own-port"}},
-		{name: "flag off", query: "?" + IncludeTransientTabsQuery + "=0", want: []string{"real"}},
+		{name: "flag off", query: "?" + IncludeTransientTabsQuery + "=0", want: []string{"real"}, wantHidden: 3},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -203,9 +204,16 @@ func TestHandleTabs_TransientTabsListedOnlyWhenFlagged(t *testing.T) {
 				Tabs []struct {
 					ID string `json:"id"`
 				} `json:"tabs"`
+				HiddenTransient *int `json:"hiddenTransient"`
 			}
 			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 				t.Fatalf("decode: %v", err)
+			}
+			switch {
+			case tc.wantHidden == 0 && resp.HiddenTransient != nil:
+				t.Fatalf("hiddenTransient = %d, want the field absent", *resp.HiddenTransient)
+			case tc.wantHidden > 0 && (resp.HiddenTransient == nil || *resp.HiddenTransient != tc.wantHidden):
+				t.Fatalf("hiddenTransient missing or wrong, want %d: %s", tc.wantHidden, w.Body.String())
 			}
 			got := make([]string, 0, len(resp.Tabs))
 			for _, tab := range resp.Tabs {
@@ -263,7 +271,8 @@ func TestHandleTabs_CurrentTrackedTabIsReturnedFirst(t *testing.T) {
 
 	var resp struct {
 		Tabs []struct {
-			ID string `json:"id"`
+			ID      string `json:"id"`
+			Current bool   `json:"current"`
 		} `json:"tabs"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
@@ -275,6 +284,11 @@ func TestHandleTabs_CurrentTrackedTabIsReturnedFirst(t *testing.T) {
 	}
 	if resp.Tabs[0].ID != "tab2" {
 		t.Fatalf("expected current tracked tab first, got %q", resp.Tabs[0].ID)
+	}
+	for i, tab := range resp.Tabs {
+		if tab.Current != (i == 0) {
+			t.Errorf("tab %q current = %v, want %v", tab.ID, tab.Current, i == 0)
+		}
 	}
 }
 
@@ -424,7 +438,7 @@ func (m *MockBridge) GetRefCache(tabID string) *bridge.RefCache {
 func (m *MockBridge) SetRefCache(tabID string, cache *bridge.RefCache) {
 }
 
-func (m *MockBridge) DeleteRefCache(tabID string) {
+func (m *MockBridge) SupersedeRefCache(tabID string) {
 }
 
 func (m *MockBridge) ExecuteAction(ctx context.Context, kind string, req bridge.ActionRequest) (map[string]any, error) {
@@ -529,6 +543,10 @@ func (m *MockBridge) ClearCookies(ctx context.Context) error {
 	return nil
 }
 
+func (m *MockBridge) DeleteCookie(ctx context.Context, name, url, domain, path string) error {
+	return nil
+}
+
 func (m *MockBridge) Evaluate(ctx context.Context, expression string, result any, opts bridge.EvalOpts) error {
 	return nil
 }
@@ -577,7 +595,7 @@ func (m *MockBridge) SetEmulatedMedia(ctx context.Context, feature, value string
 	return nil
 }
 
-func (m *MockBridge) SetNetworkConditions(ctx context.Context, params bridge.NetworkConditions) error {
+func (m *MockBridge) SetNetworkConditions(ctx context.Context, tabID string, params bridge.NetworkConditions) error {
 	return nil
 }
 

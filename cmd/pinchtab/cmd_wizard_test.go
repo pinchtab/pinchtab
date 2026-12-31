@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/pinchtab/pinchtab/internal/config"
+	"github.com/pinchtab/pinchtab/internal/config/workflow"
 )
 
 func TestRunNonInteractiveSetupDoesNotPrintToken(t *testing.T) {
@@ -195,5 +196,31 @@ func TestRecordConfigVersionAnnouncesItselfAndReportsAFailedWrite(t *testing.T) 
 		t.Fatal(err)
 	} else if got := fi.Mode().Perm(); got != 0444 {
 		t.Errorf("mode after a refused write = %o, want 0444", got)
+	}
+}
+
+// The first-run banner used to print "Guard: UP" over a config that browses
+// unrestricted. The heading now answers the same question pinchtab security does.
+func TestRunNonInteractiveSetupHeadingMatchesTheSavedPosture(t *testing.T) {
+	fresh := config.DefaultFileConfig()
+	fresh.Server.Token = "t"
+	out := captureStdout(t, func() {
+		runNonInteractiveSetup(&fresh, filepath.Join(t.TempDir(), "config.json"), true, true)
+	})
+	if strings.Contains(out, "Guard: UP") {
+		t.Fatalf("a fresh config was announced as Guard UP:\n%s", out)
+	}
+	if !strings.Contains(out, "pinchtab security up") {
+		t.Fatalf("a fresh config's banner does not point at pinchtab security up:\n%s", out)
+	}
+
+	hardened := config.DefaultFileConfig()
+	hardened.Server.Token = "t"
+	workflow.ApplyRecommendedSecurityDefaults(&hardened)
+	out = captureStdout(t, func() {
+		runNonInteractiveSetup(&hardened, filepath.Join(t.TempDir(), "config.json"), true, true)
+	})
+	if !strings.Contains(out, "Guard: UP") {
+		t.Fatalf("the recommended posture was not announced as Guard UP:\n%s", out)
 	}
 }

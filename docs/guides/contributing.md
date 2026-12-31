@@ -47,7 +47,7 @@ go build ./cmd/pinchtab
   Verifying and setting up development environment...
 
 Go Backend
-  ✓ Go 1.26.0
+  ✓ Go 1.26.12
   ✗ golangci-lint
     Required for pre-commit hooks and CI.
     Install golangci-lint via brew? [y/N] y
@@ -79,7 +79,7 @@ If you decline, it shows the manual install command instead.
 **macOS (Homebrew):**
 ```bash
 brew install go
-go version  # Verify: go1.26.0 or newer
+go version  # Verify: go1.26.12 or newer
 ```
 
 **Linux (Ubuntu/Debian):**

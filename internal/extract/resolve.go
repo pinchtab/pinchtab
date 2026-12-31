@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/pinchtab/pinchtab/internal/bridge/observe"
 	"github.com/pinchtab/pinchtab/internal/semdesc"
@@ -15,6 +16,7 @@ import (
 
 const (
 	reasonNoMatch         = "no_match"
+	reasonLabelOnly       = "label_only"
 	reasonNotNumeric      = "not_numeric"
 	reasonNotBoolean      = "not_boolean"
 	reasonRefNotFound     = "ref_not_found"
@@ -171,13 +173,142 @@ func resolveField(prop Property, v view, opts Options) (FieldResult, any, bool) 
 		return fr, nil, false
 	}
 
+	if isLabel(node, prop.Name) {
+		values := v.valueSiblings(node, prop.Name)
+		if len(values) == 0 {
+			fr.Reason = reasonLabelOnly
+			return fr, nil, false
+		}
+		node = v.nodes[values[0]]
+		fr.Ref = node.Ref
+		value, source, ok := coerce(prop.Type, node, v.joinedText(values), sourceText)
+		return finishField(fr, prop.Type, value, source, ok)
+	}
+
 	value, source, ok := readValue(prop.Type, node)
+	return finishField(fr, prop.Type, value, source, ok)
+}
+
+func finishField(fr FieldResult, t Type, value any, source string, ok bool) (FieldResult, any, bool) {
 	fr.Source = source
 	if !ok {
-		fr.Reason = coercionReason(prop.Type)
+		fr.Reason = coercionReason(t)
 		return fr, nil, false
 	}
 	return fr, value, true
+}
+
+func isLabel(node observe.A11yNode, field string) bool {
+	if node.Checked != "" || strings.TrimSpace(node.Value) != "" {
+		return false
+	}
+	raw, _ := rawValue(node)
+	text := strings.TrimSpace(raw)
+	if text == "" {
+		return false
+	}
+	return strings.HasSuffix(text, ":") || isHeaderRole(node) || sameWords(text, field)
+}
+
+func isHeaderRole(node observe.A11yNode) bool {
+	switch node.Role {
+	case "term", "rowheader", "columnheader":
+		return true
+	}
+	return node.Tag == "dt" || node.Tag == "th"
+}
+
+// The matched node may be the StaticText inside a dt or th; the siblings that carry
+// the value follow the outermost wrapper that says nothing more than the label.
+func (v view) labelSubject(node observe.A11yNode) observe.A11yNode {
+	i := v.index[node.Ref]
+	for {
+		parent, ok := v.parent(i)
+		if !ok || !v.wrapsLabel(parent, i) {
+			return v.nodes[i]
+		}
+		i = parent
+	}
+}
+
+func (v view) wrapsLabel(parent, child int) bool {
+	p := v.nodes[parent]
+	return p.Role != "listitem" && sameText(p, v.nodes[child])
+}
+
+func sameText(a, b observe.A11yNode) bool {
+	ra, _ := rawValue(a)
+	rb, _ := rawValue(b)
+	return sameWords(ra, rb)
+}
+
+func (v view) parent(i int) (int, bool) {
+	for j := i - 1; j >= 0; j-- {
+		if v.nodes[j].Depth < v.nodes[i].Depth {
+			return j, true
+		}
+	}
+	return 0, false
+}
+
+// A bare text label shares its row with its values (SKU: <b>AB-1</b> kg), so every
+// same-depth sibling up to the next label belongs to it. A label that is its own
+// block (<p>Color:</p>, <dt>) owns only the block that follows, or each dd after a dt.
+func (v view) valueSiblings(matched observe.A11yNode, field string) []int {
+	label := v.labelSubject(matched)
+	inline := label.Ref == matched.Ref && matched.Tag == ""
+	var values []int
+	for i := v.index[label.Ref] + 1; i < len(v.nodes); i++ {
+		n := v.nodes[i]
+		if n.Depth < label.Depth || (n.Depth == label.Depth && isLabel(n, field)) {
+			break
+		}
+		if n.Depth != label.Depth {
+			continue
+		}
+		if !inline && len(values) > 0 && (label.Tag != "dt" || n.Tag != "dd") {
+			break
+		}
+		if strings.TrimSpace(v.text(i)) != "" {
+			values = append(values, i)
+		}
+	}
+	return values
+}
+
+func (v view) text(i int) string {
+	if raw, _ := rawValue(v.nodes[i]); strings.TrimSpace(raw) != "" {
+		return raw
+	}
+	var parts []string
+	for j := i + 1; j < len(v.nodes) && v.nodes[j].Depth > v.nodes[i].Depth; j++ {
+		raw, _ := rawValue(v.nodes[j])
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		parts = append(parts, strings.TrimSpace(raw))
+		j = v.lastDescendant(j)
+	}
+	return strings.Join(parts, " ")
+}
+
+func (v view) lastDescendant(i int) int {
+	for i+1 < len(v.nodes) && v.nodes[i+1].Depth > v.nodes[i].Depth {
+		i++
+	}
+	return i
+}
+
+func (v view) joinedText(indexes []int) string {
+	parts := make([]string, 0, len(indexes))
+	for _, i := range indexes {
+		parts = append(parts, strings.TrimSpace(v.text(i)))
+	}
+	return strings.Join(parts, " ")
+}
+
+func sameWords(a, b string) bool {
+	return b != "" && strings.EqualFold(strings.Join(words(a), ""), strings.Join(words(b), ""))
 }
 
 func matchTarget(tg target, fallbackQuery string, v view, opts Options) (observe.A11yNode, FieldResult, bool) {
@@ -237,7 +368,37 @@ func roundScore(s float64) float64 {
 }
 
 func fieldQuery(prop Property) string {
-	return strings.TrimSpace(prop.Name + " " + prop.Description)
+	query := prop.Name
+	if split := strings.Join(words(prop.Name), " "); split != strings.ToLower(prop.Name) {
+		query += " " + split
+	}
+	return strings.TrimSpace(query + " " + prop.Description)
+}
+
+func words(s string) []string {
+	var out []string
+	var cur strings.Builder
+	flush := func() {
+		if cur.Len() > 0 {
+			out = append(out, strings.ToLower(cur.String()))
+			cur.Reset()
+		}
+	}
+	prev := rune(0)
+	for _, r := range s {
+		switch {
+		case unicode.IsLetter(r) || unicode.IsDigit(r):
+			if unicode.IsUpper(r) && unicode.IsLower(prev) {
+				flush()
+			}
+			cur.WriteRune(r)
+		default:
+			flush()
+		}
+		prev = r
+	}
+	flush()
+	return out
 }
 
 func readValue(t Type, node observe.A11yNode) (any, string, bool) {
@@ -251,10 +412,13 @@ func readValue(t Type, node observe.A11yNode) (any, string, bool) {
 	}
 
 	raw, source := rawValue(node)
-	if raw == "" {
+	return coerce(t, node, raw, source)
+}
+
+func coerce(t Type, node observe.A11yNode, raw, source string) (any, string, bool) {
+	if strings.TrimSpace(raw) == "" {
 		return nil, "", false
 	}
-
 	switch t {
 	case TypeString:
 		return strings.TrimSpace(raw), source, true

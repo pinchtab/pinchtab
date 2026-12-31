@@ -31,6 +31,7 @@ type mockBridge struct {
 	ensureBrowserCfg  *config.RuntimeConfig
 	dialogManager     *bridge.DialogManager
 	executeActionErr  error
+	executedActions   []bridge.ActionRequest
 	closeTabErr       error
 	actionResult      map[string]any
 	autoCloseArmed    []string
@@ -78,6 +79,7 @@ func (m *mockBridge) AvailableActions() []string {
 }
 
 func (m *mockBridge) ExecuteAction(ctx context.Context, kind string, req bridge.ActionRequest) (map[string]any, error) {
+	m.executedActions = append(m.executedActions, req)
 	if m.executeActionErr != nil {
 		return nil, m.executeActionErr
 	}
@@ -146,7 +148,7 @@ func (m *mockBridge) RestartBrowser(cfg *config.RuntimeConfig) error {
 
 func (m *mockBridge) GetRefCache(tabID string) *bridge.RefCache        { return nil }
 func (m *mockBridge) SetRefCache(tabID string, cache *bridge.RefCache) {}
-func (m *mockBridge) DeleteRefCache(tabID string)                      {}
+func (m *mockBridge) SupersedeRefCache(tabID string)                   {}
 
 func (m *mockBridge) Navigate(ctx context.Context, url string, params bridge.NavigateParams) (*bridge.NavigateResult, error) {
 	m.navigateParams = append(m.navigateParams, params)
@@ -277,7 +279,7 @@ func (m *mockBridge) SetEmulatedMedia(ctx context.Context, feature, value string
 	return nil
 }
 
-func (m *mockBridge) SetNetworkConditions(ctx context.Context, params bridge.NetworkConditions) error {
+func (m *mockBridge) SetNetworkConditions(ctx context.Context, tabID string, params bridge.NetworkConditions) error {
 	return nil
 }
 
@@ -287,6 +289,10 @@ func (m *mockBridge) SetExtraHTTPHeaders(ctx context.Context, headers map[string
 
 func (m *mockBridge) GetCookies(ctx context.Context, urls []string) ([]bridge.CookieData, error) {
 	return nil, nil
+}
+
+func (m *mockBridge) DeleteCookie(ctx context.Context, name, url, domain, path string) error {
+	return nil
 }
 
 func (m *mockBridge) SetCookie(ctx context.Context, params bridge.SetCookieParams) error {
@@ -677,7 +683,6 @@ func TestHandleGetErrorLogs_ClampsLimit(t *testing.T) {
 		limit    string
 		expected int
 	}{
-		{name: "negative", limit: "-5", expected: 0},
 		{name: "too_large", limit: "1001", expected: 1000},
 		{name: "in_range", limit: "25", expected: 25},
 	}
@@ -707,7 +712,6 @@ func TestHandleGetConsoleLogs_ClampsLimit(t *testing.T) {
 		limit    string
 		expected int
 	}{
-		{name: "negative", limit: "-5", expected: 0},
 		{name: "too_large", limit: "1001", expected: 1000},
 		{name: "in_range", limit: "25", expected: 25},
 	}

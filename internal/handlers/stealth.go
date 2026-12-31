@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"math/rand"
 	"net/http"
@@ -30,9 +29,8 @@ type fingerprintRequest struct {
 }
 
 func (h *Handlers) HandleFingerprintRotate(w http.ResponseWriter, r *http.Request) {
-	var req fingerprintRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodySize)).Decode(&req); err != nil {
-		httpx.Error(w, 400, fmt.Errorf("decode: %w", err))
+	req, ok := decodeJSONBody[fingerprintRequest](w, r)
+	if !ok {
 		return
 	}
 

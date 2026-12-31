@@ -1,8 +1,14 @@
 package handlers
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/pinchtab/pinchtab/internal/config"
 )
 
 func TestQueryDecoderValidAndDefaults(t *testing.T) {
@@ -88,5 +94,58 @@ func TestQueryTruthyLenient(t *testing.T) {
 		if queryTruthy(v) {
 			t.Errorf("queryTruthy(%q) = true, want false", v)
 		}
+	}
+}
+
+func TestPostActionQueryRefusalPointsBodyFieldsAtTheBody(t *testing.T) {
+	h := New(&mockBridge{}, &config.RuntimeConfig{ActionTimeout: time.Second}, nil, nil, nil)
+	for _, tc := range []struct {
+		name, method, target string
+		want                 []string
+		notWant              []string
+	}{
+		{
+			name: "single POST with a body field", method: http.MethodPost, target: "/action?tabId=T",
+			want:    []string{"tabId belongs in the JSON body, not the query", "POST /action reads only browser, owner from the query"},
+			notWant: []string{"did you mean", "send the request as POST"},
+		},
+		{
+			name: "batch POST with a truncated body field", method: http.MethodPost, target: "/actions?tab=T",
+			want:    []string{"tab is not a parameter of POST /actions (did you mean tabId? it belongs in the JSON body)"},
+			notWant: []string{"did you mean tab?"},
+		},
+		{
+			name: "single POST with a misspelled query key", method: http.MethodPost, target: "/action?ownr=agent",
+			want:    []string{"ownr is not a parameter of POST /action (did you mean owner?)"},
+			notWant: []string{"belongs in the JSON body"},
+		},
+		{
+			name: "GET with a misspelled field", method: http.MethodGet, target: "/action?kind=click&tabb=T",
+			want: []string{"tabb (did you mean tabId?)"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, tc.target, strings.NewReader(`{"kind":"scroll","scrollY":400}`))
+			rec := httptest.NewRecorder()
+			if strings.HasPrefix(tc.target, "/actions") {
+				h.HandleActions(rec, req)
+			} else if _, ok := decodeActionRequest(rec, req); ok {
+				t.Fatalf("%s %s was accepted", tc.method, tc.target)
+			}
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400: %s", rec.Code, rec.Body.String())
+			}
+			body := rec.Body.String()
+			for _, s := range tc.want {
+				if !strings.Contains(body, s) {
+					t.Errorf("refusal lacks %q: %s", s, body)
+				}
+			}
+			for _, s := range tc.notWant {
+				if strings.Contains(body, s) {
+					t.Errorf("refusal carries %q: %s", s, body)
+				}
+			}
+		})
 	}
 }

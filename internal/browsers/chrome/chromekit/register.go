@@ -10,7 +10,7 @@ func init() {
 	providerhooks.Register("chrome", providerhooks.Hooks{
 		CleanupProfile: bridge.CleanupOrphanedChromeProcesses,
 		Shutdown: func() {
-			bridge.KillAllPinchtabChrome()
+			bridge.KillDescendantChrome()
 		},
 	})
 }

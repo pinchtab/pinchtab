@@ -87,35 +87,42 @@ func (h *Handlers) stateFileInScope(sf *state.StateFile) any {
 }
 
 // HandleStateLoad reads a state file and restores cookies and storage.
+type stateCaptureRequest struct {
+	Name  string `json:"name"`
+	TabID string `json:"tabId"`
+}
+
 func (h *Handlers) HandleStateLoad(w http.ResponseWriter, r *http.Request) {
 	if !h.ensureStateExportEnabled(w) {
 		return
 	}
 
-	var req struct {
-		Name  string `json:"name"`
-		TabID string `json:"tabId"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodySize)).Decode(&req); err != nil {
-		httpx.Error(w, 400, fmt.Errorf("decode: %w", err))
+	req, ok := decodeJSONBody[stateCaptureRequest](w, r)
+	if !ok {
 		return
 	}
 	if req.Name == "" {
-		httpx.Error(w, 400, fmt.Errorf("name is required"))
+		respondMissingParameter(w, missingParameter("name"))
 		return
 	}
 
 	encryptionKey := h.stateEncryptionKey()
-	path := state.ResolvePath(h.Config.StateDir, req.Name)
-	if _, err := os.Stat(path); os.IsNotExist(err) {
+	path, err := state.ResolvePath(h.Config.StateDir, req.Name)
+	if err != nil {
+		writeStateError(w, req.Name, "resolve state", err)
+		return
+	}
+	if _, statErr := os.Stat(path); os.IsNotExist(statErr) {
 		matches, matchErr := state.FindByPrefix(h.Config.StateDir, req.Name)
 		if matchErr == nil && len(matches) > 0 {
-			path = state.ResolvePath(h.Config.StateDir, matches[0].Name)
+			if matched, resolveErr := state.ResolvePath(h.Config.StateDir, matches[0].Name); resolveErr == nil {
+				path = matched
+			}
 		}
 	}
 	sf, err := state.Load(path, encryptionKey)
 	if err != nil {
-		httpx.Error(w, 500, fmt.Errorf("load state: %w", err))
+		writeStateError(w, req.Name, "load state", err)
 		return
 	}
 

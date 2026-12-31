@@ -47,3 +47,41 @@ func TestNetworkRulesOnATabWithNoRulesAnswersNone(t *testing.T) {
 		t.Fatalf("an empty listing must say none, got %q", out)
 	}
 }
+
+func TestNetworkRulesPrintsOneFormOnly(t *testing.T) {
+	m := newMockServer()
+	defer m.close()
+	m.responses["GET /tabs/t1/network/route"] = mockResponse{statusCode: 200, body: routeRulesPayload}
+
+	plain := captureStdout(t, func() {
+		NetworkRules(m.server.Client(), m.base(), "", networkRulesCommand("t1"))
+	})
+	if strings.Contains(plain, `"rules"`) {
+		t.Fatalf("default listing must not also carry the JSON reply, got %q", plain)
+	}
+
+	cmd := networkRulesCommand("t1")
+	_ = cmd.Flags().Set("json", "true")
+	asJSON := captureStdout(t, func() {
+		NetworkRules(m.server.Client(), m.base(), "", cmd)
+	})
+	if strings.Count(asJSON, "api/users") != 1 || strings.Contains(asJSON, "api/users (fulfill)") {
+		t.Fatalf("--json must print the reply exactly once, got %q", asJSON)
+	}
+}
+
+func TestNetworkUnroutePrintsOnlyTheRemovedCount(t *testing.T) {
+	m := newMockServer()
+	defer m.close()
+	m.responses["DELETE /tabs/t1/network/route"] = mockResponse{statusCode: 200, body: `{"tabId":"t1","removed":2}`}
+
+	out := captureStdout(t, func() {
+		NetworkUnroute(m.server.Client(), m.base(), "", networkRulesCommand("t1"), "*.png")
+	})
+	if out != "removed 2 route(s)\n" {
+		t.Fatalf("stdout must be the removed line alone, got %q", out)
+	}
+	if m.lastQuery != "pattern=%2A.png" {
+		t.Fatalf("removal sent query %q, want the pattern", m.lastQuery)
+	}
+}

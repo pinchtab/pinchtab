@@ -2,11 +2,24 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 
 	"github.com/pinchtab/pinchtab/internal/bridge"
+	bridgecdpops "github.com/pinchtab/pinchtab/internal/bridge/cdpops"
 )
+
+// A missing box is a fact about the page; anything else is the measurement's own
+// failure, which the status owner maps (a replaced document to element_replaced,
+// a deadline to 504).
+func boxFailure(sel string, err error) error {
+	if errors.Is(err, bridge.ErrNoBoxModel) {
+		return &bridgecdpops.ElementStateError{State: bridgecdpops.ElementNotVisible,
+			Reason: fmt.Sprintf("element %s has no box: it is not rendered", sel)}
+	}
+	return bridgecdpops.RefuseReplacedDocument(err)
+}
 
 type boundingBox struct {
 	X      float64 `json:"x"`
@@ -61,9 +74,9 @@ func (h *Handlers) getElementBox(ctx context.Context, tabID, sel string) (*bound
 		return nil, err
 	}
 
-	box, ok := bridge.ElementBorderBox(ctx, nodeID)
-	if !ok {
-		return nil, fmt.Errorf("element has no box model: %s", sel)
+	box, err := bridge.ElementBorderBox(ctx, nodeID)
+	if err != nil {
+		return nil, boxFailure(sel, err)
 	}
 
 	return &boundingBox{

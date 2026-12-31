@@ -111,9 +111,9 @@ func FormatSnapshotCompact(nodes []A11yNode) string {
 }
 
 // FormatSnapshotCompactDiff outputs all current nodes in compact format with
-// change markers: [+] for added, [~] for changed. Removed refs are listed at
-// the end as [- ref]. This gives agents the full valid ref set plus change info.
-func FormatSnapshotCompactDiff(nodes []A11yNode, added, changed, removed []A11yNode) string {
+// change markers: [+] for added, [~] for changed. This gives agents the full
+// valid ref set plus change info.
+func FormatSnapshotCompactDiff(nodes []A11yNode, added, changed []A11yNode) string {
 	addedRefs := make(map[string]bool, len(added))
 	for _, n := range added {
 		addedRefs[n.Ref] = true
@@ -123,8 +123,7 @@ func FormatSnapshotCompactDiff(nodes []A11yNode, added, changed, removed []A11yN
 		changedRefs[n.Ref] = true
 	}
 
-	var b strings.Builder
-	b.WriteString(formatNodes(nodes, compactNodeStyle, func(n A11yNode) string {
+	return formatNodes(nodes, compactNodeStyle, func(n A11yNode) string {
 		switch {
 		case addedRefs[n.Ref]:
 			return " [+]"
@@ -133,18 +132,7 @@ func FormatSnapshotCompactDiff(nodes []A11yNode, added, changed, removed []A11yN
 		default:
 			return ""
 		}
-	}))
-
-	if len(removed) > 0 {
-		b.WriteString("# removed:")
-		for _, n := range removed {
-			b.WriteByte(' ')
-			b.WriteString(n.Ref)
-		}
-		b.WriteByte('\n')
-	}
-
-	return b.String()
+	})
 }
 
 // estimateTokens is the one place bytes become tokens. Four bytes per token is the
@@ -167,7 +155,7 @@ func nodeCost(format string) func(A11yNode) int {
 		return renderedNodeCost(textNodeStyle)
 	case "yaml":
 		return func(n A11yNode) int {
-			out, err := yaml.Marshal([]A11yNode{n})
+			out, err := MarshalYAML([]A11yNode{n})
 			if err != nil {
 				return 0
 			}
@@ -204,10 +192,13 @@ const (
 	tierActionable = iota // roles the agent can click, type into or select
 	tierContext           // headings, media, table cells: where it is on the page
 	tierRemainder         // prose and containers
+	tierHidden            // anything not rendered: a ref the agent cannot click
 )
 
 func budgetTier(n A11yNode) int {
 	switch {
+	case n.Hidden:
+		return tierHidden
 	case InteractiveRoles[n.Role]:
 		return tierActionable
 	case ContextRoles[n.Role]:
@@ -233,48 +224,129 @@ func budgetTier(n A11yNode) int {
 // kept, and the second one strengthens:
 //
 //  1. the output never exceeds the budget, and
-//  2. nothing is left on the table — every node that was dropped was too big for
-//     what remained, which now holds over the whole set rather than just the next
-//     node along.
+//  2. nothing is left on the table — every node that was dropped was too big, with
+//     the containers it is kept alongside, for what remained, which now holds over
+//     the whole set rather than just the next node along.
+//
+// A node is only ever kept together with the ancestors BuildSnapshot emitted it
+// under, so a modal's OK keeps its dialog and a cell keeps its row.
 //
 // An unconstrained snapshot is returned untouched, so this only ever decides between
 // nodes that were going to be lost anyway.
 func TruncateToTokens(nodes []A11yNode, maxTokens int, format string) ([]A11yNode, bool) {
-	cost := nodeCost(format)
-
-	costs := make([]int, len(nodes))
-	total := 0
-	for i, n := range nodes {
-		costs[i] = cost(n)
-		total += costs[i]
-	}
-	if estimateTokens(total) <= maxTokens {
+	costs := newLazyCosts(nodes, format)
+	if costs.fitWithin(maxTokens) {
 		return nodes, false
 	}
 
+	parents := parentIndexes(nodes)
 	keep := make([]bool, len(nodes))
 	bytesUsed := 0
-	for tier := tierActionable; tier <= tierRemainder; tier++ {
+	floor := cheapestNodeCost(format)
+	for tier := tierActionable; tier <= tierHidden; tier++ {
 		for i, n := range nodes {
+			if estimateTokens(bytesUsed+floor) > maxTokens {
+				return keptInOrder(nodes, keep), true
+			}
 			if keep[i] || budgetTier(n) != tier {
 				continue
+			}
+			chainCost := 0
+			for p := i; p >= 0 && !keep[p] && estimateTokens(bytesUsed+chainCost) <= maxTokens; p = parents[p] {
+				chainCost += costs.of(p)
 			}
 			// Skip rather than stop: one oversized node must not evict every
 			// smaller one behind it, which is how a single long label used to
 			// cost an agent the rest of the form.
-			if estimateTokens(bytesUsed+costs[i]) > maxTokens {
+			if estimateTokens(bytesUsed+chainCost) > maxTokens {
 				continue
 			}
-			keep[i] = true
-			bytesUsed += costs[i]
+			for p := i; p >= 0 && !keep[p]; p = parents[p] {
+				keep[p] = true
+			}
+			bytesUsed += chainCost
 		}
 	}
+	return keptInOrder(nodes, keep), true
+}
 
+func keptInOrder(nodes []A11yNode, keep []bool) []A11yNode {
 	kept := make([]A11yNode, 0, len(nodes))
 	for i, n := range nodes {
 		if keep[i] {
 			kept = append(kept, n)
 		}
 	}
-	return kept, true
+	return kept
+}
+
+type lazyCosts struct {
+	nodes []A11yNode
+	cost  func(A11yNode) int
+	known []int
+}
+
+func newLazyCosts(nodes []A11yNode, format string) *lazyCosts {
+	known := make([]int, len(nodes))
+	for i := range known {
+		known[i] = -1
+	}
+	return &lazyCosts{nodes: nodes, cost: nodeCost(format), known: known}
+}
+
+func (c *lazyCosts) of(i int) int {
+	if c.known[i] < 0 {
+		c.known[i] = c.cost(c.nodes[i])
+	}
+	return c.known[i]
+}
+
+func (c *lazyCosts) fitWithin(maxTokens int) bool {
+	total := 0
+	for i := range c.nodes {
+		total += c.of(i)
+		if estimateTokens(total) > maxTokens {
+			return false
+		}
+	}
+	return true
+}
+
+// cheapestNodeCost is a lower bound on what any node can cost, so selection may stop
+// once it no longer fits. yaml quotes an empty string, so there the fields that are
+// always emitted cost less holding one character than holding none.
+func cheapestNodeCost(format string) int {
+	cost := nodeCost(format)
+	return min(cost(A11yNode{}), cost(A11yNode{Ref: "a", Role: "a", Name: "a"}))
+}
+
+// MarshalYAML renders v through its JSON shape: yaml.v3 ignores json tags, so a
+// struct marshalled directly would carry Go field names and every empty field.
+func MarshalYAML(v any) ([]byte, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	var shape any
+	if err := json.Unmarshal(raw, &shape); err != nil {
+		return nil, err
+	}
+	return yaml.Marshal(shape)
+}
+
+// parentIndexes maps each node to the index of the ancestor BuildSnapshot emitted
+// it under, -1 for a root or for a node whose parent is not in this slice.
+func parentIndexes(nodes []A11yNode) []int {
+	indexByRef := make(map[string]int, len(nodes))
+	for i, n := range nodes {
+		indexByRef[n.Ref] = i
+	}
+	parents := make([]int, len(nodes))
+	for i, n := range nodes {
+		parents[i] = -1
+		if p, ok := indexByRef[n.Parent]; n.Parent != "" && ok {
+			parents[i] = p
+		}
+	}
+	return parents
 }

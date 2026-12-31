@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/pinchtab/pinchtab/internal/config"
@@ -48,7 +49,7 @@ func TestHandleSetMedia_MissingFeature(t *testing.T) {
 	}
 }
 
-func TestHandleSetMedia_MissingValue(t *testing.T) {
+func TestHandleSetMedia_EmptyValueClearsTheFeature(t *testing.T) {
 	h := New(&mockBridge{}, &config.RuntimeConfig{}, nil, nil, nil)
 
 	body := `{"feature":"prefers-color-scheme"}`
@@ -56,8 +57,24 @@ func TestHandleSetMedia_MissingValue(t *testing.T) {
 	w := httptest.NewRecorder()
 	h.HandleSetMedia(w, req)
 
-	if w.Code != 400 {
-		t.Fatalf("expected 400 for missing value, got %d: %s", w.Code, w.Body.String())
+	if w.Code != 200 {
+		t.Fatalf("expected 200 clearing the feature, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestHandleSetMedia_RefusesAnUnknownFeatureOrValue(t *testing.T) {
+	h := New(&mockBridge{}, &config.RuntimeConfig{}, nil, nil, nil)
+	for _, tc := range []struct{ feature, value string }{
+		{"prefers-color-scheme", "purple"}, {"prefers-reduced-motoin", "reduce"},
+	} {
+		body := `{"feature":"` + tc.feature + `","value":"` + tc.value + `"}`
+		req := httptest.NewRequest(http.MethodPost, "/emulation/media", bytes.NewReader([]byte(body)))
+		w := httptest.NewRecorder()
+		h.HandleSetMedia(w, req)
+
+		if w.Code != 400 || !strings.Contains(w.Body.String(), tc.feature) || !strings.Contains(w.Body.String(), tc.value) {
+			t.Fatalf("%s %s = %d %s, want 400 naming both", tc.feature, tc.value, w.Code, w.Body.String())
+		}
 	}
 }
 

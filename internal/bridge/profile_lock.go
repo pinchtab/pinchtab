@@ -15,12 +15,11 @@
 package bridge
 
 import (
-	"bytes"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -430,7 +429,7 @@ func ProfileOwnedByRunningPinchtab(profileDir string) (bool, int) {
 }
 
 func isProfileOwnedByRunningPinchtab(profileDir string) (bool, int) {
-	pidFile := filepath.Join(profileDir, "pinchtab.pid")
+	pidFile := profileLockPath(profileDir)
 	data, err := os.ReadFile(pidFile)
 	if err != nil {
 		if !os.IsNotExist(err) {
@@ -483,6 +482,55 @@ func isProfileOwnedByRunningPinchtab(profileDir string) (bool, int) {
 	return false, 0
 }
 
+// An empty table means the listing failed, not that nothing runs; both checks
+// then fail closed so a live owner is never mistaken for a stale lock.
+func isChromePIDRunning(pid int) (bool, error) {
+	if pid <= 0 {
+		return false, nil
+	}
+	table := processTableFunc()
+	if len(table) == 0 {
+		return true, nil
+	}
+	return processInTable(table, pid) != nil, nil
+}
+
+func isPinchTabProcess(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	table := processTableFunc()
+	if len(table) == 0 {
+		return true
+	}
+	p := processInTable(table, pid)
+	return p != nil && p.isPinchtab()
+}
+
+func processInTable(table []osProcess, pid int) *osProcess {
+	for i := range table {
+		if table[i].PID == pid {
+			return &table[i]
+		}
+	}
+	return nil
+}
+
+func killProcesses(processes []chromeProfileProcess) error {
+	pids := make([]int, 0, len(processes))
+	for _, proc := range processes {
+		if pid, err := strconv.Atoi(proc.PID); err == nil && pid > 0 {
+			pids = append(pids, pid)
+		}
+	}
+	killChromePIDsFunc(pids)
+	return nil
+}
+
+func profileLockPath(profileDir string) string {
+	return filepath.Join(profileDir, "pinchtab.pid")
+}
+
 func AcquireProfileLock(profileDir string) error {
 	if profileDir == "" {
 		return nil
@@ -495,7 +543,7 @@ func AcquireProfileLock(profileDir string) error {
 		return fmt.Errorf("profile %s is already in use by pinchtab process %d", profileDir, pid)
 	}
 
-	pidFile := filepath.Join(profileDir, "pinchtab.pid")
+	pidFile := profileLockPath(profileDir)
 	slog.Debug("acquiring profile lock", "profile", profileDir, "pid", os.Getpid())
 	return os.WriteFile(pidFile, []byte(fmt.Sprintf("%d", os.Getpid())), 0644)
 }
@@ -518,46 +566,20 @@ func extractChromeProfileLockPID(msg string) (int, bool) {
 	return pid, true
 }
 
+var errProcessTableUnavailable = errors.New("process table unavailable")
+
 func findChromeProfileProcesses(profileDir string) ([]chromeProfileProcess, error) {
 	if strings.TrimSpace(profileDir) == "" {
 		return nil, nil
 	}
-
-	cmd := exec.Command("ps", "-axo", "pid=,args=")
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, fmt.Errorf("list chrome processes: %w", err)
+	table := processTableFunc()
+	if len(table) == 0 {
+		return nil, errProcessTableUnavailable
 	}
-
-	return parseChromeProfileProcesses(out, profileDir), nil
-}
-
-func parseChromeProfileProcesses(out []byte, profileDir string) []chromeProfileProcess {
-	if len(out) == 0 || strings.TrimSpace(profileDir) == "" {
-		return nil
+	chrome := chromeUsingProfile(table, profileDir)
+	processes := make([]chromeProfileProcess, 0, len(chrome))
+	for _, p := range chrome {
+		processes = append(processes, chromeProfileProcess{PID: strconv.Itoa(p.PID), Command: p.commandLine()})
 	}
-
-	needleEquals := "--user-data-dir=" + profileDir
-	needleSpace := "--user-data-dir " + profileDir
-	lines := bytes.Split(out, []byte{'\n'})
-	processes := make([]chromeProfileProcess, 0)
-
-	for _, rawLine := range lines {
-		line := strings.TrimSpace(string(rawLine))
-		if line == "" || (!strings.Contains(line, needleEquals) && !strings.Contains(line, needleSpace)) {
-			continue
-		}
-
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
-			continue
-		}
-
-		processes = append(processes, chromeProfileProcess{
-			PID:     fields[0],
-			Command: strings.TrimSpace(strings.TrimPrefix(line, fields[0])),
-		})
-	}
-
-	return processes
+	return processes, nil
 }

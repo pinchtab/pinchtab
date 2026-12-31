@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -264,8 +265,8 @@ func TestHandleTabNetworkRoute_BodyExceedsCap(t *testing.T) {
 	w := httptest.NewRecorder()
 	h.HandleTabNetworkRoute(w, req)
 
-	if w.Code != 400 {
-		t.Fatalf("expected 400 for oversized body, got %d: %s", w.Code, w.Body.String())
+	if w.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected 413 for oversized body, got %d: %s", w.Code, w.Body.String())
 	}
 	if len(b.rules["tab1"]) != 0 {
 		t.Errorf("oversized rule should not have been stored")
@@ -460,5 +461,57 @@ func TestHandleNetworkRouteList_BareForm(t *testing.T) {
 
 	if w.Code != 200 {
 		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+type forgeryPolicyRouteBridge struct {
+	*routeMockBridge
+	policy *bridge.RouteManager
+}
+
+func (m forgeryPolicyRouteBridge) AddRouteRule(tabID string, rule bridge.RouteRule) error {
+	if err := m.policy.AddRule(context.Background(), tabID, rule); errors.Is(err, bridge.ErrFulfillForgeryRefused) {
+		return err
+	}
+	return m.routeMockBridge.AddRouteRule(tabID, rule)
+}
+
+func TestHandleTabNetworkRoute_FulfillOnAnAllowlistedHostIsForbidden(t *testing.T) {
+	b := newRouteMockBridge()
+	policy := bridge.NewRouteManager(func() []string { return []string{"127.0.0.1"} })
+	h := New(forgeryPolicyRouteBridge{b, policy}, &config.RuntimeConfig{AllowNetworkIntercept: true}, nil, nil, nil)
+
+	body := `{"pattern":"http://127.0.0.1:8765/api/*","action":"fulfill","body":"{}"}`
+	req := httptest.NewRequest("POST", "/tabs/tab1/network/route", strings.NewReader(body))
+	req.SetPathValue("id", "tab1")
+	w := httptest.NewRecorder()
+	h.HandleTabNetworkRoute(w, req)
+
+	if w.Code != 403 {
+		t.Fatalf("status = %d, want 403: %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "fulfill_forgery_refused") || !strings.Contains(w.Body.String(), "security.allowedDomains") {
+		t.Fatalf("body = %s, want the fulfill_forgery_refused code naming security.allowedDomains", w.Body.String())
+	}
+	if len(b.rules["tab1"]) != 0 {
+		t.Fatal("a refused rule was installed")
+	}
+}
+
+func TestHandleTabNetworkRouteList_ShowsRefusedFulfills(t *testing.T) {
+	b := newRouteMockBridge()
+	b.rules["tab1"] = []bridge.RouteRule{{
+		Pattern: "*/api/*", Action: bridge.RouteActionFulfill,
+		ForgeryBlocked: &bridge.ForgeryBlocked{Count: 3, Reason: "response forgery is not permitted on hosts listed in security.allowedDomains"},
+	}}
+	h := newRouteHandler(b)
+
+	req := httptest.NewRequest("GET", "/tabs/tab1/network/route", nil)
+	req.SetPathValue("id", "tab1")
+	w := httptest.NewRecorder()
+	h.HandleTabNetworkRouteList(w, req)
+
+	if !strings.Contains(w.Body.String(), `"forgeryBlocked":{"count":3,"reason":"response forgery is not permitted on hosts listed in security.allowedDomains"}`) {
+		t.Fatalf("body = %s, want the rule's forgeryBlocked count and reason", w.Body.String())
 	}
 }

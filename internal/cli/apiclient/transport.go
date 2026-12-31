@@ -7,9 +7,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strings"
 
 	"github.com/pinchtab/pinchtab/internal/api/types"
+	"github.com/pinchtab/pinchtab/internal/authn"
 )
 
 // request describes a single API call. body is a JSON payload (nil = no body;
@@ -24,6 +24,7 @@ type request struct {
 	base    string
 	quiet   bool
 	vocab   *vocabCapture
+	hints   map[string]string
 }
 
 type vocabCapture struct {
@@ -52,6 +53,17 @@ func WithBody(body map[string]any) RequestOption {
 
 func WithHeaders(headers map[string]string) RequestOption {
 	return func(r *request) { r.headers = headers }
+}
+
+// WithCodeHint adds guidance the server cannot give because only the caller knows how
+// the request was spelled, shown when the response fails with code.
+func WithCodeHint(code, hint string) RequestOption {
+	return func(r *request) {
+		if r.hints == nil {
+			r.hints = map[string]string{}
+		}
+		r.hints[code] = hint
+	}
 }
 
 func Quiet() RequestOption {
@@ -118,12 +130,7 @@ func doRequest(client *http.Client, token string, r request) (int, []byte, error
 
 func setClientHeaders(req *http.Request, token string) {
 	req.Header.Set(types.HeaderSource, "client")
-	if token == "" {
-		return
-	}
-	if strings.HasPrefix(token, "ses_") {
-		req.Header.Set("Authorization", "Session "+token)
-	} else {
-		req.Header.Set("Authorization", "Bearer "+token)
+	if auth := authn.AuthorizationHeaderValue(token); auth != "" {
+		req.Header.Set("Authorization", auth)
 	}
 }

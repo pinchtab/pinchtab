@@ -442,3 +442,28 @@ func TestRestoreSecurityDefaults_TokenOnlyChangeOnTheDefaultPathIsSaved(t *testi
 		t.Fatalf("expected generated token to be persisted on the default path")
 	}
 }
+
+// security up is the opt-in hardening step, so it has to write the posture that
+// security checks for: bind, capabilities, attach and IDPI from the defaults, plus
+// the local-only navigation allowlist a fresh install deliberately leaves unset.
+func TestRestoreSecurityDefaults_SatisfiesTheRecommendedCheck(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.json")
+	t.Setenv("PINCHTAB_CONFIG", configPath)
+	fc := config.DefaultFileConfig()
+	fc.Server.Token = "secret"
+	if err := config.SaveFileConfig(&fc, configPath); err != nil {
+		t.Fatalf("SaveFileConfig() error = %v", err)
+	}
+
+	if _, changed, err := restoreSecurityDefaults(); err != nil || !changed {
+		t.Fatalf("restoreSecurityDefaults() changed=%v err=%v, want a change on a fresh config", changed, err)
+	}
+
+	cfg := config.Load()
+	if lines := RecommendedSecurityDefaultLines(cfg); len(lines) != 0 {
+		t.Errorf("after security up, %d setting(s) still differ from the recommended defaults: %v", len(lines), lines)
+	}
+	if warnings := AssessSecurityWarnings(cfg); len(warnings) != 0 {
+		t.Errorf("after security up, security still warns: %+v", warnings)
+	}
+}

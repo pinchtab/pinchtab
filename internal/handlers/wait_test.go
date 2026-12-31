@@ -2,13 +2,21 @@ package handlers
 
 import (
 	"bytes"
+	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/chromedp/chromedp"
+	"github.com/pinchtab/pinchtab/internal/bridge"
 	"github.com/pinchtab/pinchtab/internal/config"
+	"github.com/pinchtab/pinchtab/internal/testbrowser"
 )
 
 func TestHandleWait_InvalidJSON(t *testing.T) {
@@ -97,8 +105,8 @@ func TestHandleWait_FixedMsClampedAt30s(t *testing.T) {
 	wr := waitRequest{}
 	ms := 99999
 	wr.Ms = &ms
-	if wr.mode() != "ms" {
-		t.Errorf("expected mode 'ms', got %q", wr.mode())
+	if got := wr.conditions(); len(got) != 1 || got[0] != "ms" {
+		t.Errorf("expected conditions [ms], got %v", got)
 	}
 }
 
@@ -125,27 +133,56 @@ func TestWaitRequest_TimeoutClamping(t *testing.T) {
 	}
 }
 
-func TestWaitRequest_Mode(t *testing.T) {
+func TestWaitRequest_Conditions(t *testing.T) {
 	tests := []struct {
 		name string
 		req  waitRequest
-		want string
+		want []string
 	}{
-		{"empty", waitRequest{}, ""},
-		{"selector", waitRequest{Selector: "#foo"}, "selector"},
-		{"text", waitRequest{Text: "hello"}, "text"},
-		{"notText", waitRequest{NotText: "Loading..."}, "notText"},
-		{"url", waitRequest{URL: "**/dash"}, "url"},
-		{"load", waitRequest{Load: "networkidle"}, "load"},
-		{"fn", waitRequest{Fn: "true"}, "fn"},
-		{"ms", waitRequest{Ms: intPtr(100)}, "ms"},
+		{"empty", waitRequest{}, nil},
+		{"selector", waitRequest{Selector: "#foo"}, []string{"selector"}},
+		{"selector with state", waitRequest{Selector: "#foo", State: "hidden"}, []string{"selector"}},
+		{"text", waitRequest{Text: "hello"}, []string{"text"}},
+		{"notText", waitRequest{NotText: "Loading..."}, []string{"notText"}},
+		{"url", waitRequest{URL: "**/dash"}, []string{"url"}},
+		{"load with idleFor", waitRequest{Load: "networkidle", IdleFor: intPtr(200)}, []string{"load"}},
+		{"fn", waitRequest{Fn: "true"}, []string{"fn"}},
+		{"ms", waitRequest{Ms: intPtr(100)}, []string{"ms"}},
+		{"text with timeout", waitRequest{Text: "hello", Timeout: intPtr(500)}, []string{"text"}},
+		{"text and url", waitRequest{Text: "hello", URL: "**/x"}, []string{"text", "url"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := tt.req.mode(); got != tt.want {
-				t.Errorf("mode() = %q, want %q", got, tt.want)
+			if got := tt.req.conditions(); !slices.Equal(got, tt.want) {
+				t.Errorf("conditions() = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestHandleWait_RefusesMultipleConditions(t *testing.T) {
+	h := New(&mockBridge{}, &config.RuntimeConfig{}, nil, nil, nil)
+	req := httptest.NewRequest("POST", "/wait", bytes.NewReader([]byte(`{"text":"Loaded","url":"**/x"}`)))
+	w := httptest.NewRecorder()
+	h.HandleWait(w, req)
+	if w.Code != 400 {
+		t.Fatalf("expected 400, got %d: %s", w.Code, w.Body.String())
+	}
+	var body struct {
+		Code    string `json:"code"`
+		Error   string `json:"error"`
+		Details struct {
+			Fields []string `json:"fields"`
+		} `json:"details"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Code != "multiple_wait_conditions" || !slices.Equal(body.Details.Fields, []string{"text", "url"}) {
+		t.Errorf("got code=%q fields=%v, want multiple_wait_conditions [text url]", body.Code, body.Details.Fields)
+	}
+	if !strings.Contains(body.Error, "text, url") {
+		t.Errorf("error %q should name both fields", body.Error)
 	}
 }
 
@@ -295,6 +332,24 @@ func TestHandleWait_InvalidLoadState(t *testing.T) {
 	}
 }
 
+func TestHandleWait_RejectsAnUnknownSelectorState(t *testing.T) {
+	h := New(&mockBridge{}, &config.RuntimeConfig{ActionTimeout: 5e9}, nil, nil, nil)
+	req := httptest.NewRequest("POST", "/wait", bytes.NewReader([]byte(`{"selector":"#a","state":"hiden"}`)))
+	w := httptest.NewRecorder()
+	h.HandleWait(w, req)
+	if w.Code != 400 || !strings.Contains(w.Body.String(), "hiden") || !strings.Contains(w.Body.String(), "visible, hidden") {
+		t.Fatalf("wait --state hiden = %d %s; want 400 naming the value and the supported states", w.Code, w.Body.String())
+	}
+	for _, state := range []string{"visible", "hidden"} {
+		req := httptest.NewRequest("POST", "/wait", bytes.NewReader([]byte(fmt.Sprintf(`{"selector":"#a","state":%q}`, state))))
+		w := httptest.NewRecorder()
+		h.HandleWait(w, req)
+		if w.Code == 400 {
+			t.Fatalf("wait --state %s answered 400: %s", state, w.Body.String())
+		}
+	}
+}
+
 func TestHandleTabWait_MissingTabID(t *testing.T) {
 	h := New(&mockBridge{}, &config.RuntimeConfig{}, nil, nil, nil)
 	req := httptest.NewRequest("POST", "/tabs//wait", bytes.NewReader([]byte(`{"ms":50}`)))
@@ -384,71 +439,49 @@ func TestWaitResponse_ErrorFormat(t *testing.T) {
 	}
 }
 
-func TestBuildSelectorJS_CSS(t *testing.T) {
-	js, match := buildSelectorJS("#results", "")
-	if js == "" {
-		t.Error("expected non-empty JS")
-	}
-	if match != "#results" {
-		t.Errorf("expected match='#results', got %q", match)
-	}
-}
-
-func TestBuildSelectorJS_CSSPrefix(t *testing.T) {
-	js, match := buildSelectorJS("css:#results", "")
-	if js == "" {
-		t.Error("expected non-empty JS")
-	}
-	if match != "css:#results" {
-		t.Errorf("expected match='css:#results', got %q", match)
+func TestWaitRefusesASelectorTheBrowserCannotParseOnTheFirstPoll(t *testing.T) {
+	h := newElementStateHandlers(t)
+	for _, tc := range []struct{ selector, state string }{
+		{"li[", "visible"}, {"li[", "hidden"}, {"xpath://[", "visible"}, {"xpath://[", "hidden"},
+	} {
+		start := time.Now()
+		rec := postWait(t, h, `{"tabId":"tab-state","selector":`+jsonStr(tc.selector)+`,"state":"`+tc.state+`","timeout":5000}`)
+		var body elementStateFailureBody
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		if rec.Code != http.StatusBadRequest || body.Code != "invalid_selector" || !strings.Contains(body.Error, strings.TrimPrefix(tc.selector, "xpath:")) {
+			t.Fatalf("%s %s = %d %s, want 400 invalid_selector naming the selector", tc.selector, tc.state, rec.Code, rec.Body.String())
+		}
+		if time.Since(start) > 2*time.Second {
+			t.Fatalf("%s %s waited out the timeout instead of failing on the first poll", tc.selector, tc.state)
+		}
 	}
 }
 
-func TestBuildSelectorJS_XPath(t *testing.T) {
-	js, _ := buildSelectorJS("xpath://div[@id='test']", "")
-	if js == "" {
-		t.Error("expected non-empty JS for xpath")
+func TestWaitStillWaitsForAValidSelectorInBothStates(t *testing.T) {
+	h := newElementStateHandlers(t)
+	for _, tc := range []struct {
+		selector, state string
+		waited          bool
+	}{
+		{"#ok", "visible", true}, {"#missing", "hidden", true}, {"xpath://button[@id='ok']", "visible", true},
+		{"#missing", "visible", false}, {"xpath://button[@id='ok']", "hidden", false},
+	} {
+		rec := postWait(t, h, `{"tabId":"tab-state","selector":`+jsonStr(tc.selector)+`,"state":"`+tc.state+`","timeout":300}`)
+		var resp waitResponse
+		_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+		if rec.Code != http.StatusOK || resp.Waited != tc.waited {
+			t.Fatalf("%s %s = %d %s, want waited=%v", tc.selector, tc.state, rec.Code, rec.Body.String(), tc.waited)
+		}
 	}
 }
 
-func TestBuildSelectorJS_XPathBare(t *testing.T) {
-	js, _ := buildSelectorJS("//div[@id='test']", "")
-	if js == "" {
-		t.Error("expected non-empty JS for bare xpath")
-	}
-}
-
-func TestBuildSelectorJS_Text(t *testing.T) {
-	js, _ := buildSelectorJS("text:Submit", "")
-	if js == "" {
-		t.Error("expected non-empty JS for text selector")
-	}
-}
-
-func TestBuildSelectorJS_Hidden(t *testing.T) {
-	js, _ := buildSelectorJS("#spinner", "hidden")
-	if js == "" {
-		t.Error("expected non-empty JS for hidden state")
-	}
-	// Hidden should check for null
-	jsVisible, _ := buildSelectorJS("#spinner", "")
-	if js == jsVisible {
-		t.Error("hidden JS should differ from visible JS")
-	}
-}
-
-func TestBuildSelectorJS_HiddenXPath(t *testing.T) {
-	js, _ := buildSelectorJS("xpath://div", "hidden")
-	if js == "" {
-		t.Error("expected non-empty JS for hidden xpath")
-	}
-}
-
-func TestBuildSelectorJS_HiddenText(t *testing.T) {
-	js, _ := buildSelectorJS("text:Loading", "hidden")
-	if js == "" {
-		t.Error("expected non-empty JS for hidden text")
-	}
+func postWait(t *testing.T, h *Handlers, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest("POST", "/wait", bytes.NewReader([]byte(body)))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.HandleWait(rec, req)
+	return rec
 }
 
 func TestMatchURLPattern(t *testing.T) {
@@ -463,6 +496,19 @@ func TestMatchURLPattern(t *testing.T) {
 		{"**/dashboard", "http://app.example.com/x/dashboard", true},
 		{"http://127.0.0.1:8998/page2.html", "http://127.0.0.1:8998/page1.html", false},
 		{"*page2.html", "http://127.0.0.1:8998/page3.html", false},
+		{"**/dashboard", "http://127.0.0.1:8765/p.html?next=/dashboard", false},
+		{"**/dashboard", "https://h/dashboard", true},
+		{"**/p", "http://127.0.0.1:8765/p.html", false},
+		{"127.0.0.1", "http://127.0.0.1:8765/p.html", false},
+		{"**/dashboard", "https://h/dashboard?tab=1", true},
+		{"**/dashboard", "https://h/dashboard#top", true},
+		{"**/dashboard?tab=1", "https://h/dashboard?tab=1", true},
+		{"**/dashboard?tab=1", "https://h/dashboard?tab=2", false},
+		{"**/dashboard?tab=1", "https://h/dashboardXtab=1", false},
+		{"**/page?.html", "https://h/page1.html", false},
+		{"**/page?.html", "https://h/page?.html", true},
+		{"https://example.com", "https://example.com/", true},
+		{"https://example.com", "https://example.com/x", false},
 	}
 	for _, c := range cases {
 		if got := matchURLPattern(c.pattern, c.url); got != c.want {
@@ -486,4 +532,160 @@ func TestWaitRouteRegistered(t *testing.T) {
 
 func intPtr(v int) *int {
 	return &v
+}
+
+func TestWaitRefusesAFnThatDoesNotParseOnTheFirstPoll(t *testing.T) {
+	h := newElementStateHandlers(t)
+	h.Config.AllowEvaluate = true
+	start := time.Now()
+	rec := postWait(t, h, `{"tabId":"tab-state","fn":"(","timeout":5000}`)
+	var body elementStateFailureBody
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	if rec.Code != http.StatusBadRequest || body.Code != "invalid_fn" || !strings.Contains(body.Error, "SyntaxError") {
+		t.Fatalf("fn ( = %d %s, want 400 invalid_fn carrying the SyntaxError", rec.Code, rec.Body.String())
+	}
+	if time.Since(start) > 2*time.Second {
+		t.Fatal("an unparsable fn waited out the timeout instead of failing on the first poll")
+	}
+}
+
+func TestWaitOnAThrowingFnTimesOutWithTheLastError(t *testing.T) {
+	h := newElementStateHandlers(t)
+	h.Config.AllowEvaluate = true
+	rec := postWait(t, h, `{"tabId":"tab-state","fn":"null.x","timeout":300}`)
+	var resp waitResponse
+	_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+	if rec.Code != http.StatusOK || resp.Waited || !strings.HasPrefix(resp.LastError, "TypeError: Cannot read properties of null") {
+		t.Fatalf("fn null.x = %d %s, want a timeout carrying the TypeError as lastError", rec.Code, rec.Body.String())
+	}
+}
+
+func TestWaitOnAFnThatStopsThrowingTimesOutWithoutAStaleLastError(t *testing.T) {
+	h := newElementStateHandlers(t)
+	h.Config.AllowEvaluate = true
+	rec := postWait(t, h, `{"tabId":"tab-state","fn":"(window.__polls=(window.__polls||0)+1) < 2 ? null.x : false","timeout":800}`)
+	var resp waitResponse
+	_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+	if rec.Code != http.StatusOK || resp.Waited || resp.LastError != "" {
+		t.Fatalf("throw-then-falsy fn = %d %s, want a timeout without lastError", rec.Code, rec.Body.String())
+	}
+}
+
+func TestWaitOnAFalsyFnTimesOutWithoutALastError(t *testing.T) {
+	h := newElementStateHandlers(t)
+	h.Config.AllowEvaluate = true
+	for _, tc := range []struct {
+		fn     string
+		waited bool
+	}{{"0", false}, {"document.title === 'nope'", false}, {"document.readyState === 'complete'", true}} {
+		rec := postWait(t, h, `{"tabId":"tab-state","fn":`+jsonStr(tc.fn)+`,"timeout":300}`)
+		var resp waitResponse
+		_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+		if rec.Code != http.StatusOK || resp.Waited != tc.waited || resp.LastError != "" || (!tc.waited && !strings.HasPrefix(resp.Error, "timeout after")) {
+			t.Fatalf("fn %s = %d %s, want waited=%v without lastError", tc.fn, rec.Code, rec.Body.String(), tc.waited)
+		}
+	}
+}
+
+func TestHandleWait_RejectsAStateOutsideASelectorWait(t *testing.T) {
+	h := New(&mockBridge{}, &config.RuntimeConfig{ActionTimeout: 5e9}, nil, nil, nil)
+	for _, body := range []string{
+		`{"text":"Link","state":"hidden"}`,
+		`{"url":"*/done","state":"visible"}`,
+		`{"ms":10,"state":"hidden"}`,
+	} {
+		w := httptest.NewRecorder()
+		h.HandleWait(w, httptest.NewRequest("POST", "/wait", bytes.NewReader([]byte(body))))
+		if w.Code != 400 || !strings.Contains(w.Body.String(), "state applies only to a selector wait") {
+			t.Fatalf("%s = %d %s; want 400 naming state as selector-only", body, w.Code, w.Body.String())
+		}
+	}
+}
+
+const waitRenderPage = `<div id="late" style="display:none">Late arrival</div><div id="gone">Leaving soon</div>`
+
+func newWaitRenderHandlers(t *testing.T) (*Handlers, context.Context) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(testbrowser.Context(t), 60*time.Second)
+	t.Cleanup(cancel)
+	if err := chromedp.Run(ctx, chromedp.Navigate("data:text/html;base64,"+base64.StdEncoding.EncodeToString([]byte(waitRenderPage)))); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.RuntimeConfig{ActionTimeout: 5 * time.Second, DefaultBrowser: config.BrowserChrome, StateDir: t.TempDir()}
+	b := bridge.New(context.Background(), ctx, cfg)
+	b.RegisterTab("tab-wait", ctx)
+	refs := map[string]bridge.RefTarget{}
+	for ref, css := range map[string]string{"e0": "#late", "e1": "#gone"} {
+		nodeID, err := bridge.ResolveCSSToNodeID(ctx, css)
+		if err != nil {
+			t.Fatal(err)
+		}
+		refs[ref] = bridge.RefTarget{BackendNodeID: nodeID}
+	}
+	b.SetRefCache("tab-wait", &bridge.RefCache{Targets: refs})
+	return New(b, cfg, nil, nil, nil), ctx
+}
+
+func runPageJS(t *testing.T, ctx context.Context, js string) {
+	t.Helper()
+	if err := chromedp.Run(ctx, chromedp.Evaluate(js, nil)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func waitOutcome(t *testing.T, h *Handlers, selector, state string, timeoutMS int) waitResponse {
+	t.Helper()
+	rec := postWait(t, h, fmt.Sprintf(`{"tabId":"tab-wait","selector":%s,"state":%q,"timeout":%d}`, jsonStr(selector), state, timeoutMS))
+	var resp waitResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("%s %s = %d %s", selector, state, rec.Code, rec.Body.String())
+	}
+	return resp
+}
+
+func TestWaitOnAPresentButHiddenElementWaitsUntilItRenders(t *testing.T) {
+	h, ctx := newWaitRenderHandlers(t)
+	for _, sel := range []string{"#late", "css:#late", "xpath://div[@id='late']", "text:Late arrival", "e0", "ref:e0"} {
+		t.Run(sel, func(t *testing.T) {
+			runPageJS(t, ctx, `document.getElementById('late').style.display='none'`)
+			if resp := waitOutcome(t, h, sel, "", 200); resp.Waited {
+				t.Fatalf("a display:none element satisfied the default state: %+v", resp)
+			}
+			if resp := waitOutcome(t, h, sel, "hidden", 200); !resp.Waited {
+				t.Fatalf("a display:none element did not satisfy state hidden: %+v", resp)
+			}
+			runPageJS(t, ctx, `setTimeout(function(){document.getElementById('late').style.display='block'},300)`)
+			resp := waitOutcome(t, h, sel, "", 5000)
+			if !resp.Waited || resp.Elapsed < 200 || resp.Match != sel {
+				t.Fatalf("wait did not return once the element rendered: %+v", resp)
+			}
+		})
+	}
+}
+
+func TestWaitOnARefForStateHiddenReturnsOnceTheNodeIsRemoved(t *testing.T) {
+	h, ctx := newWaitRenderHandlers(t)
+	if resp := waitOutcome(t, h, "e1", "hidden", 200); resp.Waited {
+		t.Fatalf("a rendered ref satisfied state hidden: %+v", resp)
+	}
+	runPageJS(t, ctx, `setTimeout(function(){document.getElementById('gone').remove()},300)`)
+	if resp := waitOutcome(t, h, "e1", "hidden", 5000); !resp.Waited || resp.Elapsed < 200 {
+		t.Fatalf("wait did not return once the ref's node was removed: %+v", resp)
+	}
+}
+
+func TestWaitOnAnUnknownRefAnswers404AtOnce(t *testing.T) {
+	h, _ := newWaitRenderHandlers(t)
+	for _, sel := range []string{"e9", "ref:e9"} {
+		start := time.Now()
+		rec := postWait(t, h, `{"tabId":"tab-wait","selector":"`+sel+`","timeout":5000}`)
+		var body elementStateFailureBody
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		if rec.Code != http.StatusNotFound || body.Code != "ref_not_found" || !strings.Contains(body.Error, "e9") {
+			t.Fatalf("%s = %d %s, want 404 ref_not_found", sel, rec.Code, rec.Body.String())
+		}
+		if time.Since(start) > 2*time.Second {
+			t.Fatalf("%s waited out the timeout instead of refusing at once", sel)
+		}
+	}
 }

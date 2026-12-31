@@ -54,7 +54,7 @@ A tool refuses any argument it does not declare: the error names the unknown key
 | `pinchtab_snapshot` | Accessibility tree. Optional: `interactive`, `compact`, `format` (`compact` or `text`), `diff`, `selector`, `maxTokens`, `depth`, `noAnimations`, `tabId`. |
 | `pinchtab_screenshot` | Capture screenshot. Optional: `format` (`jpeg` default, `png`), `quality`, `selector`, `scale`, `annotate`, `beyondViewport`, `browser`, `tabId`. Returns an MCP image content block (rendered inline by clients) plus a stable JSON text block `{"format", "annotations": [...]}`; `annotations` is `[]` by default and is populated with `{ref, role, name, tag, box {x,y,w,h}}` entries when `annotate=true` so refs in the picture map back to selectors. `beyondViewport=true` captures the full scrollable page (ignored when `selector` is set) and returns document-relative box coords. `browser` selects the browser (e.g. `chrome`, `cloak`). |
 | `pinchtab_capture` | Paired screenshot + accessibility snapshot from the same DOM epoch. Optional: `selector`, `filter`, `format`, `quality`, `depth`, `wait` (`stable`/`load`/`none`), `withBounds`, `beyondViewport`, `requirePair`, `noAnimations`, `browser`, `tabId`. Returns an MCP image content block plus a JSON envelope with `epoch.domEpoch`, `pairing.navigated`, `image.coordinateSpace`, and per-node `boundingBox`. `browser` selects the browser (e.g. `chrome`, `cloak`); the static ghost-chrome runtime cannot paint, so it falls back to chrome. Use this instead of `pinchtab_screenshot` + `pinchtab_snapshot` when the model reads pixels AND acts on refs in the same turn. |
-| `pinchtab_get_text` | Extract page text. Optional: `mode` (`readability` default, `raw`, `markdown`), `raw`, `format`, `maxChars`, `tabId`. Use `mode:"markdown"` for article-shaped pages — it preserves links and tables; `mode` supersedes the boolean `raw`. Example: `pinchtab_get_text {"mode":"markdown"}`. |
+| `pinchtab_get_text` | Extract page text, or one element's text with `selector` (legacy `ref`). Optional: `selector`, `ref`, `mode` (`readability` default, `raw`, `markdown`), `raw`, `format`, `maxChars`, `tabId`. A `selector` matching nothing is a tool error naming it. Use `mode:"markdown"` for article-shaped pages — it preserves links and tables; `mode` supersedes the boolean `raw`. Example: `pinchtab_get_text {"mode":"markdown"}`. |
 
 ### Interaction
 | Tool | Description |
@@ -65,7 +65,9 @@ A tool refuses any argument it does not declare: the error names the unknown key
 | `pinchtab_hover` | Hover over element. Required: `selector` or legacy `ref`. Optional: `tabId`. |
 | `pinchtab_focus` | Focus an element. Required: `selector` or legacy `ref`. Optional: `tabId`. |
 | `pinchtab_select` | Select dropdown option. Required: `selector` or legacy `ref`, plus `value`. Optional: `tabId`. |
-| `pinchtab_scroll` | Scroll page or element. Optional: `selector` or legacy `ref`, `pixels`, `tabId`, `direction` (`down`/`left`/`right`/`up`, 800px per step — same as the CLI), `steps`. |
+| `pinchtab_check` | Check a checkbox, radio or ARIA checkable and verify it (already checked stays checked, unlike click). Required: `selector` or legacy `ref`. Optional: `tabId`. |
+| `pinchtab_uncheck` | Uncheck a checkbox or ARIA checkable and verify it; a checked radio is refused `not_uncheckable`. Required: `selector` or legacy `ref`. Optional: `tabId`. |
+| `pinchtab_scroll` | Scroll page or element. Optional: `selector` or legacy `ref`, `pixels`, `tabId`, `direction` (`down`/`left`/`right`/`up`, 800px per step — same as the CLI; `top`/`bottom` jump to the page end), `steps`. |
 
 ### Keyboard
 | Tool | Description |
@@ -88,6 +90,7 @@ A tool refuses any argument it does not declare: the error names the unknown key
 | `pinchtab_health` | Check server health. No params. |
 | `pinchtab_cookies` | Get cookies for current page. Optional: `tabId`. Requires `security.allowCookies: true`; values are session credentials and must not be logged or shared. |
 | `pinchtab_cookies_set` | Set one cookie on the current page (session reuse). Required: `name`, `value`. Optional: `url` (defaults to the tab's current page), `domain`, `path`, `sameSite`, `secure`, `httpOnly`, `expires`, `tabId`. An empty `value` blanks the cookie. Requires `security.allowCookies: true`. |
+| `pinchtab_cookies_delete` | Delete one cookie by name. Required: `name`. Optional: `url` (defaults to the tab's current page), `domain`, `path`, `tabId`. The per-cookie removal verb; do not set a past `expires` instead. Requires `security.allowCookies: true`. |
 | `pinchtab_connect_profile` | Return connect status for a profile. Required: `profile`. |
 
 ### Human Handoff

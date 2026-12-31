@@ -4,11 +4,33 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/pinchtab/pinchtab/internal/cli/apiclient"
 	"github.com/pinchtab/pinchtab/internal/cli/output"
 	"github.com/spf13/cobra"
 )
+
+var waitConditionFlags = []string{"text", "not-text", "url", "load", "fn"}
+
+func WaitArgs(cmd *cobra.Command, args []string) error {
+	if err := cobra.MaximumNArgs(1)(cmd, args); err != nil {
+		return err
+	}
+	var given []string
+	if len(args) > 0 {
+		given = append(given, strconv.Quote(args[0]))
+	}
+	for _, name := range waitConditionFlags {
+		if value, _ := cmd.Flags().GetString(name); value != "" {
+			given = append(given, "--"+name)
+		}
+	}
+	if len(given) > 1 {
+		return fmt.Errorf("wait takes one condition but got %s; pick one of <selector|ms>, --text, --not-text, --url, --load or --fn", strings.Join(given, ", "))
+	}
+	return nil
+}
 
 func Wait(client *http.Client, base, token string, args []string, cmd *cobra.Command) {
 	body := map[string]any{}
@@ -46,15 +68,15 @@ func Wait(client *http.Client, base, token string, args []string, cmd *cobra.Com
 			body["ms"] = ms
 		} else {
 			body["selector"] = args[0]
-			if stateFlag != "" {
-				body["state"] = stateFlag
-			}
 		}
 	default:
 		fmt.Println("Usage: pinchtab wait <selector|ms> [--text|--not-text|--url|--load|--fn] [--timeout-ms ms] [--tab id]")
 		return
 	}
 
+	if stateFlag != "" {
+		body["state"] = stateFlag
+	}
 	if timeoutMs > 0 {
 		body["timeout"] = timeoutMs
 	}
@@ -64,7 +86,7 @@ func Wait(client *http.Client, base, token string, args []string, cmd *cobra.Com
 		path = "/tabs/" + tabID + "/wait"
 	}
 
-	result := apiclient.DoPostQuiet(client, base, token, path, body)
+	result := apiclient.DoPost(client, base, token, path, body, apiclient.Quiet())
 
 	jsonOutput, _ := cmd.Flags().GetBool("json")
 	if jsonOutput {

@@ -3,7 +3,6 @@ package bridge
 import (
 	"context"
 
-	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 )
@@ -26,12 +25,7 @@ func (b *Bridge) InjectNoAnimations(ctx context.Context) error {
 			_, err := page.AddScriptToEvaluateOnNewDocument(DisableAnimationsCSS).Do(ctx)
 			return err
 		}),
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			return emulation.SetEmulatedMedia().
-				WithFeatures([]*emulation.MediaFeature{
-					{Name: "prefers-reduced-motion", Value: "reduce"},
-				}).Do(ctx)
-		}),
+		applyMediaFeature("prefers-reduced-motion", "reduce"),
 	)
 }
 
@@ -40,11 +34,6 @@ func (b *Bridge) InjectNoAnimations(ctx context.Context) error {
 func DisableAnimationsOnce(ctx context.Context) error {
 	return chromedp.Run(ctx,
 		chromedp.Evaluate(DisableAnimationsCSS, nil),
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			return emulation.SetEmulatedMedia().
-				WithFeatures([]*emulation.MediaFeature{
-					{Name: "prefers-reduced-motion", Value: "reduce"},
-				}).Do(ctx)
-		}),
+		applyMediaFeature("prefers-reduced-motion", "reduce"),
 	)
 }

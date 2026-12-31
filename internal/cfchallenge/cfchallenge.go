@@ -27,6 +27,34 @@ func IsChallengeTitle(title string) bool {
 	return false
 }
 
+// InterstitialMarkers are lowercase HTML substrings only an interstitial the
+// challenge platform is running carries, under a title in any language. The
+// bare cdn-cgi/challenge-platform prefix is not one: Bot Management injects its
+// detection script from that path into ordinary pages, including the one a
+// solved challenge lands on.
+var InterstitialMarkers = []string{
+	"_cf_chl_opt",
+	"__cf_chl_",
+	"orchestrate/chl_page",
+	"cf-browser-verification",
+}
+
+// IsInterstitial reports whether the page is a Cloudflare challenge
+// interstitial. Page evidence decides; the English title is consulted only
+// when no html is in hand.
+func IsInterstitial(title, html string) bool {
+	if html == "" {
+		return IsChallengeTitle(title)
+	}
+	lower := strings.ToLower(html)
+	for _, marker := range InterstitialMarkers {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
 // CTypeTokens are the Turnstile cType values scanned for in page HTML, in
 // priority order. Each is matched against the literal `cType: '<token>'`.
 var CTypeTokens = []string{"non-interactive", "managed", "interactive"}

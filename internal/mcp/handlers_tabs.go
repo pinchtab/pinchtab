@@ -87,6 +87,25 @@ func handleCookies(c *Client) func(context.Context, mcp.CallToolRequest) (*mcp.C
 	}
 }
 
+func handleCookiesDelete(c *Client) func(context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	return func(ctx context.Context, r mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		name, err := r.RequireString("name")
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		if name == "" {
+			return mcp.NewToolResultError("name is blank; give the cookie's name"), nil
+		}
+		q := url.Values{"name": {name}}
+		for _, key := range []string{"url", "domain", "path", "tabId"} {
+			if v := optString(r, key); v != "" {
+				q.Set(key, v)
+			}
+		}
+		return toolResult(c.Delete(ctx, "/cookies", q))
+	}
+}
+
 // handleCookiesSet posts one cookie. Every argument the tool declares is read here,
 // and every argument read here is declared: an undeclared argument is invisible to a
 // model and bypasses the schema-derived validator.

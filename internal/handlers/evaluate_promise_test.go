@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -22,11 +23,11 @@ type subtypeMockBridge struct {
 	value   any
 }
 
-func (m *subtypeMockBridge) EvaluateSubtype(_ context.Context, _ string, result any, _ bridge.EvalOpts) (string, error) {
+func (m *subtypeMockBridge) EvaluateDetail(_ context.Context, _ string, result any, _ bridge.EvalOpts) (bridge.EvalDetail, error) {
 	if ptr, ok := result.(*any); ok {
 		*ptr = m.value
 	}
-	return m.subtype, nil
+	return bridge.EvalDetail{Subtype: m.subtype}, nil
 }
 
 func evalResponse(t *testing.T, br bridge.BridgeAPI, body string) map[string]any {
@@ -86,5 +87,35 @@ func TestHandleEvaluateAwaitPromiseResolvesWithoutHint(t *testing.T) {
 	}
 	if payload["result"] != "resolved" {
 		t.Errorf("result = %#v, want the resolved value", payload["result"])
+	}
+}
+
+func TestHandleEvaluatePublishesDetailBesideTheResult(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		value  any
+		detail bridge.EvalDetail
+		want   map[string]any
+	}{
+		{"NaN", "NaN", bridge.EvalDetail{Type: "number", Unserializable: "NaN"},
+			map[string]any{"result": "NaN", "type": "number", "unserializable": true}},
+		{"undefined", nil, bridge.EvalDetail{Type: "undefined"},
+			map[string]any{"result": nil, "type": "undefined"}},
+		{"node", map[string]any{}, bridge.EvalDetail{Type: "object", Subtype: "node", Description: "p#p"},
+			map[string]any{"result": map[string]any{}, "type": "object", "subtype": "node", "description": "p#p"}},
+		{"plain object keeps its description out", map[string]any{"a": float64(1)}, bridge.EvalDetail{Type: "object", Description: "Object"},
+			map[string]any{"result": map[string]any{"a": float64(1)}, "type": "object"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := evalResponseBody(tc.value, tc.detail)
+			if len(got) != len(tc.want) {
+				t.Fatalf("response = %#v, want %#v", got, tc.want)
+			}
+			for k, v := range tc.want {
+				if gv, ok := got[k]; !ok || fmt.Sprint(gv) != fmt.Sprint(v) {
+					t.Errorf("%s = %#v, want %#v", k, gv, v)
+				}
+			}
+		})
 	}
 }

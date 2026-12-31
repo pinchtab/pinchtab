@@ -40,7 +40,7 @@ The default security posture is:
 - `security.idpi.scanContent = true`
 - `security.idpi.wrapContent = true`
 
-Use `pinchtab security` to review the current posture and `pinchtab security up` to restore the recommended defaults (loopback bind, every capability off, local-only attach, IDPI on). `security up` resets the whole `security` block to the defaults above, so it also clears `security.allowedDomains`; set a local-only allowlist separately if you want one (see [IDPI](#idpi)).
+Default browsing is unrestricted: `security.allowedDomains` is unset out of the box. Use `pinchtab security` to review the current posture and `pinchtab security up` to apply the recommended posture (loopback bind, every capability off, local-only attach, IDPI on, and `security.allowedDomains` set to `127.0.0.1`, `localhost`, `::1`). The first-run wizard's Guard UP applies the same posture. `security up` resets the whole `security` block, so widen the allowlist again afterwards if you need other sites (see [IDPI](#idpi)).
 
 ## Security Philosophy
 
@@ -211,7 +211,7 @@ Why they are considered dangerous:
 - `evaluate` can execute JavaScript in page context
 - `macro` can trigger higher-level automation flows
 - `screencast` can stream live page contents
-- `download` can fetch and persist remote content. When `security.downloadAllowedDomains` is set, matching domains bypass private-IP SSRF checks (intended for internal hosts such as Docker services). A bare `"*"` matches every host and therefore disables private-IP protection for this endpoint, including loopback. Naming a loopback host (`127.0.0.1`, `localhost`) or using `"*"` lets the download endpoint reach services on the server's own machine, including PinchTab's own local endpoints, so treat either configuration the way you treat `allowFileScheme`.
+- `download` can fetch and persist remote content. The guard also covers downloads a page starts itself, such as a click on a download link: with `allowDownload` off the browser is told to deny them, so no file is written anywhere; with it on they land under `<stateDir>/downloads` (never the OS user's Downloads folder) and a download from a host outside `security.downloadAllowedDomains` is cancelled. The policy is set on the browser at launch and again after crash recovery. A disallowed download that finishes before the cancel lands is deleted from that directory. Not covered: a browser PinchTab attaches to over CDP, and tabs opened in a caller-supplied browser context, keep their own download behaviour. When `security.downloadAllowedDomains` is set, matching domains bypass private-IP SSRF checks (intended for internal hosts such as Docker services). A bare `"*"` matches every host and therefore disables private-IP protection for this endpoint, including loopback. Naming a loopback host (`127.0.0.1`, `localhost`) or using `"*"` lets the download endpoint reach services on the server's own machine, including PinchTab's own local endpoints, so treat either configuration the way you treat `allowFileScheme`.
 - `cookies` can read, write, or clear browser session tokens for the current page
 - `upload` can push local files into browser flows
 - `stateExport` writes cookies and browser storage to disk and loads them back (`/state/*`, `/storage`)

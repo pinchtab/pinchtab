@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -49,13 +50,29 @@ func RecordStart(client *http.Client, base, token string, cmd *cobra.Command, ar
 		body["tabId"] = tab
 	}
 
-	apiclient.DoPost(client, base, token, "/record/start", body)
+	apiclient.DoPost(client, base, token, "/record/start", body, apiclient.Quiet())
 
 	writeRecordingState(outFile)
 	fmt.Println(cli.StyleStdout(cli.SuccessStyle, fmt.Sprintf("Recording started → %s (%s, %d fps)", outFile, format, fps)))
 }
 
-func RecordStop(client *http.Client, base, token string) {
+func recordTabBody(cmd *cobra.Command) map[string]any {
+	body := map[string]any{}
+	if tab, _ := cmd.Flags().GetString("tab"); tab != "" {
+		body["tabId"] = tab
+	}
+	return body
+}
+
+func recordTabQuery(cmd *cobra.Command) url.Values {
+	params := url.Values{}
+	if tab, _ := cmd.Flags().GetString("tab"); tab != "" {
+		params.Set("tabId", tab)
+	}
+	return params
+}
+
+func RecordStop(client *http.Client, base, token string, cmd *cobra.Command) {
 	outFile := readRecordingState()
 	autoNamed := outFile == ""
 	if autoNamed {
@@ -69,7 +86,7 @@ func RecordStop(client *http.Client, base, token string) {
 
 	// Server encodes to its own recordings directory; we move the file
 	// to the user's desired location after encoding completes.
-	raw := apiclient.DoPostRaw(client, base, token, "/record/stop", map[string]any{})
+	raw := apiclient.DoPostRaw(client, base, token, "/record/stop", recordTabBody(cmd))
 	clearRecordingState()
 
 	if raw == nil {
@@ -145,8 +162,8 @@ func RecordStop(client *http.Client, base, token string) {
 	}
 }
 
-func RecordStatus(client *http.Client, base, token string) {
-	raw := apiclient.DoGetRaw(client, base, token, "/record/status", nil)
+func RecordStatus(client *http.Client, base, token string, cmd *cobra.Command) {
+	raw := apiclient.DoGetRaw(client, base, token, "/record/status", recordTabQuery(cmd))
 	if raw == nil {
 		return
 	}

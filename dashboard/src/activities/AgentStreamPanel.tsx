@@ -13,6 +13,7 @@ interface AgentStreamPanelProps {
   copyTabId?: boolean;
   handoffTabs?: Set<string>;
   activeSessionId?: string;
+  showRecorder?: boolean;
   onFilterChange: (key: keyof ActivityFilters, value: string) => void;
 }
 
@@ -24,6 +25,7 @@ export default function AgentStreamPanel({
   copyTabId = false,
   handoffTabs,
   activeSessionId,
+  showRecorder = false,
   onFilterChange,
 }: AgentStreamPanelProps) {
   const sessionLabels = new Map(
@@ -123,6 +125,7 @@ export default function AgentStreamPanel({
                           : "anonymous"
                     }
                     inHandoff={inHandoff}
+                    showRecorder={showRecorder}
                     onFilterChange={onFilterChange}
                   />
                 );

@@ -33,7 +33,7 @@ func SetHeaders(client *http.Client, base, token string, cmd *cobra.Command, arg
 		path = "/tabs/" + tab + "/emulation/headers"
 	}
 
-	result := apiclient.DoPostQuiet(client, base, token, path, body)
+	result := apiclient.DoPost(client, base, token, path, body, apiclient.Quiet())
 	if result == nil {
 		fmt.Fprintln(os.Stderr, "ERROR: set headers failed")
 		os.Exit(2)

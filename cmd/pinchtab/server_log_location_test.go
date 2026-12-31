@@ -69,7 +69,7 @@ func TestServerLogWhereNamesTheLiveSinkAndDisownsTheStaleFile(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := resolveServerLogWhere(stateDir, daemonLog, tc.daemonInstalled, tc.backgroundChild, tc.running, tc.serverLogExists)
+			got := resolveServerLogWhere(stateDir, "", daemonLog, tc.daemonInstalled, tc.backgroundChild, tc.running, tc.serverLogExists)
 			if got.Destination != tc.wantDestination {
 				t.Errorf("destination = %q, want %q", got.Destination, tc.wantDestination)
 			}
@@ -94,7 +94,7 @@ func TestProtectedListenerCountsAsRunningForTheLogLookup(t *testing.T) {
 			if state == healthSnapshotStopped {
 				t.Fatal("stopped must not be in this list")
 			}
-			got := resolveServerLogWhere("/home/op/.pinchtab", "", false, true, state != healthSnapshotStopped, true)
+			got := resolveServerLogWhere("/home/op/.pinchtab", "", "", false, true, state != healthSnapshotStopped, true)
 			if got.Destination != filepath.Join("/home/op/.pinchtab", "server.log") {
 				t.Errorf("state %q resolved to %q, want the background log it is actually writing", state, got.Destination)
 			}
@@ -141,11 +141,11 @@ func TestDetachedServerSpawnWritesTheLogFileTheBannerNames(t *testing.T) {
 	stateDir := filepath.Join(t.TempDir(), "state")
 	const marker = "detached-child-wrote-here"
 
-	if _, err := spawnDetachedServer(stateDir, "/bin/sh", []string{"-c", "echo " + marker}); err != nil {
+	if _, err := spawnDetachedServer(stateDir, "", "/bin/sh", []string{"-c", "echo " + marker}); err != nil {
 		t.Fatalf("spawnDetachedServer: %v", err)
 	}
 
-	logPath := serverLogFilePath(stateDir)
+	logPath := serverLogFilePath(stateDir, "")
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		data, err := os.ReadFile(logPath)
@@ -192,7 +192,7 @@ func TestAutoStartedServerIsRecognisedAsWritingServerLog(t *testing.T) {
 	stateDir := filepath.Join(home, "state")
 
 	args := autoStartServerArgs("marker-abc")
-	if err := writeServerPID(stateDir, serverPIDInfo{
+	if err := writeServerPID(stateDir, "", serverPIDInfo{
 		PID:        os.Getpid(),
 		Executable: "/usr/local/bin/pinchtab",
 		Args:       args,
@@ -200,12 +200,12 @@ func TestAutoStartedServerIsRecognisedAsWritingServerLog(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(serverLogFilePath(stateDir), []byte("old\n"), 0o600); err != nil {
+	if err := os.WriteFile(serverLogFilePath(stateDir, ""), []byte("old\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
 	where := serverLogWhereForConfig(&config.RuntimeConfig{StateDir: stateDir}, true)
-	if where.Destination != serverLogFilePath(stateDir) {
+	if where.Destination != serverLogFilePath(stateDir, "") {
 		t.Errorf("destination = %q, want the server.log the auto-started child writes", where.Destination)
 	}
 	if where.StalePath != "" {

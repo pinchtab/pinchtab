@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -54,6 +56,14 @@ func (h *Handlers) HandlePDF(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	params, err := parsePDFParams(r.URL.Query())
+	if err != nil {
+		respondBadQuery(w, err)
+		return
+	}
+	params.HeaderTemplate = headerTemplate
+	params.FooterTemplate = footerTemplate
+
 	if !h.ensureBrowserOrRespond(w, h.Config) {
 		return
 	}
@@ -68,62 +78,6 @@ func (h *Handlers) HandlePDF(w http.ResponseWriter, r *http.Request) {
 	}
 	defer cancel()
 
-	landscape := r.URL.Query().Get("landscape") == "true"
-	preferCSSPageSize := r.URL.Query().Get("preferCSSPageSize") == "true"
-	displayHeaderFooter := r.URL.Query().Get("displayHeaderFooter") == "true"
-	generateTaggedPDF := r.URL.Query().Get("generateTaggedPDF") == "true"
-	generateDocumentOutline := r.URL.Query().Get("generateDocumentOutline") == "true"
-
-	scale := 1.0
-	if s := r.URL.Query().Get("scale"); s != "" {
-		if sn, err := strconv.ParseFloat(s, 64); err == nil && sn > 0 {
-			scale = sn
-		}
-	}
-
-	paperWidth := 8.5 // Default letter width in inches
-	if w := r.URL.Query().Get("paperWidth"); w != "" {
-		if wn, err := strconv.ParseFloat(w, 64); err == nil && wn > 0 {
-			paperWidth = wn
-		}
-	}
-
-	paperHeight := 11.0 // Default letter height in inches
-	if h := r.URL.Query().Get("paperHeight"); h != "" {
-		if hn, err := strconv.ParseFloat(h, 64); err == nil && hn > 0 {
-			paperHeight = hn
-		}
-	}
-
-	marginTop := 0.4 // Default margins in inches (1cm)
-	if m := r.URL.Query().Get("marginTop"); m != "" {
-		if mn, err := strconv.ParseFloat(m, 64); err == nil && mn >= 0 {
-			marginTop = mn
-		}
-	}
-
-	marginBottom := 0.4
-	if m := r.URL.Query().Get("marginBottom"); m != "" {
-		if mn, err := strconv.ParseFloat(m, 64); err == nil && mn >= 0 {
-			marginBottom = mn
-		}
-	}
-
-	marginLeft := 0.4
-	if m := r.URL.Query().Get("marginLeft"); m != "" {
-		if mn, err := strconv.ParseFloat(m, 64); err == nil && mn >= 0 {
-			marginLeft = mn
-		}
-	}
-
-	marginRight := 0.4
-	if m := r.URL.Query().Get("marginRight"); m != "" {
-		if mn, err := strconv.ParseFloat(m, 64); err == nil && mn >= 0 {
-			marginRight = mn
-		}
-	}
-
-	pageRanges := r.URL.Query().Get("pageRanges") // e.g., "1-3,5"
 	// IDPI: scan page title, URL, and body text for injection patterns before
 	// rendering to PDF. PDF output is opaque binary — any signal is conveyed
 	// via response headers. The scan timeout is taken from IDPI config so
@@ -148,25 +102,12 @@ func (h *Handlers) HandlePDF(w http.ResponseWriter, r *http.Request) {
 		scanResult.SetHeaders(w)
 	}
 
-	buf, err := h.Bridge.PrintToPDF(tCtx, bridge.PDFParams{
-		Landscape:               landscape,
-		PrintBackground:         true,
-		Scale:                   scale,
-		PaperWidth:              paperWidth,
-		PaperHeight:             paperHeight,
-		MarginTop:               marginTop,
-		MarginBottom:            marginBottom,
-		MarginLeft:              marginLeft,
-		MarginRight:             marginRight,
-		PageRanges:              pageRanges,
-		PreferCSSPageSize:       preferCSSPageSize,
-		DisplayHeaderFooter:     displayHeaderFooter,
-		GenerateTaggedPDF:       generateTaggedPDF,
-		GenerateDocumentOutline: generateDocumentOutline,
-		HeaderTemplate:          headerTemplate,
-		FooterTemplate:          footerTemplate,
-	})
+	buf, err := h.Bridge.PrintToPDF(tCtx, params)
 	if err != nil {
+		if params.PageRanges != "" && strings.Contains(strings.ToLower(err.Error()), "page range") {
+			respondBadQuery(w, fmt.Errorf("pageRanges %q: %w", params.PageRanges, err))
+			return
+		}
 		httpx.Error(w, 500, fmt.Errorf("pdf: %w", err))
 		return
 	}
@@ -219,6 +160,63 @@ func (h *Handlers) HandlePDF(w http.ResponseWriter, r *http.Request) {
 		"format": "pdf",
 		"base64": base64.StdEncoding.EncodeToString(buf),
 	})
+}
+
+func parsePDFParams(q url.Values) (bridge.PDFParams, error) {
+	params := bridge.PDFParams{
+		Landscape:               q.Get("landscape") == "true",
+		PrintBackground:         true,
+		Scale:                   1.0,
+		PaperWidth:              8.5,
+		PaperHeight:             11.0,
+		MarginTop:               0.4,
+		MarginBottom:            0.4,
+		MarginLeft:              0.4,
+		MarginRight:             0.4,
+		PageRanges:              q.Get("pageRanges"),
+		PreferCSSPageSize:       q.Get("preferCSSPageSize") == "true",
+		DisplayHeaderFooter:     q.Get("displayHeaderFooter") == "true",
+		GenerateTaggedPDF:       q.Get("generateTaggedPDF") == "true",
+		GenerateDocumentOutline: q.Get("generateDocumentOutline") == "true",
+	}
+	d := newQueryDecoder(q)
+	d.Float("scale", &params.Scale)
+	sizes := []struct {
+		key string
+		dst *float64
+	}{
+		{"paperWidth", &params.PaperWidth},
+		{"paperHeight", &params.PaperHeight},
+	}
+	margins := []struct {
+		key string
+		dst *float64
+	}{
+		{"marginTop", &params.MarginTop},
+		{"marginBottom", &params.MarginBottom},
+		{"marginLeft", &params.MarginLeft},
+		{"marginRight", &params.MarginRight},
+	}
+	for _, p := range append(sizes, margins...) {
+		d.Float(p.key, p.dst)
+	}
+	if err := d.Err(); err != nil {
+		return params, err
+	}
+	if !(params.Scale >= 0.1 && params.Scale <= 2) {
+		return params, fmt.Errorf("scale must be between 0.1 and 2 (got %v)", params.Scale)
+	}
+	for _, p := range sizes {
+		if !(*p.dst > 0) || math.IsInf(*p.dst, 1) {
+			return params, fmt.Errorf("%s must be a positive number of inches (got %v)", p.key, *p.dst)
+		}
+	}
+	for _, p := range margins {
+		if !(*p.dst >= 0) || math.IsInf(*p.dst, 1) {
+			return params, fmt.Errorf("%s must not be negative (got %v)", p.key, *p.dst)
+		}
+	}
+	return params, nil
 }
 
 func validatePDFTemplate(template string) error {

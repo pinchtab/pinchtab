@@ -16,6 +16,8 @@ import (
 	"strings"
 	"testing"
 
+	bridgecdpops "github.com/pinchtab/pinchtab/internal/bridge/cdpops"
+	"github.com/pinchtab/pinchtab/internal/cli/output"
 	"github.com/pinchtab/pinchtab/internal/httpx"
 )
 
@@ -286,6 +288,7 @@ func TestTerminalPathsClearTheCachedTabAndSayTheyDid(t *testing.T) {
 
 	for _, mode := range []string{"ExitWithAPIError", "DoGetRaw"} {
 		t.Run(mode, func(t *testing.T) {
+			wantExit := output.ExitRuntime
 			dir := t.TempDir()
 			path := filepath.Join(dir, "current-tab-127.0.0.1-9867")
 			if err := os.WriteFile(path, []byte("CACHED-TAB\n"), 0600); err != nil {
@@ -299,10 +302,10 @@ func TestTerminalPathsClearTheCachedTabAndSayTheyDid(t *testing.T) {
 
 			var exitErr *exec.ExitError
 			if !errors.As(err, &exitErr) {
-				t.Fatalf("child exited with %v, want the terminal path's os.Exit(1); output:\n%s", err, out)
+				t.Fatalf("child exited with %v, want the terminal path's os.Exit(%d); output:\n%s", err, wantExit, out)
 			}
-			if code := exitErr.ExitCode(); code != 1 {
-				t.Fatalf("child exit code = %d, want 1; output:\n%s", code, out)
+			if code := exitErr.ExitCode(); code != wantExit {
+				t.Fatalf("child exit code = %d, want %d; output:\n%s", code, wantExit, out)
 			}
 			if !strings.Contains(out, "cached current tab") || !strings.Contains(out, "retry the command") {
 				t.Errorf("the terminal path lost the remedy:\n%s", out)
@@ -463,4 +466,81 @@ func quoteJSON(s string) string {
 		panic(err)
 	}
 	return string(encoded)
+}
+
+func TestExitCodeForMapsStatusAndCodeToTheDocumentedExit(t *testing.T) {
+	tests := []struct {
+		status int
+		code   string
+		want   int
+	}{
+		{http.StatusNotFound, "element_not_found", output.ExitNotFound},
+		{http.StatusUnprocessableEntity, "not_fillable", output.ExitNotFound},
+		{http.StatusUnprocessableEntity, "not_focusable", output.ExitNotFound},
+		{http.StatusForbidden, "idpi_domain_blocked", output.ExitIDPIBlocked},
+		{http.StatusForbidden, "idpi_blocked", output.ExitIDPIBlocked},
+		{http.StatusInternalServerError, "", output.ExitRuntime},
+		{http.StatusUnauthorized, "bad_token", output.ExitRuntime},
+		{http.StatusGatewayTimeout, "", output.ExitTimeout},
+		{http.StatusRequestTimeout, "timeout", output.ExitTimeout},
+		{http.StatusNotFound, "tab_not_found", output.ExitRuntime},
+	}
+	for _, tt := range tests {
+		if got := ExitCodeFor(tt.status, tt.code); got != tt.want {
+			t.Errorf("ExitCodeFor(%d, %q) = %d, want %d", tt.status, tt.code, got, tt.want)
+		}
+		if got := exitCodeForBody(tt.status, []byte(`{"error":"x","code":"`+tt.code+`"}`)); got != tt.want {
+			t.Errorf("exitCodeForBody(%d, %q) = %d, want %d", tt.status, tt.code, got, tt.want)
+		}
+	}
+	if got := exitCodeForBody(http.StatusBadGateway, []byte("plain text")); got != output.ExitRuntime {
+		t.Errorf("an unparseable body exits %d, want %d", got, output.ExitRuntime)
+	}
+}
+
+func TestEveryElementStateExitsNotFound(t *testing.T) {
+	states := bridgecdpops.ElementStates()
+	if len(states) < 5 {
+		t.Fatalf("cdpops lists %d element states; the list looks truncated", len(states))
+	}
+	for _, state := range states {
+		if got := ExitCodeFor(http.StatusUnprocessableEntity, string(state)); got != output.ExitNotFound {
+			t.Errorf("ExitCodeFor(422, %q) = %d, want %d", state, got, output.ExitNotFound)
+		}
+	}
+}
+
+func TestATransportFailureExitsRuntimeNotUsage(t *testing.T) {
+	if os.Getenv(transportChildEnv) != "" {
+		srv := httptest.NewServer(http.NotFoundHandler())
+		base := srv.URL
+		srv.Close()
+		DoGetRaw(http.DefaultClient, base, "", "/health", nil)
+		os.Exit(9)
+	}
+	child := exec.Command(os.Args[0], "-test.run=TestATransportFailureExitsRuntimeNotUsage", "-test.timeout=60s") // #nosec G204 -- re-executes this test binary.
+	child.Env = append(os.Environ(), transportChildEnv+"=1")
+	raw, err := child.CombinedOutput()
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != output.ExitRuntime {
+		t.Fatalf("connection refused exited with %v, want %d; output:\n%s", err, output.ExitRuntime, raw)
+	}
+	if !strings.Contains(string(raw), "Request failed") {
+		t.Fatalf("transport failure lost its message:\n%s", raw)
+	}
+}
+
+const transportChildEnv = "PINCHTAB_TEST_TRANSPORT_FAILURE"
+
+func TestACallerHintRidesOnlyTheCodeItNames(t *testing.T) {
+	r := newRequest("POST", "http://127.0.0.1:9867", "/action", WithCodeHint("element_not_found", "scroll takes a keyword"))
+
+	msg := renderAPIError(r, 404, []byte(`{"error":"selector matched no element","code":"element_not_found"}`))
+	if !strings.Contains(msg, "scroll takes a keyword") {
+		t.Errorf("the caller hint is missing on its code:\n%s", msg)
+	}
+	msg = renderAPIError(r, 400, []byte(`{"error":"bad selector","code":"invalid_selector"}`))
+	if strings.Contains(msg, "scroll takes a keyword") {
+		t.Errorf("the caller hint leaked onto another code:\n%s", msg)
+	}
 }

@@ -31,6 +31,12 @@
         "pr"
       ]
     },
+    "api/wait-fn-basic.sh": {
+      "tags": [
+        "wait",
+        "pr"
+      ]
+    },
     "api/keyboard-focus-basic.sh": {
       "tags": [
         "keyboard",
@@ -263,6 +269,21 @@
         "auth",
         "dashboard",
         "sessions"
+      ]
+    },
+    "infra/network-extended.sh": {
+      "services": [
+        "pinchtab",
+        "pinchtab-full",
+        "fixtures"
+      ],
+      "ready": [
+        "E2E_SERVER",
+        "E2E_FULL_SERVER"
+      ],
+      "tags": [
+        "network",
+        "export"
       ]
     },
     "infra/autosolver-smoke.sh": {

@@ -3,17 +3,19 @@
     "article": {
       "hits": 0,
       "data": {
-        "headline": "Contents",
-        "published": "Published"
+        "headline": "Contents"
       }
     },
     "infobox": {
-      "hits": 0,
+      "hits": 6,
       "data": {
-        "easiestRoute": "Easiest route",
-        "location": "Location",
+        "easiestRoute": "Walk (track)",
+        "elevation": 2195,
+        "isolation": 6.03,
+        "location": "Snowy Mountains, New South Wales, Australia",
         "name": "Contents",
-        "parentRange": "Parent range"
+        "parentRange": "Main Range, Great Dividing Range",
+        "prominence": 155
       }
     },
     "listing": {
@@ -61,7 +63,7 @@
       "hits": 2,
       "data": {
         "passwordLabel": "Username Password",
-        "quotesSource": "Quotes by:",
+        "quotesSource": "Quotes to Scrape",
         "site": "Quotes to Scrape",
         "submit": "Login",
         "usernameLabel": "Username Password"
@@ -71,13 +73,14 @@
       "offline": "github.com/pricing is GitHub, Inc. page content that cannot be redistributed"
     },
     "product": {
-      "hits": 1,
+      "hits": 5,
       "data": {
-        "availability": "Availability",
+        "availability": "In stock (22 available)",
         "description": "Product Description",
-        "productType": "Product Type",
+        "productType": "Books",
+        "tax": 0,
         "title": "A Light in the Attic",
-        "upc": "UPC"
+        "upc": "a897fe39b1053632"
       }
     },
     "search": {

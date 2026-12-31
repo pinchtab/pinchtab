@@ -27,7 +27,16 @@ Notes:
 
 - Every request needs `Authorization: Bearer <server.token>` (or `Authorization: Session ses_...`, see below); even `/health` answers 401 without it.
 - A disabled capability answers 403 `<capability>_disabled` with `details.setting` and `details.remedy`. Off by default: `/evaluate` and `/wait` with `fn` (`security.allowEvaluate`), `/upload` (`allowUpload`), `/download` (`allowDownload`), memory snapshots (`allowMemory`).
-- Refs belong to a vocabulary. `/snapshot`, `/capture`, `/extract` and `/a11y/audit` return `vocabularyToken` (also the `X-PinchTab-Vocab` header); `/find`, `/annotate`, `/action`, `/actions` and `/macro` send the header when they renumbered the tab's refs. Echo it as `"vocab"` in an `/action` body; a stale token answers 409 `vocab_superseded`, which means re-snapshot. `X-PinchTab-Tab-Id` names the tab the server resolved.
+- Refs belong to a vocabulary. `/snapshot`, `/capture`, `/extract` and `/a11y/audit` return `vocabularyToken` (also the `X-PinchTab-Vocab` header); `/find`, `/annotate`, `/action`, `/actions` and `/macro` send the header when they renumbered the tab's refs. Echo it as `"vocab"` in an `/action` body; a stale token — a newer snapshot, or a navigation since the snapshot — answers 409 `vocab_superseded`, which means re-snapshot. `X-PinchTab-Tab-Id` names the tab the server resolved.
+- A selector that matches nothing answers 404 `element_not_found`. An element that matches but cannot take the action answers 422 (409 where noted) with a code naming why; only the two marked retryable are worth waiting on:
+  - `not_editable` (retryable) — disabled; wait until the page enables it, then retry.
+  - `not_visible` (retryable) — not rendered; `pinchtab wait <selector>`, then retry.
+  - `not_focusable` — cannot take focus; target a control inside it.
+  - `not_a_select` — custom dropdown; click the combobox, then the option.
+  - `not_checkable` — not a checkbox, radio, switch or ARIA checkable; target one that is.
+  - `not_uncheckable` — a checked radio; check another option in its group.
+  - `not_fillable` — holds no text; use check/uncheck for a checkbox or radio, else a text-like input.
+  - `element_replaced` — 422 from fill when the page replaced its document; 409 from any ref action whose stale ref recovered onto an element with another name (`details.originalRef`/`candidateRef`, `dispatched: false`). Re-snapshot and use the new ref.
 - While a JavaScript dialog is open, page-touching routes (navigate, wait, find, evaluate, element reads, actions, storage, …) answer 409 `dialog_blocked` immediately, with `details.dialogType`/`dialogMessage`. Answer it with `POST /dialog {"action":"accept"|"dismiss","text":"..."}`, or pass `"dialogAction"` on the action that opens it.
 
 ## Navigate
@@ -43,6 +52,11 @@ curl -X POST /navigate \
   -H 'Content-Type: application/json' \
   -d '{"url": "https://pinchtab.com", "timeout": 60, "blockImages": true, "newTab": true}'
 ```
+
+The response `{"tabId","url","title","status","route"}` carries `status`, the HTTP status
+the main document loaded with. A 404 or 500 page still loads and still answers 200 here:
+read `status` before acting, or the next snapshot and click land inside an error page.
+It is absent when no document response was observed.
 
 ## Snapshot (accessibility tree)
 
@@ -153,6 +167,10 @@ curl -X POST /action -H 'Content-Type: application/json' \
 curl -X POST /action -H 'Content-Type: application/json' \
   -d '{"kind": "scroll", "scrollY": 800}'
 
+# Jump to the end of the page ("top" jumps back)
+curl -X POST /action -H 'Content-Type: application/json' \
+  -d '{"kind": "scroll", "scrollTo": "bottom"}'
+
 # Click and wait for navigation (link clicks)
 curl -X POST /action -H 'Content-Type: application/json' \
   -d '{"kind": "click", "ref": "e5", "waitNav": true}'
@@ -172,7 +190,7 @@ Notes:
 ## Wait for page state
 
 ```bash
-# CLI: pinchtab wait 'text:Done' / pinchtab wait --url '**/dashboard'
+# CLI: pinchtab wait 'text:Done' / pinchtab wait --url '**/dashboard' (the glob must match the URL's end)
 curl -X POST /wait -H 'Content-Type: application/json' \
   -d '{"selector":"text:Done","timeout":15000}'
 
@@ -223,6 +241,15 @@ Returns:
 - `origins` and `metadata` such as origin and user agent
 
 This is the richer low-level browser-state view and is gated by `security.allowStateExport`.
+
+## Save and reuse browser state
+
+```bash
+curl -X POST /state/save -H "Content-Type: application/json" -d '{"name":"login"}'
+curl -X POST /state/load -H "Content-Type: application/json" -d '{"name":"login"}'
+```
+
+Saving an existing name overwrites it: the reply's `replaced` is `true`, and `previousSavedAt` names when the overwritten state was saved (plaintext states only). Pick a new name to keep the old state.
 
 ## Batch actions
 
@@ -512,7 +539,11 @@ curl /cookies
 curl -X POST /cookies -H 'Content-Type: application/json' \
   -d '{"url":"https://pinchtab.com","cookies":[{"name":"session","value":"abc123"}]}'
 
-# Clear cookies (requires security.allowCookies=true)
+# Delete one cookie by name (url/domain/path optional; defaults to the tab's current page)
+curl -X DELETE '/cookies?name=session'
+curl -X DELETE '/cookies?name=session&domain=pinchtab.com&path=/'
+
+# Clear every cookie in the browser (requires security.allowCookies=true)
 curl -X DELETE /cookies
 ```
 
@@ -542,7 +573,18 @@ curl /tabs/TAB_ID/network/export?format=har
 
 All standard network filters apply: `filter`, `method`, `status`, `type`, `limit`.
 
+Response bodies require `security.allowNetworkIntercept`. With it off, `/network` and `/network/stream` drop `responseBody` and `base64Encoded` (keeping `bodyRetained` and sizes), and `/network/{requestId}`, `/network/export?body=true` and `/network/export/stream?body=true` answer 403 `network_intercept_disabled`.
+
 Formats are pluggable. `GET /network/export?format=unknown` returns 400 `{"code": "unknown_format", "available": ["har", "ndjson"]}`.
+
+## Clipboard
+
+A server-side store, not the page's clipboard: page copy events do not reach it and Ctrl+V does not read it. `POST /clipboard/paste` fires a `paste` event with the stored text on the focused element of the tab (`tabId` in the body) and inserts the text unless the page handled the event; it answers 409 `clipboard_no_focus` when nothing is focused. `GET /clipboard/paste` is a deprecated alias of `GET /clipboard/read`. Gated by `security.allowClipboard`.
+
+```bash
+curl -X POST /clipboard/write -d '{"text":"hello"}'
+curl -X POST /clipboard/paste -d '{"tabId":"TARGET_ID"}'
+```
 
 ## Memory
 

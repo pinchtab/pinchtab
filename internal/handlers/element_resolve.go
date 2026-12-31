@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/pinchtab/pinchtab/internal/bridge"
+	bridgecdpops "github.com/pinchtab/pinchtab/internal/bridge/cdpops"
 	"github.com/pinchtab/pinchtab/internal/httpx"
 )
 
@@ -60,15 +61,21 @@ func selectorFailureStatus(err error) int {
 		return http.StatusOK
 	case errors.Is(err, ErrSemanticMatcherUnavailable):
 		return http.StatusNotImplemented
-	case errors.Is(err, ErrElementNotFound), errors.Is(err, bridge.ErrSelectorNoMatch):
+	case isSelectorMiss(err):
 		return http.StatusNotFound
-	case errors.Is(err, bridge.ErrSelectorOutsideScope):
+	case errors.Is(err, bridge.ErrInvalidSelector), errors.Is(err, bridge.ErrSelectorOutsideScope):
 		return http.StatusBadRequest
 	case errors.Is(err, context.DeadlineExceeded):
 		return http.StatusGatewayTimeout
+	case errors.As(err, new(*bridgecdpops.ElementStateError)):
+		return http.StatusUnprocessableEntity
 	default:
 		return http.StatusInternalServerError
 	}
+}
+
+func isSelectorMiss(err error) bool {
+	return errors.Is(err, ErrElementNotFound) || errors.Is(err, bridge.ErrSelectorNoMatch)
 }
 
 // CodeElementNotFound is the machine-readable name for the one condition this card
@@ -77,15 +84,58 @@ func selectorFailureStatus(err error) int {
 // each of them used to produce with a different status beside it.
 const CodeElementNotFound = "element_not_found"
 
+// CodeInvalidSelector names a selector the browser could not parse, which no
+// re-snapshot or wait can turn into a match.
+const CodeInvalidSelector = "invalid_selector"
+
+// selectorFailureCode is the ONE owner of the machine-readable name a selector
+// failure carries; an empty code means the failure has no name beyond its status.
+func selectorFailureCode(err error) string {
+	switch {
+	case isSelectorMiss(err):
+		return CodeElementNotFound
+	case errors.Is(err, bridge.ErrInvalidSelector):
+		return CodeInvalidSelector
+	}
+	return ""
+}
+
 // respondSelectorFailure is the ONE way a selector failure leaves a handler: the
 // status from the owner above, and a named code for the miss so the class is
 // readable without parsing the message. Handlers that must return rather than write
 // (the screenshot clip path) call selectorFailureStatus directly.
-func respondSelectorFailure(w http.ResponseWriter, err error) {
-	status := selectorFailureStatus(err)
-	if status == http.StatusNotFound {
-		httpx.ErrorCode(w, status, CodeElementNotFound, err.Error(), false, nil)
+func (h *Handlers) respondSelectorFailure(w http.ResponseWriter, err error, requested string) {
+	h.respondResolutionFailureFor(w, selectorFailureStatus(err), err, requested)
+}
+
+func (h *Handlers) respondResolutionFailure(w http.ResponseWriter, status int, err error) {
+	h.respondResolutionFailureFor(w, status, err, "")
+}
+
+// respondResolutionFailureFor writes a failure whose status the caller already
+// holds, and is the one writer of a selector failure's code. requested is the
+// selector or ref the caller asked for, so an element-state hint quotes a command
+// the agent can run; empty when the caller has none. A crashed browser wins over
+// the code, because the miss is then a symptom rather than the caller's problem.
+func (h *Handlers) respondResolutionFailureFor(w http.ResponseWriter, status int, err error, requested string) {
+	if _, crashed := h.browserCrash(); crashed {
+		h.errorWithCrashContext(w, status, err)
+		return
+	}
+	if state, ok := errors.AsType[*bridgecdpops.ElementStateError](err); ok {
+		elementStateFailure(state, err.Error(), bridge.ActionRequest{RequestedSelector: requested}).write(w)
+		return
+	}
+	if code := selectorFailureCode(err); code != "" {
+		httpx.ErrorCode(w, status, code, err.Error(), false, selectorFailureDetails(err))
 		return
 	}
 	httpx.Error(w, status, err)
+}
+
+func selectorFailureDetails(err error) map[string]any {
+	if low, ok := errors.AsType[*LowConfidenceMatchError](err); ok {
+		return low.Details()
+	}
+	return nil
 }

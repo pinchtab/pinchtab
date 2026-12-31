@@ -1,8 +1,9 @@
 package handlers
 
 import (
-	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pinchtab/pinchtab/internal/config"
 	"github.com/pinchtab/pinchtab/internal/httpx"
 	"github.com/pinchtab/pinchtab/internal/state"
 )
@@ -43,18 +45,37 @@ func (h *Handlers) HandleStateShow(w http.ResponseWriter, r *http.Request) {
 
 	name := r.URL.Query().Get("name")
 	if name == "" {
-		httpx.Error(w, 400, fmt.Errorf("name query parameter is required"))
+		respondMissingParameter(w, missingParameter("name"))
 		return
 	}
 
 	encryptionKey := h.stateEncryptionKey()
-	path := state.ResolvePath(h.Config.StateDir, name)
+	path, err := state.ResolvePath(h.Config.StateDir, name)
+	if err != nil {
+		writeStateError(w, name, "resolve state", err)
+		return
+	}
 	sf, err := state.Load(path, encryptionKey)
 	if err != nil {
-		httpx.Error(w, 500, fmt.Errorf("load state: %w", err))
+		writeStateError(w, name, "load state", err)
 		return
 	}
 	httpx.JSON(w, 200, h.stateFileInScope(sf))
+}
+
+func writeStateError(w http.ResponseWriter, name, verb string, err error) {
+	if errors.Is(err, state.ErrInvalidName) {
+		httpx.ErrorCode(w, http.StatusBadRequest, "invalid_state_name", err.Error(), false, map[string]any{"name": name})
+		return
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		httpx.ErrorCode(w, http.StatusNotFound, "state_not_found", fmt.Sprintf("saved state %q not found", name), false, map[string]any{
+			"name": name,
+			"hint": "run `pinchtab state list` to see saved names",
+		})
+		return
+	}
+	httpx.Error(w, 500, fmt.Errorf("%s: %w", verb, err))
 }
 
 // stateEncryptionKey resolves the key the state files are encrypted with. The
@@ -64,7 +85,7 @@ func (h *Handlers) HandleStateShow(w http.ResponseWriter, r *http.Request) {
 // `config set` while nothing read it, so setting it stored a secret that did
 // nothing and the request still refused for want of a key.
 func (h *Handlers) stateEncryptionKey() string {
-	if key := strings.TrimSpace(os.Getenv("PINCHTAB_STATE_KEY")); key != "" {
+	if key := strings.TrimSpace(os.Getenv(config.StateEncryptionKeyEnv)); key != "" {
 		return key
 	}
 	if h == nil || h.Config == nil {
@@ -86,10 +107,15 @@ func (h *Handlers) HandleStateSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req stateSaveRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodySize)).Decode(&req); err != nil {
-		httpx.Error(w, 400, fmt.Errorf("decode: %w", err))
+	req, ok := decodeJSONBody[stateSaveRequest](w, r)
+	if !ok {
 		return
+	}
+	if req.Name != "" {
+		if err := state.ValidateName(req.Name); err != nil {
+			writeStateError(w, req.Name, "save state", err)
+			return
+		}
 	}
 
 	encryptionKey := ""
@@ -114,15 +140,16 @@ func (h *Handlers) HandleStateSave(w http.ResponseWriter, r *http.Request) {
 	sf := captured.file
 	sf.Name = req.Name
 
-	path, err := state.Save(h.Config.StateDir, sf, encryptionKey)
+	saved, err := state.Save(h.Config.StateDir, sf, encryptionKey)
 	if err != nil {
-		httpx.Error(w, 500, fmt.Errorf("save state: %w", err))
+		writeStateError(w, sf.Name, "save state", err)
 		return
 	}
 
 	slog.Info("state saved",
 		"name", sf.Name,
-		"path", path,
+		"path", saved.Path,
+		"replaced", saved.Replaced,
 		"cookies", len(sf.Cookies),
 		"origin", firstOrigin(sf.Origins),
 		"encrypted", req.Encrypt,
@@ -130,13 +157,18 @@ func (h *Handlers) HandleStateSave(w http.ResponseWriter, r *http.Request) {
 		"remoteAddr", r.RemoteAddr,
 	)
 
-	httpx.JSON(w, 200, map[string]any{
+	reply := map[string]any{
 		"name":      sf.Name,
-		"path":      path,
+		"path":      saved.Path,
 		"cookies":   len(sf.Cookies),
 		"origins":   sf.Origins,
 		"encrypted": req.Encrypt,
-	})
+		"replaced":  saved.Replaced,
+	}
+	if !saved.PreviousSavedAt.IsZero() {
+		reply["previousSavedAt"] = saved.PreviousSavedAt
+	}
+	httpx.JSON(w, 200, reply)
 }
 
 // HandleStateDelete removes a saved state file.
@@ -147,11 +179,11 @@ func (h *Handlers) HandleStateDelete(w http.ResponseWriter, r *http.Request) {
 
 	name := r.URL.Query().Get("name")
 	if name == "" {
-		httpx.Error(w, 400, fmt.Errorf("name query parameter is required"))
+		respondMissingParameter(w, missingParameter("name"))
 		return
 	}
 	if err := state.Delete(h.Config.StateDir, name); err != nil {
-		httpx.Error(w, 500, fmt.Errorf("delete state: %w", err))
+		writeStateError(w, name, "delete state", err)
 		return
 	}
 	slog.Info("state deleted", "name", name, "remoteAddr", r.RemoteAddr)
@@ -159,16 +191,17 @@ func (h *Handlers) HandleStateDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 // HandleStateClean removes state files older than a given duration.
+type statePruneRequest struct {
+	OlderThanHours int `json:"olderThanHours"`
+}
+
 func (h *Handlers) HandleStateClean(w http.ResponseWriter, r *http.Request) {
 	if !h.ensureStateExportEnabled(w) {
 		return
 	}
 
-	var req struct {
-		OlderThanHours int `json:"olderThanHours"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodySize)).Decode(&req); err != nil {
-		httpx.Error(w, 400, fmt.Errorf("decode: %w", err))
+	req, ok := decodeJSONBody[statePruneRequest](w, r)
+	if !ok {
 		return
 	}
 	if req.OlderThanHours <= 0 {

@@ -301,11 +301,11 @@ var directoryRemovers = []directoryRemover{
 		why:               "removes b.tempProfileDir, a temp-dir path this process created; never under the configured profiles base",
 	},
 	{
-		path:              "internal/bridge/cleanup.go",
-		funcs:             []string{"CleanupOrphanedChromeProcesses"},
+		path:              "internal/bridge/chrome_ownership.go",
+		funcs:             []string{"sweepOrphanedTempProfiles"},
 		underProfilesBase: false,
 		route:             "startup",
-		why:               "sweeps os.TempDir() for pinchtab-profile-* leftovers; reads the temp dir, not the profiles base",
+		why:               "sweeps os.TempDir() for pinchtab-profile-* leftovers no live instance owns; reads the temp dir, not the profiles base",
 	},
 	{
 		path:              "internal/handlers/upload.go",

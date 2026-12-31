@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/pinchtab/pinchtab/internal/cli"
@@ -38,13 +36,10 @@ func Screenshot(client *http.Client, base, token string, cmd *cobra.Command) {
 
 	outFile, _ := cmd.Flags().GetString("output")
 	annotate, _ := cmd.Flags().GetBool("annotate")
-	format, _ := cmd.Flags().GetString("format")
-	if format == "" {
-		if strings.EqualFold(filepath.Ext(outFile), ".png") {
-			format = "png"
-		} else {
-			format = "jpeg"
-		}
+	formatFlag, _ := cmd.Flags().GetString("format")
+	format, err := resolveImageFormat(formatFlag, outFile)
+	if err != nil {
+		cli.Fatal("%v", err)
 	}
 	if v, _ := cmd.Flags().GetString("quality"); v != "" {
 		params.Set("quality", v)

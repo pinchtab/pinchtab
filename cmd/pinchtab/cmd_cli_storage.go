@@ -100,6 +100,7 @@ func init() {
 	storageCmd.AddCommand(storageGetCmd, storageSetCmd, storageDeleteCmd, storageClearCmd)
 
 	addTabFlag(storageGetCmd, storageSetCmd, storageDeleteCmd, storageClearCmd)
+	addJSONFlag(storageGetCmd, storageSetCmd, storageDeleteCmd, storageClearCmd)
 
 	storageGetCmd.Flags().String("type", "", "Storage type: local, session (default: both)")
 	storageGetCmd.Flags().String("key", "", "Specific key to retrieve (same as the <key> argument)")

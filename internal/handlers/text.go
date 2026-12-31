@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -18,12 +18,12 @@ import (
 	"github.com/pinchtab/pinchtab/internal/config"
 	"github.com/pinchtab/pinchtab/internal/httpx"
 	"github.com/pinchtab/pinchtab/internal/scrape"
-	"github.com/pinchtab/pinchtab/internal/selector"
 	"unicode/utf8"
 )
 
 // @Endpoint GET /text
 // @Param mode string query Extraction mode: "" default Readability, "raw"/"full" whole-page innerText, "markdown" seaportal Markdown of the rendered page (falls back to raw text as "markdown_fallback" when the converter yields nothing); any other value is a 400 (optional)
+// @Param format string query Response format: "" or "json" the JSON envelope, "text"/"plain" plain text; any other value is a 400 invalid_format (optional)
 func (h *Handlers) HandleText(w http.ResponseWriter, r *http.Request) {
 	tabID := r.URL.Query().Get("tabId")
 	effectiveCfg, textRoute, ok := h.resolveReadRouting(w, r, tabID, "text", browsers.ShapeRenderedRead)
@@ -40,12 +40,16 @@ func (h *Handlers) HandleText(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, 400, modeErr)
 		return
 	}
-	format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
+	format, ok := resolveTextFormat(w, r.URL.Query().Get("format"))
+	if !ok {
+		return
+	}
 	maxChars := -1
-	if v := r.URL.Query().Get("maxChars"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			maxChars = n
-		}
+	d := newQueryDecoder(r.URL.Query())
+	d.PositiveInt("maxChars", &maxChars)
+	if err := d.Err(); err != nil {
+		respondBadQuery(w, err)
+		return
 	}
 
 	resolvedTabID, tCtx, cancel, ok := h.resolveReadContext(w, r, tabID, effectiveCfg.ActionTimeout)
@@ -63,6 +67,7 @@ func (h *Handlers) HandleText(w http.ResponseWriter, r *http.Request) {
 	h.waitForReadyState(tCtx)
 	selectorParam := r.URL.Query().Get("selector")
 	refParam := r.URL.Query().Get("ref")
+	requested := inspectSelectorParam(r)
 	ghostRoute := textRoute != nil && textRoute.UsedBrowser == config.BrowserGhostChrome
 	for attempt := 0; attempt < 2; attempt++ {
 		var modalNodeID int64
@@ -71,7 +76,7 @@ func (h *Handlers) HandleText(w http.ResponseWriter, r *http.Request) {
 		if !ghostRoute {
 			modalNodeID, modalOpen, err = bridge.TopmostModalNodeID(tCtx, targetFrameID)
 			if err != nil {
-				respondSelectorFailure(w, err)
+				h.respondSelectorFailure(w, err, requested)
 				return
 			}
 		}
@@ -79,10 +84,11 @@ func (h *Handlers) HandleText(w http.ResponseWriter, r *http.Request) {
 		var text string
 		var extraction textExtraction
 		if selectorParam != "" || refParam != "" {
+			vocabBefore := h.tabVocab(resolvedTabID)
 			text, err = h.extractElementText(tCtx, resolvedTabID, selectorParam, refParam, modalNodeID)
+			h.publishVocabIfReepoched(w, resolvedTabID, vocabBefore)
 		} else if modalOpen {
-			err = h.Bridge.CallFunctionOnNode(tCtx, modalNodeID,
-				`function() { return this.innerText || this.textContent || ''; }`, nil, &text)
+			err = h.Bridge.CallFunctionOnNode(tCtx, modalNodeID, elementTextFunction, nil, &text)
 			extraction = textExtraction{Text: text, Mode: extractionRaw, RawLength: utf8.RuneCountInString(text), RawKnown: true}
 		} else {
 			extraction, err = h.extractDocumentText(tCtx, mode, targetFrameID)
@@ -92,7 +98,7 @@ func (h *Handlers) HandleText(w http.ResponseWriter, r *http.Request) {
 		if !ghostRoute {
 			afterNodeID, afterOpen, scopeErr := bridge.TopmostModalNodeID(tCtx, targetFrameID)
 			if scopeErr != nil {
-				respondSelectorFailure(w, fmt.Errorf("recheck topmost dialog: %w", scopeErr))
+				h.respondSelectorFailure(w, fmt.Errorf("recheck topmost dialog: %w", scopeErr), requested)
 				return
 			}
 			stable = modalNodeID == afterNodeID && modalOpen == afterOpen
@@ -102,7 +108,7 @@ func (h *Handlers) HandleText(w http.ResponseWriter, r *http.Request) {
 		}
 		if err != nil {
 			if selectorParam != "" || refParam != "" {
-				respondSelectorFailure(w, fmt.Errorf("element text extract: %w", err))
+				h.respondSelectorFailure(w, fmt.Errorf("element text extract: %w", err), requested)
 				return
 			}
 			httpx.Error(w, http.StatusInternalServerError, err)
@@ -156,6 +162,23 @@ func resolveTextMode(requested string) (string, error) {
 		return "", fmt.Errorf("unknown text mode %q; accepted values are %s (omit mode for the default Readability extraction)", requested, strings.Join(namedTextModes(), ", "))
 	}
 	return mode, nil
+}
+
+var textFormats = []string{"json", "text", "plain"}
+
+func resolveTextFormat(w http.ResponseWriter, requested string) (string, bool) {
+	format := strings.ToLower(strings.TrimSpace(requested))
+	if format == "" || slices.Contains(textFormats, format) {
+		return format, true
+	}
+	details := map[string]any{"accepted": textFormats}
+	if format == "markdown" || format == "md" {
+		details["hint"] = "Markdown is mode=markdown"
+	}
+	httpx.ErrorCode(w, http.StatusBadRequest, "invalid_format",
+		fmt.Sprintf("unknown text format %q; accepted values are %s (omit format for the JSON envelope)", requested, strings.Join(textFormats, "|")),
+		false, details)
+	return "", false
 }
 
 // namedTextModes lists the modes a caller can spell, sorted so the refusal reads the
@@ -449,6 +472,7 @@ func (h *Handlers) writeTextResponse(w http.ResponseWriter, r *http.Request, tCt
 
 // @Endpoint GET /tabs/{id}/text
 // @Param mode string query Extraction mode: "" default Readability, "raw"/"full" whole-page innerText, "markdown" seaportal Markdown of the rendered page (falls back to raw text as "markdown_fallback" when the converter yields nothing); any other value is a 400 (optional)
+// @Param format string query Response format: "" or "json" the JSON envelope, "text"/"plain" plain text; any other value is a 400 invalid_format (optional)
 func (h *Handlers) HandleTabText(w http.ResponseWriter, r *http.Request) {
 	h.withPathTabID(w, r, h.HandleText)
 }
@@ -501,68 +525,19 @@ func (h *Handlers) evalTextInFrame(ctx context.Context, script, frameID string) 
 	return text, nil
 }
 
+const elementTextFunction = `function() { return this.innerText || this.textContent || ''; }`
+
 func (h *Handlers) extractElementText(ctx context.Context, tabID, selectorValue, ref string, scopeBackendNodeID int64) (string, error) {
-	var text string
-	if scopeBackendNodeID != 0 {
-		var sel selector.Selector
-		if ref != "" {
-			sel = selector.Parse("ref:" + ref)
-		} else {
-			sel = selector.Parse(selectorValue)
-		}
-		nodeID, err := bridge.ResolveUnifiedSelectorWithinNode(ctx, sel, h.Bridge.GetRefCache(tabID), scopeBackendNodeID)
-		if err != nil {
-			return "", err
-		}
-		if err := h.Bridge.CallFunctionOnNode(ctx, nodeID,
-			`function() { return this.innerText || this.textContent || ''; }`, nil, &text); err != nil {
-			return "", err
-		}
-		return text, nil
-	}
-
 	if ref != "" {
-		cache := h.Bridge.GetRefCache(tabID)
-		if cache == nil {
-			return "", fmt.Errorf("ref not found: %s (no snapshot cache): %w", ref, bridge.ErrSelectorNoMatch)
-		}
-		target, ok := cache.Lookup(ref)
-		if !ok {
-			return "", fmt.Errorf("ref not found: %s: %w", ref, bridge.ErrSelectorNoMatch)
-		}
-		nodeID := target.BackendNodeID
-
-		err := h.Bridge.CallFunctionOnNode(ctx, nodeID,
-			`function() { return this.innerText || this.textContent || ''; }`,
-			nil, &text)
-		if err != nil {
-			return "", err
-		}
-		return text, nil
+		selectorValue = "ref:" + ref
 	}
-
-	var script string
-	switch {
-	case strings.HasPrefix(selectorValue, "xpath:"):
-		xpath := selectorValue[len("xpath:"):]
-		script = fmt.Sprintf(`(function(){var r=document.evaluate(%q,document,null,XPathResult.FIRST_ORDERED_NODE_TYPE,null);var n=r.singleNodeValue;return n?(n.innerText||n.textContent||''):null})()`, xpath)
-	case strings.HasPrefix(selectorValue, "//") || strings.HasPrefix(selectorValue, "(//"):
-		script = fmt.Sprintf(`(function(){var r=document.evaluate(%q,document,null,XPathResult.FIRST_ORDERED_NODE_TYPE,null);var n=r.singleNodeValue;return n?(n.innerText||n.textContent||''):null})()`, selectorValue)
-	case strings.HasPrefix(selectorValue, "text:"):
-		textVal := selectorValue[len("text:"):]
-		script = fmt.Sprintf(`(function(){var w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);while(w.nextNode()){if(w.currentNode.textContent.includes(%q))return w.currentNode.parentElement.innerText||w.currentNode.parentElement.textContent||''}return null})()`, textVal)
-	case strings.HasPrefix(selectorValue, "css:"):
-		css := selectorValue[len("css:"):]
-		script = fmt.Sprintf(`(function(){var n=document.querySelector(%q);return n?(n.innerText||n.textContent||''):null})()`, css)
-	default:
-		script = fmt.Sprintf(`(function(){var n=document.querySelector(%q);return n?(n.innerText||n.textContent||''):null})()`, selectorValue)
-	}
-
-	if err := h.Bridge.Evaluate(ctx, script, &text, bridge.EvalOpts{}); err != nil {
+	nodeID, err := h.resolveSelectorNodeIDWithinNode(ctx, tabID, selectorValue, scopeBackendNodeID)
+	if err != nil {
 		return "", err
 	}
-	if text == "" {
-		return "", fmt.Errorf("no element matches selector %q: %w", selectorValue, bridge.ErrSelectorNoMatch)
+	var text string
+	if err := h.Bridge.CallFunctionOnNode(ctx, nodeID, elementTextFunction, nil, &text); err != nil {
+		return "", err
 	}
 	return text, nil
 }

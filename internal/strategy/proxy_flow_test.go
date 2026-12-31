@@ -123,7 +123,7 @@ func TestProxyTabsToFirst_DropsIncludeTransientBeforeTheInstanceHop(t *testing.T
 			queries <- r.URL.RawQuery
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"tabs":[]}`)
+		_, _ = io.WriteString(w, `{"tabs":[],"hiddenTransient":1}`)
 	}))
 	defer backend.Close()
 
@@ -150,6 +150,9 @@ func TestProxyTabsToFirst_DropsIncludeTransientBeforeTheInstanceHop(t *testing.T
 		strategy.ProxyTabsToFirst(orch, rec, httptest.NewRequest(http.MethodGet, "/tabs"+tc.query, nil))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("%s: status = %d, want 200: %s", tc.query, rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), `"hiddenTransient":1`) {
+			t.Fatalf("%s: the front door dropped hiddenTransient: %s", tc.query, rec.Body.String())
 		}
 		if got := <-queries; got != tc.want {
 			t.Fatalf("%s: instance saw query %q, want %q", tc.query, got, tc.want)

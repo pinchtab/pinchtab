@@ -3,8 +3,11 @@ package handlers
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"strings"
@@ -32,6 +35,38 @@ func TestHandleNavigate_InvalidJSON(t *testing.T) {
 	h.HandleNavigate(w, req)
 	if w.Code != 400 {
 		t.Errorf("expected 400, got %d", w.Code)
+	}
+}
+
+func TestHandleNavigateWithoutAURLAnswersMissingParameter(t *testing.T) {
+	m := &mockBridge{}
+	h := New(m, &config.RuntimeConfig{}, nil, nil, nil)
+	for _, req := range []*http.Request{
+		httptest.NewRequest("POST", "/navigate", bytes.NewReader([]byte(`{}`))),
+		httptest.NewRequest("POST", "/navigate", bytes.NewReader([]byte(`{"url":"  "}`))),
+		httptest.NewRequest("GET", "/navigate", nil),
+	} {
+		w := httptest.NewRecorder()
+		h.HandleNavigate(w, req)
+		var body struct {
+			Code    string            `json:"code"`
+			Details map[string]string `json:"details"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if w.Code != 400 || body.Code != CodeMissingParameter || body.Details["parameter"] != "url" {
+			t.Fatalf("%s without url = %d %s, want 400 missing_parameter naming url", req.Method, w.Code, w.Body.String())
+		}
+	}
+	if m.ensureBrowserCall != 0 {
+		t.Fatalf("EnsureBrowser ran %d times before the url was checked", m.ensureBrowserCall)
+	}
+
+	w := httptest.NewRecorder()
+	h.HandleNavigate(w, httptest.NewRequest("POST", "/navigate", bytes.NewReader([]byte(`{"url":"ftp://example.com"}`))))
+	if w.Code != 400 || strings.Contains(w.Body.String(), CodeMissingParameter) {
+		t.Fatalf("unsupported scheme = %d %s, want its own 400", w.Code, w.Body.String())
 	}
 }
 
@@ -442,8 +477,29 @@ func TestHandleNavigate_RejectsResolvedPrivateIPBeforeCreateTab(t *testing.T) {
 	if len(m.createTabURLs) != 0 {
 		t.Fatalf("CreateTab should not be called for blocked targets, got %v", m.createTabURLs)
 	}
-	if !strings.Contains(w.Body.String(), "blocked private/internal IP") {
-		t.Fatalf("expected blocked private/internal IP error, got %s", w.Body.String())
+	if !strings.Contains(w.Body.String(), "blocked private/internal IP") || !strings.Contains(w.Body.String(), `"code":"target_internal_blocked"`) {
+		t.Fatalf("expected blocked private/internal IP error with its code, got %s", w.Body.String())
+	}
+}
+
+func TestHandleNavigate_UnresolvableHostIs502NamingTheHost(t *testing.T) {
+	stubNavigateHostResolution(t, func(context.Context, string, string) ([]net.IP, error) {
+		return nil, errors.New("no such host")
+	})
+
+	m := &mockBridge{}
+	h := New(m, &config.RuntimeConfig{}, nil, nil, nil)
+
+	req := httptest.NewRequest("POST", "/navigate", bytes.NewReader([]byte(`{"url":"http://no-such-host.invalid/"}`)))
+	w := httptest.NewRecorder()
+	h.HandleNavigate(w, req)
+
+	body := w.Body.String()
+	if w.Code != http.StatusBadGateway || !strings.Contains(body, `"code":"host_unresolved"`) || !strings.Contains(body, "no-such-host.invalid") {
+		t.Fatalf("expected 502 host_unresolved naming the host, got %d: %s", w.Code, body)
+	}
+	if len(m.createTabURLs) != 0 {
+		t.Fatalf("CreateTab should not be called for an unresolved host, got %v", m.createTabURLs)
 	}
 }
 
@@ -642,6 +698,44 @@ func TestIsNavigateAbortedOnBinary(t *testing.T) {
 			result := isNavigateAbortedOnBinary(tt.err, tt.url)
 			if result != tt.expect {
 				t.Errorf("isNavigateAbortedOnBinary(%v, %q) = %v, want %v", tt.err, tt.url, result, tt.expect)
+			}
+		})
+	}
+}
+
+func TestHandleNavigate_PageLoadFailureNamesTheNetError(t *testing.T) {
+	stubNavigateHostResolution(t, func(context.Context, string, string) ([]net.IP, error) {
+		return []net.IP{net.ParseIP("93.184.216.34")}, nil
+	})
+	for _, tc := range []struct {
+		name         string
+		navErr       error
+		wantStatus   int
+		wantCode     string
+		wantNetError string
+	}{
+		{"connection refused", fmt.Errorf("%w net::ERR_CONNECTION_REFUSED", bridge.ErrPageLoadFailed), http.StatusBadGateway, "page_load_failed", "ERR_CONNECTION_REFUSED"},
+		{"no net error", fmt.Errorf("%w: https://example.com could not be loaded", bridge.ErrPageLoadFailed), http.StatusBadGateway, "page_load_failed", ""},
+		{"invalid url", fmt.Errorf("%w net::ERR_INVALID_URL", bridge.ErrPageLoadFailed), http.StatusBadRequest, "error", ""},
+		{"redirect limit", bridge.ErrTooManyRedirects, http.StatusUnprocessableEntity, "error", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := New(&mockBridge{navigateErr: tc.navErr}, &config.RuntimeConfig{}, nil, nil, nil)
+			w := httptest.NewRecorder()
+			h.HandleNavigate(w, httptest.NewRequest("POST", "/navigate", bytes.NewReader([]byte(`{"url":"https://example.com"}`))))
+
+			var resp struct {
+				Code    string `json:"code"`
+				Details struct {
+					NetError string `json:"netError"`
+				} `json:"details"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+				t.Fatal(err)
+			}
+			if w.Code != tc.wantStatus || resp.Code != tc.wantCode || resp.Details.NetError != tc.wantNetError {
+				t.Fatalf("got %d %q netError %q, want %d %q netError %q: %s",
+					w.Code, resp.Code, resp.Details.NetError, tc.wantStatus, tc.wantCode, tc.wantNetError, w.Body.String())
 			}
 		})
 	}

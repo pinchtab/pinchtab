@@ -27,22 +27,9 @@ for (const title of ["Hydrated issue alpha", "Hydrated issue beta", "Hydrated is
 
 func newBackgroundTabFixture(t *testing.T, html string) context.Context {
 	t.Helper()
-	chromePath := testbrowser.Path(t)
-
-	alloc, cancelAlloc := chromedp.NewExecAllocator(context.Background(), append(
-		chromedp.DefaultExecAllocatorOptions[:],
-		chromedp.ExecPath(chromePath),
-		chromedp.UserDataDir(testbrowser.ProfileDir(t)),
-		chromedp.Flag("headless", true),
-		chromedp.Flag("no-sandbox", true),
-	)...)
-	browserCtx, cancelBrowser := chromedp.NewContext(alloc)
+	browserCtx := testbrowser.Context(t)
 	browserCtx, cancelTimeout := context.WithTimeout(browserCtx, 30*time.Second)
-	t.Cleanup(func() {
-		cancelTimeout()
-		cancelBrowser()
-		cancelAlloc()
-	})
+	t.Cleanup(cancelTimeout)
 
 	var targetID target.ID
 	if err := chromedp.Run(browserCtx, chromedp.ActionFunc(func(ctx context.Context) error {

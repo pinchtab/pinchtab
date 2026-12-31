@@ -108,6 +108,12 @@ check_instance_navigate() {
 # ─────────────────────────────────────────────────────────────────
 start_test "pinchtab instance navigate: default instance"
 
+# Earlier CLI scenarios leave tabs open, and at the instance's maxTabs a new tab
+# evicts an old one, which would hide the added target from the count.
+e2e_curl -s "${E2E_SERVER}/tabs" | jq -r '.tabs[]?.id' | while read -r LEFTOVER_TAB; do
+  e2e_curl -s -X POST "${E2E_SERVER}/tabs/${LEFTOVER_TAB}/close" >/dev/null 2>&1 || true
+done
+
 # The default instance is the one the front-door shorthand routes to.
 pt_ok nav "${FIXTURES_URL}/index.html"
 DEFAULT_TAB=$(tr -d '[:space:]' <<< "$PT_OUT")

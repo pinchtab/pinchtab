@@ -74,7 +74,9 @@ func AnnotateBounds(ctx context.Context, nodes []A11yNode, pageCoords bool, vp V
 	return bridgeobserve.AnnotateBounds(ctx, nodes, pageCoords, vp)
 }
 
-func ElementBorderBox(ctx context.Context, backendNodeID int64) (BoundingBox, bool) {
+var ErrNoBoxModel = bridgeobserve.ErrNoBoxModel
+
+func ElementBorderBox(ctx context.Context, backendNodeID int64) (BoundingBox, error) {
 	return bridgeobserve.ElementBorderBox(ctx, backendNodeID)
 }
 
@@ -106,8 +108,8 @@ func FormatSnapshotCompact(nodes []A11yNode) string {
 	return bridgeobserve.FormatSnapshotCompact(nodes)
 }
 
-func FormatSnapshotCompactDiff(nodes, added, changed, removed []A11yNode) string {
-	return bridgeobserve.FormatSnapshotCompactDiff(nodes, added, changed, removed)
+func FormatSnapshotCompactDiff(nodes, added, changed []A11yNode) string {
+	return bridgeobserve.FormatSnapshotCompactDiff(nodes, added, changed)
 }
 
 func TruncateToTokens(nodes []A11yNode, maxTokens int, format string) ([]A11yNode, bool) {

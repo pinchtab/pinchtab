@@ -220,4 +220,54 @@ describe("ActivityPage", () => {
     expect(screen.getByLabelText("Instance")).toBeInTheDocument();
     expect(screen.queryByLabelText("Session")).not.toBeInTheDocument();
   });
+  it("asks for every recorder's events and names the recorder per row when the box is ticked", async () => {
+    const now = new Date().toISOString();
+    vi.mocked(fetchActivity).mockResolvedValue({
+      count: 2,
+      events: [
+        {
+          timestamp: now,
+          source: "client",
+          recorder: "127.0.0.1:9867",
+          method: "POST",
+          path: "/tabs/tab_123/action",
+          status: 200,
+          durationMs: 5,
+          action: "click",
+        },
+        {
+          timestamp: now,
+          source: "client",
+          method: "POST",
+          path: "/tabs/tab_123/action",
+          status: 200,
+          durationMs: 5,
+          action: "hover",
+        },
+      ],
+    });
+    render(
+      <MemoryRouter>
+        <ActivityPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(fetchActivity).toHaveBeenCalledTimes(1);
+    });
+    expect(vi.mocked(fetchActivity).mock.calls[0][0]).not.toHaveProperty("all");
+    expect(screen.queryByText("127.0.0.1:9867")).not.toBeInTheDocument();
+
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "All servers on this state dir" }),
+    );
+
+    await waitFor(() => {
+      expect(fetchActivity).toHaveBeenLastCalledWith(
+        expect.objectContaining({ all: true }),
+      );
+    });
+    expect(await screen.findByText("127.0.0.1:9867")).toBeInTheDocument();
+    expect(screen.getByText("earlier version")).toBeInTheDocument();
+  });
 });

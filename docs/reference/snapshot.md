@@ -108,14 +108,23 @@ matching, so a `compact` snapshot leaves them exactly as capable as a JSON one.
 ## What `maxTokens` guarantees
 
 `maxTokens` is a ceiling, not a hint. The response never exceeds what you asked for, and
-nothing is left on the table: every node left out was too big for what remained. Measured
+nothing is left on the table: every node left out was too big, together with the
+containers it needs, for what remained. Measured
 across `compact`, `text`, `json` and `yaml` on a page of realistic interactive nodes, a
 budget that actually constrains the result delivers 87–100% of it.
 
 When the budget cannot fit the whole tree, it is spent on what the page can be **acted
 on** with before what it can be read with: interactive roles first, then headings, media
-and table cells, then everything else. Nodes are returned in document order, so the reply
-still reads like the page.
+and table cells, then everything else. Hidden nodes rank last regardless of role: a link in
+a collapsed menu cannot be clicked, so it never displaces a visible control or heading.
+Nodes are returned in document order, so the reply still reads like the page.
+
+A kept node always comes with the nodes that contain it, charged to the same budget: a
+button in a modal keeps its `dialog`, a table cell keeps its `row`, a list item keeps its
+`list`. Two controls with the same name therefore stay distinguishable by where they sit.
+Containment is the ancestry the snapshot was built with, not the `depth` value: generic
+wrappers the snapshot omits still count towards `depth`, so a control deep in the page body
+is not charged for the prose or the dialog that merely precedes it.
 
 This matters because document order is not value order. A page whose controls sit below
 its copy — a form under terms, a search box under a nav blurb, pagination under results —

@@ -130,7 +130,7 @@ func TestHandleHTML_MaxCharsAcrossMultiByteCharacters(t *testing.T) {
 	}
 }
 
-func TestMaxCharsZeroKeepsEachEndpointsOwnMeaning(t *testing.T) {
+func TestTextMaxCharsZeroTruncatesAndHTMLWithoutMaxCharsIsUncapped(t *testing.T) {
 	extraction := textExtraction{Text: multiByteFixture, Mode: extractionRaw, RawLength: utf8.RuneCountInString(multiByteFixture), RawKnown: true}
 	envelope := decodeTextEnvelope(t, textResponseRecorder(t, extraction, 0, ""))
 	if text, _ := envelope["text"].(string); text != "" {
@@ -140,11 +140,11 @@ func TestMaxCharsZeroKeepsEachEndpointsOwnMeaning(t *testing.T) {
 		t.Fatalf("/text maxChars=0: truncated = %v, want true", envelope["truncated"])
 	}
 
-	htmlResp := htmlEnvelope(t, multiByteFixture, "?maxChars=0")
+	htmlResp := htmlEnvelope(t, multiByteFixture, "")
 	if html, _ := htmlResp["html"].(string); html != multiByteFixture {
-		t.Fatalf("/html maxChars=0 returned %q, want the whole document: zero means no cap", html)
+		t.Fatalf("/html without maxChars returned %q, want the whole document", html)
 	}
 	if _, ok := htmlResp["truncated"]; ok {
-		t.Fatalf("/html maxChars=0 reported truncation: %v", htmlResp["truncated"])
+		t.Fatalf("/html without maxChars reported truncation: %v", htmlResp["truncated"])
 	}
 }

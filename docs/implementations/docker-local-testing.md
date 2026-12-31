@@ -122,5 +122,3 @@ The E2E stack (`tests/e2e/docker-compose.yml`, `tests/e2e/docker-compose-multi.y
 ## Current Caveats
 
 The Docker runtime path owns `--no-sandbox` compatibility now (added at launch when a container is detected). Do not put it in `browser.extraFlags`; config validation rejects it.
-
-`docker-entrypoint.sh` checks for an existing config at `$XDG_CONFIG_HOME/pinchtab/config.json` (`/data/.config/...`), but the binary reads and writes `/data/.pinchtab/config.json`, so the "first boot" block runs on every start: `server.bind` is re-set to `0.0.0.0` and, when `PINCHTAB_TOKEN` is set, `server.token` is overwritten with it.

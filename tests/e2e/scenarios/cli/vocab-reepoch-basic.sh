@@ -4,9 +4,10 @@
 # an action with a semantic selector) captures the vocabulary token it minted,
 # so the next `click <ref>` echoes it instead of a stale one.
 #
-# Each test files a token with `snap`, navigates again (which drops the tab's
-# ref cache), runs the verb, then clicks with no snap in between. Without the
-# capture the click echoes the snap's token and is refused 409 vocab_superseded.
+# Each test files a token with `snap`, navigates again (which supersedes the
+# tab's vocabulary), runs the verb, then clicks with no snap in between. Without
+# the capture the click echoes the snap's token and is refused 409
+# vocab_superseded — the same refusal a ref from before a navigating click gets.
 
 GROUP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${GROUP_DIR}/../../helpers/cli.sh"
@@ -124,5 +125,26 @@ assert_ref "$REF" "snap --interactive"
 pt_ok nav "$PAGE"
 pt_ok hover "semantic:Increment"
 click_ref_increments "$REF" "hover semantic:Increment"
+
+end_test
+
+# ─────────────────────────────────────────────────────────────────
+start_test "pinchtab click on a ref from the page before a navigating click is refused"
+
+pt_ok nav "${FIXTURES_URL}/index.html"
+pt_ok snap --interactive --compact=false
+LINK=$(find_ref_by_name "Buttons Test" "$PT_OUT")
+STALE=$(find_ref_by_name "Form Test" "$PT_OUT")
+assert_ref_found "$LINK" "Buttons Test link"
+assert_ref_found "$STALE" "Form Test link"
+pt_ok click "$LINK" --wait-nav
+pt click "$STALE"
+if [ "$PT_CODE" -ne 0 ] && grep -q "superseded" <<<"$PT_ERR$PT_OUT"; then
+  pass_assert "click $STALE from index.html refused as superseded on buttons.html"
+else
+  fail_assert "click $STALE from index.html was not refused (exit $PT_CODE): $PT_OUT $PT_ERR"
+fi
+pt_ok eval "location.pathname"
+assert_output_contains "buttons.html" "the stale ref did not act on the new page"
 
 end_test

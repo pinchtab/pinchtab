@@ -180,6 +180,9 @@ export default function AgentActivityWorkspace({
         onFilterChange={updateFilter}
         onProfileChange={handleProfileChange}
         onInstanceChange={handleInstanceChange}
+        onAllRecordersChange={(allRecorders) =>
+          setFilters((current) => ({ ...current, allRecorders }))
+        }
       />
 
       <AgentStreamPanel
@@ -190,6 +193,7 @@ export default function AgentActivityWorkspace({
         copyTabId={copyTabId}
         handoffTabs={handoffTabs}
         activeSessionId={filters.sessionId}
+        showRecorder={filters.allRecorders}
         onFilterChange={updateFilter}
       />
     </div>

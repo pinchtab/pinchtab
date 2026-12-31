@@ -33,14 +33,18 @@ func Checked(client *http.Client, base, token string, cmd *cobra.Command, args [
 	body := apiclient.DoGetRaw(client, base, token, "/checked", params)
 	var result struct {
 		Checked bool `json:"checked"`
+		Mixed   bool `json:"mixed"`
 	}
 	if err := json.Unmarshal(body, &result); err != nil {
 		output.Value(string(body))
 		return
 	}
-	if result.Checked {
+	switch {
+	case result.Mixed:
+		output.Value("mixed")
+	case result.Checked:
 		output.Value("true")
-	} else {
+	default:
 		output.Value("false")
 	}
 }

@@ -9,12 +9,17 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pinchtab/pinchtab/internal/cli/output"
 	"github.com/spf13/cobra"
 )
 
-func TestNavPolicyDenialExitsOne(t *testing.T) {
+func TestNavExitCodesFollowTheDocumentedTable(t *testing.T) {
 	if os.Getenv("PINCHTAB_NAV_POLICY_HELPER") == "1" {
-		rootCmd.SetArgs([]string{"--server", os.Getenv("PINCHTAB_NAV_POLICY_SERVER"), "nav", "https://example.com"})
+		args := []string{"--server", os.Getenv("PINCHTAB_NAV_POLICY_SERVER"), "nav", "https://example.com"}
+		if os.Getenv("PINCHTAB_NAV_BAD_FLAG") == "1" {
+			args = append(args, "--no-such-flag")
+		}
+		rootCmd.SetArgs(args)
 		if err := rootCmd.Execute(); err != nil {
 			os.Exit(commandExitCode(err))
 		}
@@ -35,23 +40,37 @@ func TestNavPolicyDenialExitsOne(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	child := exec.Command(os.Args[0], "-test.run=^TestNavPolicyDenialExitsOne$", "-test.timeout=30s") // #nosec G204 -- re-executes this test binary with fixed arguments.
-	child.Env = append(os.Environ(),
-		"PINCHTAB_NAV_POLICY_HELPER=1",
-		"PINCHTAB_NAV_POLICY_SERVER="+srv.URL,
-		"HOME="+t.TempDir(),
-		"XDG_STATE_HOME="+t.TempDir(),
-	)
-	out, err := child.CombinedOutput()
-	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) {
-		t.Fatalf("nav policy denial exited with %v, want exit 1; output:\n%s", err, out)
+	tests := []struct {
+		name     string
+		badFlag  string
+		wantExit int
+		wantOut  string
+	}{
+		{"idpi domain block", "0", output.ExitIDPIBlocked, "Error 403: navigation blocked by IDPI"},
+		{"bad flag", "1", output.ExitUsage, "unknown flag: --no-such-flag"},
 	}
-	if exitErr.ExitCode() != 1 {
-		t.Fatalf("exit code = %d, want 1; output:\n%s", exitErr.ExitCode(), out)
-	}
-	if !strings.Contains(string(out), "Error 403: navigation blocked by IDPI") {
-		t.Fatalf("output did not report the policy 403:\n%s", out)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			child := exec.Command(os.Args[0], "-test.run=^TestNavExitCodesFollowTheDocumentedTable$", "-test.timeout=30s") // #nosec G204 -- re-executes this test binary with fixed arguments.
+			child.Env = append(os.Environ(),
+				"PINCHTAB_NAV_POLICY_HELPER=1",
+				"PINCHTAB_NAV_POLICY_SERVER="+srv.URL,
+				"PINCHTAB_NAV_BAD_FLAG="+tt.badFlag,
+				"HOME="+t.TempDir(),
+				"XDG_STATE_HOME="+t.TempDir(),
+			)
+			out, err := child.CombinedOutput()
+			var exitErr *exec.ExitError
+			if !errors.As(err, &exitErr) {
+				t.Fatalf("exited with %v, want exit %d; output:\n%s", err, tt.wantExit, out)
+			}
+			if exitErr.ExitCode() != tt.wantExit {
+				t.Fatalf("exit code = %d, want %d; output:\n%s", exitErr.ExitCode(), tt.wantExit, out)
+			}
+			if !strings.Contains(string(out), tt.wantOut) {
+				t.Fatalf("output lacks %q:\n%s", tt.wantOut, out)
+			}
+		})
 	}
 }
 

@@ -2,8 +2,14 @@ package bridge
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/chromedp/chromedp"
+	bridgecdpops "github.com/pinchtab/pinchtab/internal/bridge/cdpops"
 )
 
 // namedKeyDefs maps friendly key names to CDP Input.dispatchKeyEvent parameters.
@@ -49,6 +55,40 @@ var namedKeyDefs = map[string]struct {
 	"F10":        {"F10", 121, ""},
 	"F11":        {"F11", 122, ""},
 	"F12":        {"F12", 123, ""},
+}
+
+// ErrUnknownKey marks a press key that is neither a named key nor one character:
+// typed as text it would corrupt the field the caller meant to submit.
+var ErrUnknownKey = errors.New("unknown key")
+
+var namedKeyByLowerName = func() map[string]string {
+	names := make(map[string]string, len(namedKeyDefs))
+	for name := range namedKeyDefs {
+		names[strings.ToLower(name)] = name
+	}
+	return names
+}()
+
+// ResolvePressKey turns what a caller typed into the key DispatchNamedKey takes:
+// a named key in any case becomes its canonical spelling, a single character
+// stays itself, and anything else is refused.
+func ResolvePressKey(key string) (string, error) {
+	if utf8.RuneCountInString(key) == 1 {
+		return key, nil
+	}
+	if name, ok := namedKeyByLowerName[strings.ToLower(key)]; ok {
+		return name, nil
+	}
+	return "", fmt.Errorf("%w: %q is not a key name or a single character (named keys: %s)", ErrUnknownKey, key, strings.Join(namedKeyNames(), ", "))
+}
+
+func namedKeyNames() []string {
+	names := make([]string, 0, len(namedKeyDefs))
+	for name := range namedKeyDefs {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // printableShortcutKey returns the CDP code and Windows virtual-key code for a
@@ -189,11 +229,62 @@ func dispatchKeyChord(ctx context.Context, key, code string, vk int64, text stri
 	)
 }
 
+// placeCaretJS leaves an already-focused element's caret where the agent put it
+// (a click, Home) and otherwise focuses the element with the caret at the end.
+// An element that refuses focus is reported, since keys would reach whatever
+// held focus before. setSelectionRange throws on email/number inputs, which are
+// single-line, so an End key finishes the job there.
+const placeCaretJS = `function() {
+	var doc = this.ownerDocument;
+	var root = this.getRootNode();
+	if (root.activeElement === this) return {caret: 'kept'};
+	this.focus();
+	if (root.activeElement !== this) {
+		return {caret: 'unfocusable', element: this.tagName.toLowerCase() + (this.id ? '#' + this.id : '')};
+	}
+	if (this.isContentEditable) {
+		var range = doc.createRange();
+		range.selectNodeContents(this);
+		range.collapse(false);
+		var sel = doc.defaultView.getSelection();
+		sel.removeAllRanges();
+		sel.addRange(range);
+		return {caret: 'end'};
+	}
+	if (typeof this.setSelectionRange !== 'function') return {caret: 'kept'};
+	try {
+		var end = (this.value || '').length;
+		this.setSelectionRange(end, end);
+		return {caret: 'end'};
+	} catch (e) {
+		return {caret: 'needsEnd'};
+	}
+}`
+
+func placeCaretForTyping(ctx context.Context, nodeID int64) error {
+	if err := bridgecdpops.RefuseDisabled(ctx, nodeID); err != nil {
+		return err
+	}
+	var placed struct {
+		Caret   string `json:"caret"`
+		Element string `json:"element"`
+	}
+	if err := bridgecdpops.CallFunctionOnNode(ctx, nodeID, placeCaretJS, nil, &placed); err != nil {
+		return err
+	}
+	switch placed.Caret {
+	case "unfocusable":
+		return &bridgecdpops.ElementStateError{State: bridgecdpops.ElementNotFocusable, Element: placed.Element,
+			Reason: "cannot take focus, so typed keys would reach another element"}
+	case "needsEnd":
+		return DispatchNamedKey(ctx, "End", 0)
+	}
+	return nil
+}
+
 func TypeByNodeID(ctx context.Context, nodeID int64, text string) error {
-	return chromedp.Run(ctx,
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			return chromedp.FromContext(ctx).Target.Execute(ctx, "DOM.focus", map[string]any{"backendNodeId": nodeID}, nil)
-		}),
-		chromedp.KeyEvent(text),
-	)
+	if err := placeCaretForTyping(ctx, nodeID); err != nil {
+		return err
+	}
+	return chromedp.Run(ctx, chromedp.KeyEvent(text))
 }

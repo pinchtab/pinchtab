@@ -159,6 +159,7 @@ export interface RouteMetadata {
 export interface ActivityLogEvent {
   timestamp: string;
   source: string;
+  recorder?: string;
   requestId?: string;
   sessionId?: string;
   agentId?: string;

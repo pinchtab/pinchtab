@@ -90,7 +90,7 @@ func TestHandleNavigate_FailedNavigateClosesBlankTab(t *testing.T) {
 	})
 
 	m := &mockBridge{
-		navigateErr: fmt.Errorf("net::ERR_CONNECTION_REFUSED"),
+		navigateErr: fmt.Errorf("%w net::ERR_CONNECTION_REFUSED", bridge.ErrPageLoadFailed),
 	}
 	h := New(m, &config.RuntimeConfig{}, nil, nil, nil)
 
@@ -99,14 +99,51 @@ func TestHandleNavigate_FailedNavigateClosesBlankTab(t *testing.T) {
 	w := httptest.NewRecorder()
 	h.HandleNavigate(w, req)
 
-	if w.Code < 400 {
-		t.Fatalf("expected navigate failure status, got %d body=%s", w.Code, w.Body.String())
+	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "net::ERR_CONNECTION_REFUSED") {
+		t.Fatalf("a failed page load answered %d %s, want 502 carrying the net code", w.Code, w.Body.String())
 	}
 	if len(m.createTabURLs) != 1 {
 		t.Fatalf("expected one blank tab creation, got %v", m.createTabURLs)
 	}
 	if len(m.closedTabs) != 1 || m.closedTabs[0] != "tab_abc12345" {
 		t.Fatalf("blank tab not closed on navigate failure; closedTabs = %v", m.closedTabs)
+	}
+}
+
+// 502 and never 401: a 401 from PinchTab reads as a rejected PinchTab token.
+func TestHandleNavigate_AuthChallengeKeepsTheNewTabAndNamesTheRemedy(t *testing.T) {
+	stubNavigateHostResolution(t, func(context.Context, string, string) ([]net.IP, error) {
+		return []net.IP{net.ParseIP("93.184.216.34")}, nil
+	})
+	m := &mockBridge{navigateErr: fmt.Errorf("%w net::ERR_INVALID_AUTH_CREDENTIALS", bridge.ErrPageLoadFailed)}
+	h := New(m, &config.RuntimeConfig{}, nil, nil, nil)
+
+	req := httptest.NewRequest("POST", "/navigate", bytes.NewReader([]byte(`{"url":"https://example.com","newTab":true}`)))
+	w := httptest.NewRecorder()
+	h.HandleNavigate(w, req)
+
+	if w.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d %s, want 502", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Code    string `json:"code"`
+		Details struct {
+			TabID  string `json:"tabId"`
+			Remedy string `json:"remedy"`
+			Hint   string `json:"hint"`
+		} `json:"details"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Code != "auth_required" || resp.Details.TabID != "tab_abc12345" {
+		t.Fatalf("code/tabId = %q/%q, want auth_required/tab_abc12345: %s", resp.Code, resp.Details.TabID, w.Body.String())
+	}
+	if !strings.Contains(resp.Details.Remedy, "pinchtab set credentials --tab tab_abc12345 <user> <pass>") {
+		t.Fatalf("remedy = %q, want set credentials on the kept tab", resp.Details.Remedy)
+	}
+	if len(m.closedTabs) != 0 {
+		t.Fatalf("the auth-challenged tab must stay open for set credentials; closedTabs = %v", m.closedTabs)
 	}
 }
 
@@ -797,5 +834,41 @@ func TestHandleNavigate_StaticFirstEscalatesThroughHandler(t *testing.T) {
 	}
 	if !resp.Route.Escalated || len(resp.Route.Attempts) != 2 {
 		t.Fatalf("route should show static + chrome attempts with escalated, got %s", w.Body.String())
+	}
+}
+
+// A page that loads with an HTTP error is still a loaded page, so the request
+// succeeds; the status is what tells the agent it is reading an error page. It is
+// omitted, not 0, when nothing observed a document response.
+func TestHandleNavigate_ReportsTheDocumentStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		want   any
+	}{
+		{"error page", 404, float64(404)},
+		{"good page", 200, float64(200)},
+		{"unknown", 0, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &mockBridge{navigateResult: &bridge.NavigateResult{TabID: "tab1", URL: "http://localhost:3000/missing", Title: "Not Found", Status: tc.status}}
+			h := New(m, &config.RuntimeConfig{}, nil, nil, nil)
+			w := httptest.NewRecorder()
+			h.HandleNavigate(w, httptest.NewRequest("POST", "/navigate", bytes.NewReader([]byte(`{"url":"http://localhost:3000/missing","tabId":"tab1"}`))))
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200: a page that loaded is a success\n%s", w.Code, w.Body.String())
+			}
+			var resp map[string]any
+			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+				t.Fatal(err)
+			}
+			got, present := resp["status"]
+			if tc.want == nil && present {
+				t.Fatalf("status = %v, want the key absent when no document response was seen", got)
+			}
+			if tc.want != nil && got != tc.want {
+				t.Fatalf("status = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

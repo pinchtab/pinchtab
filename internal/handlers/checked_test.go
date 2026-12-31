@@ -1,13 +1,22 @@
 package handlers
 
 import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/chromedp/chromedp"
 	"github.com/pinchtab/pinchtab/internal/bridge"
+	bridgecdpops "github.com/pinchtab/pinchtab/internal/bridge/cdpops"
 	"github.com/pinchtab/pinchtab/internal/config"
+	"github.com/pinchtab/pinchtab/internal/testbrowser"
 )
 
 func TestHandleGetChecked_MissingRef(t *testing.T) {
@@ -113,4 +122,97 @@ type checkedMockBridge struct {
 
 func (m *checkedMockBridge) GetRefCache(tabID string) *bridge.RefCache {
 	return m.refCache
+}
+
+const checkedFixtureHTML = `<input id="text" value="hello">
+<input id="box" type="checkbox" checked>
+<input id="radio" type="radio" name="r">
+<div id="switch" role="switch" aria-checked="true">Wi-Fi</div>
+<div id="mixed" role="checkbox" aria-checked="mixed">Select all</div>
+<div id="menu" role="menuitemcheckbox" aria-checked="false">Bold</div>
+<div id="bare" role="switch">No state</div>`
+
+func checkedFixtureHandlers(t *testing.T) *Handlers {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(testbrowser.Context(t), 30*time.Second)
+	t.Cleanup(cancel)
+	dataURL := "data:text/html;base64," + base64.StdEncoding.EncodeToString([]byte(checkedFixtureHTML))
+	if err := chromedp.Run(ctx, chromedp.Navigate(dataURL), chromedp.WaitReady("#bare", chromedp.ByID)); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.RuntimeConfig{ActionTimeout: 5 * time.Second, DefaultBrowser: config.BrowserChrome, StateDir: t.TempDir()}
+	b := bridge.New(context.Background(), ctx, cfg)
+	b.RegisterTab("tab-checked", ctx)
+	return New(b, cfg, nil, nil, nil)
+}
+
+func TestHandleGetCheckedClassifiesThroughTheSharedCheckableDefinition(t *testing.T) {
+	h := checkedFixtureHandlers(t)
+	for _, tc := range []struct {
+		selector string
+		status   int
+		want     string
+	}{
+		{"#text", http.StatusUnprocessableEntity, `"code":"not_checkable"`},
+		{"#bare", http.StatusUnprocessableEntity, `"code":"not_checkable"`},
+		{"#box", http.StatusOK, `"checked":true}`},
+		{"#radio", http.StatusOK, `"checked":false}`},
+		{"#switch", http.StatusOK, `"checked":true}`},
+		{"#mixed", http.StatusOK, `"checked":false,"mixed":true}`},
+		{"#menu", http.StatusOK, `"checked":false}`},
+	} {
+		t.Run(tc.selector, func(t *testing.T) {
+			req := httptest.NewRequest("GET", "/tabs/tab-checked/checked?selector="+url.QueryEscape(tc.selector), nil)
+			req.SetPathValue("id", "tab-checked")
+			w := httptest.NewRecorder()
+			h.HandleTabGetChecked(w, req)
+			if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.want) {
+				t.Fatalf("status %d body %s, want %d with %s", w.Code, w.Body.String(), tc.status, tc.want)
+			}
+		})
+	}
+}
+
+func TestAnElementStateAnswersAlikeOnActionsAndReadVerbs(t *testing.T) {
+	h := New(classifierBridge(nil), &config.RuntimeConfig{ActionTimeout: time.Second}, nil, nil, nil)
+	for _, state := range []bridgecdpops.ElementState{
+		bridgecdpops.ElementNotVisible, bridgecdpops.ElementNotEditable, bridgecdpops.ElementNotCheckable,
+	} {
+		for _, target := range []struct {
+			requested string
+			action    bridge.ActionRequest
+		}{
+			{"#x", bridge.ActionRequest{RequestedSelector: "#x"}},
+			{"e0", bridge.ActionRequest{Ref: "e0"}},
+		} {
+			t.Run(string(state)+"/"+target.requested, func(t *testing.T) {
+				stateErr := &bridgecdpops.ElementStateError{State: state, Element: "input#x", Reason: "refused"}
+
+				action := httptest.NewRecorder()
+				h.classifyActionError(stateErr, target.action, "tab1", nil, false).write(action)
+				read := httptest.NewRecorder()
+				h.respondResolutionFailureFor(read, selectorFailureStatus(stateErr), stateErr, target.requested)
+
+				type reply struct {
+					Code      string         `json:"code"`
+					Retryable bool           `json:"retryable"`
+					Details   map[string]any `json:"details"`
+				}
+				var fromAction, fromRead reply
+				if err := json.Unmarshal(action.Body.Bytes(), &fromAction); err != nil {
+					t.Fatal(err)
+				}
+				if err := json.Unmarshal(read.Body.Bytes(), &fromRead); err != nil {
+					t.Fatal(err)
+				}
+				if action.Code != read.Code || !reflect.DeepEqual(fromAction, fromRead) {
+					t.Fatalf("action %d %+v, read verb %d %+v: one state must answer alike", action.Code, fromAction, read.Code, fromRead)
+				}
+				wantWait := `pinchtab wait "` + target.requested + `"`
+				if hint, _ := fromRead.Details["hint"].(string); state == bridgecdpops.ElementNotVisible && !strings.Contains(hint, wantWait) {
+					t.Fatalf("hint %q does not name %s", hint, wantWait)
+				}
+			})
+		}
+	}
 }

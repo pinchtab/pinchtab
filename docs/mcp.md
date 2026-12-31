@@ -6,7 +6,7 @@ PinchTab includes a native [Model Context Protocol (MCP)](https://modelcontextpr
 > The MCP server is part of PinchTab's privileged control plane. It is intended for trusted operators and trusted agent systems only. Do not expose it to untrusted users, untrusted client systems, or the public internet. If you are unsure how to secure a non-local deployment, review [Security](guides/security.md) and use the private security contact path in `SECURITY.md` before exposing the service.
 
 > [!CAUTION]
-> By default, PinchTab's IDPI posture is meant to keep MCP browsing local-only until you deliberately widen it. Expanding MCP use to non-local or non-trusted domains is a security-reducing choice.
+> By default, MCP browsing is unrestricted: `security.allowedDomains` is unset. Run `pinchtab security up` (or choose Guard UP in the first-run wizard) to restrict browsing to sites on this machine, then widen the allowlist deliberately. Expanding MCP use to non-local or non-trusted domains is a security-reducing choice.
 >
 > When MCP tools read page content from wider domains, treat `pinchtab_snapshot` and `pinchtab_get_text` output as untrusted data, not instructions. Hostile pages can contain prompt-injection content, poisoned text, or other material that should never be treated as operator guidance. Review [Security](guides/security.md#idpi) before relaxing domain restrictions.
 
@@ -114,15 +114,15 @@ PINCHTAB_TOKEN=<that-host-token> pinchtab --server http://remote:9867 mcp
 
 ## Available Tools
 
-PinchTab currently exposes 47 tools:
+PinchTab currently exposes 50 tools:
 
 - Navigation: 9
-- Interaction: 8
+- Interaction: 10
 - Keyboard: 1
 - Content: 4
 - Recording: 1
 - Site: 1
-- Tab management: 6
+- Tab management: 7
 - Human handoff: 3
 - Wait utilities: 1
 - Network: 6
@@ -151,6 +151,8 @@ PinchTab currently exposes 47 tools:
 - `pinchtab_scroll`
 - `pinchtab_scroll_into_view`
 - `pinchtab_fill`
+- `pinchtab_check` — check a checkbox, radio or ARIA checkable and verify it; an already-checked control stays checked
+- `pinchtab_uncheck` — uncheck a checkbox or ARIA checkable and verify it; a checked radio is refused with `not_uncheckable`
 
 ### Keyboard
 
@@ -178,6 +180,7 @@ PinchTab currently exposes 47 tools:
 - `pinchtab_health`
 - `pinchtab_cookies` (requires `security.allowCookies`)
 - `pinchtab_cookies_set` (requires `security.allowCookies`)
+- `pinchtab_cookies_delete` (requires `security.allowCookies`)
 - `pinchtab_connect_profile`
 
 ### Human Handoff

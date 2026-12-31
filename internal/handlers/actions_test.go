@@ -18,8 +18,10 @@ import (
 	"time"
 
 	"github.com/pinchtab/pinchtab/internal/bridge"
+	bridgecdpops "github.com/pinchtab/pinchtab/internal/bridge/cdpops"
 	"github.com/pinchtab/pinchtab/internal/browserops"
 	"github.com/pinchtab/pinchtab/internal/config"
+	"github.com/pinchtab/semantic/recovery"
 )
 
 type failMockBridge struct {
@@ -564,14 +566,17 @@ func TestHandleSetCookies_EmptyURL(t *testing.T) {
 		t.Errorf("expected 400 for missing url, got %d", w.Code)
 	}
 
-	var resp map[string]string
+	var resp struct {
+		Error string `json:"error"`
+		Code  string `json:"code"`
+	}
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("failed to unmarshal response: %v", err)
 	}
 	// The mock tab reports no current URL, so there is nothing to default to and the
 	// refusal says which of the two it is.
-	if !strings.HasPrefix(resp["error"], "url is required") {
-		t.Errorf("expected url required error, got %v", resp["error"])
+	if !strings.HasPrefix(resp.Error, "url is required") || resp.Code != CodeMissingParameter {
+		t.Errorf("expected url required error with code %s, got %+v", CodeMissingParameter, resp)
 	}
 }
 
@@ -1365,6 +1370,30 @@ type queryGetLiteral struct {
 // queryGetLiteralsIn finds the string literal of every `….Query().Get("x")` in one file of this
 // package. It matches the CHAIN rather than the method name, so an unrelated Get on some other
 // receiver is not mistaken for a query read.
+var queryDecoderReads = map[string]bool{"Bool": true, "Float": true, "Int": true, "Int64": true, "PositiveInt": true, "present": true}
+
+func readsQueryDirectly(call *ast.CallExpr) bool {
+	selector, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || selector.Sel.Name != "Get" || len(call.Args) != 1 {
+		return false
+	}
+	receiver, ok := selector.X.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	inner, ok := receiver.Fun.(*ast.SelectorExpr)
+	return ok && inner.Sel.Name == "Query"
+}
+
+func readsQueryThroughDecoder(call *ast.CallExpr) bool {
+	selector, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || !queryDecoderReads[selector.Sel.Name] || len(call.Args) == 0 {
+		return false
+	}
+	_, isIdent := selector.X.(*ast.Ident)
+	return isIdent
+}
+
 func queryGetLiteralsIn(t *testing.T, file string) []queryGetLiteral {
 	t.Helper()
 
@@ -1377,18 +1406,7 @@ func queryGetLiteralsIn(t *testing.T, file string) []queryGetLiteral {
 	var found []queryGetLiteral
 	ast.Inspect(parsed, func(node ast.Node) bool {
 		call, ok := node.(*ast.CallExpr)
-		if !ok || len(call.Args) != 1 {
-			return true
-		}
-		selector, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok || selector.Sel.Name != "Get" {
-			return true
-		}
-		receiver, ok := selector.X.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-		if inner, ok := receiver.Fun.(*ast.SelectorExpr); !ok || inner.Sel.Name != "Query" {
+		if !ok || !readsQueryDirectly(call) && !readsQueryThroughDecoder(call) {
 			return true
 		}
 		literal, ok := call.Args[0].(*ast.BasicLit)
@@ -1405,4 +1423,186 @@ func queryGetLiteralsIn(t *testing.T, file string) []queryGetLiteral {
 		return true
 	})
 	return found
+}
+
+func classifierBridge(err error) *mockBridge {
+	return &mockBridge{availableActions: []string{bridge.ActionClick, bridge.ActionSelect}, executeActionErr: err}
+}
+
+func TestClassifyActionErrorGivesEveryBranchItsWireShape(t *testing.T) {
+	options := []bridgecdpops.SelectOption{{Value: "red", Text: "Red"}}
+	recovered := &recovery.RecoveryResult{}
+	for _, tc := range []struct {
+		name        string
+		err         error
+		req         bridge.ActionRequest
+		rr          *recovery.RecoveryResult
+		dispatch    bool
+		wantStatus  int
+		wantCode    string
+		wantRetry   bool
+		wantDetails map[string]any
+	}{
+		{name: "unknown kind", err: bridge.ErrUnknownAction, req: bridge.ActionRequest{Kind: "jump"},
+			wantStatus: 400, wantCode: "unknown_action_kind", wantDetails: map[string]any{"validKinds": []string{"click", "select"}}},
+		{name: "invalid request", err: fmt.Errorf("%w: drag needs a destination", bridge.ErrInvalidActionRequest), req: bridge.ActionRequest{Kind: "drag"},
+			wantStatus: 400, wantCode: "invalid_action_request"},
+		{name: "stale submit target", err: ErrStaleSubmitTarget, req: bridge.ActionRequest{Kind: "click", Ref: "e2"},
+			wantStatus: 404, wantCode: "submit_target_not_found", wantDetails: staleSubmitTargetDetails()},
+		{name: "idpi block", err: &browserops.IDPIBlockedError{Reason: "outbound"}, req: bridge.ActionRequest{Kind: "click"},
+			wantStatus: 403, wantCode: "idpi_blocked"},
+		{name: "dialog blocking", err: &bridge.ErrDialogBlocking{DialogType: "alert", DialogMessage: "hi"}, req: bridge.ActionRequest{Kind: "click"},
+			wantStatus: 409, wantCode: dialogBlockedCode, wantDetails: dialogBlockedDetails("tab1", &bridge.DialogState{Type: "alert", Message: "hi"}, true)},
+		{name: "target not found", err: ErrTargetNotFound, req: bridge.ActionRequest{Kind: "click"}, rr: recovered,
+			wantStatus: 404, wantCode: "ref_not_found", wantDetails: map[string]any{"dispatched": false, "recovery": recovered}},
+		{name: "no option match", err: &bridgecdpops.NoOptionMatchError{Value: "Purple", Available: options}, req: bridge.ActionRequest{Kind: "select"},
+			wantStatus: 422, wantCode: "option_not_found", wantDetails: map[string]any{"available": options, "hint": availableOptionsHint(options)}},
+		{name: "not fillable", err: &bridgecdpops.ElementStateError{State: bridgecdpops.ElementNotFillable, Element: "div#plain"}, req: bridge.ActionRequest{Kind: "fill"},
+			wantStatus: 422, wantCode: "not_fillable", wantDetails: map[string]any{"element": "div#plain"}},
+		{name: "not a select", err: &bridgecdpops.ElementStateError{State: bridgecdpops.ElementNotSelect, Element: "input#q"}, req: bridge.ActionRequest{Kind: "select"},
+			wantStatus: 422, wantCode: "not_a_select", wantDetails: map[string]any{"element": "input#q", "hint": "custom dropdown: click the combobox, then click the option (or use fill for text inputs)"}},
+		{name: "not checkable", err: &bridgecdpops.ElementStateError{State: bridgecdpops.ElementNotCheckable}, req: bridge.ActionRequest{Kind: "check"},
+			wantStatus: 422, wantCode: "not_checkable"},
+		{name: "not editable", err: &bridgecdpops.ElementStateError{State: bridgecdpops.ElementNotEditable, Element: "input#dis"}, req: bridge.ActionRequest{Kind: "fill"},
+			wantStatus: 422, wantCode: "not_editable", wantRetry: true, wantDetails: map[string]any{"element": "input#dis", "hint": "The element is disabled. Wait until the page enables it, then retry."}},
+		{name: "not visible", err: &bridgecdpops.ElementStateError{State: bridgecdpops.ElementNotVisible}, req: bridge.ActionRequest{Kind: "click", Selector: "#hb"},
+			wantStatus: 422, wantCode: "not_visible", wantRetry: true, wantDetails: map[string]any{"hint": `The element is not rendered. Wait for it to appear (pinchtab wait "#hb"), then retry.`}},
+		{name: "generic", err: fmt.Errorf("element detached"), req: bridge.ActionRequest{Kind: "click"},
+			wantStatus: 500, wantCode: "action_failed", wantRetry: true},
+		{name: "generic after a submit dispatch", err: fmt.Errorf("element detached"), req: bridge.ActionRequest{Kind: "click"}, dispatch: true,
+			wantStatus: 500, wantCode: "action_failed", wantDetails: map[string]any{"dispatch": "unconfirmed", "doNotRetry": true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := New(classifierBridge(nil), &config.RuntimeConfig{ActionTimeout: time.Second}, nil, nil, nil)
+			got := h.classifyActionError(tc.err, tc.req, "tab1", tc.rr, tc.dispatch)
+			if got.status != tc.wantStatus || got.code != tc.wantCode || got.retryable != tc.wantRetry {
+				t.Errorf("got %d %s retryable=%v, want %d %s retryable=%v", got.status, got.code, got.retryable, tc.wantStatus, tc.wantCode, tc.wantRetry)
+			}
+			if !reflect.DeepEqual(got.details, tc.wantDetails) {
+				t.Errorf("details = %#v, want %#v", got.details, tc.wantDetails)
+			}
+		})
+	}
+}
+
+// The same failure must be as readable from a batch step as from the single route: a
+// stale submit target without its details lets an agent retry a click that submits.
+func TestABatchStepFailsWithTheSameCodeAndDetailsAsTheSingleRoute(t *testing.T) {
+	type wire struct {
+		Code    string         `json:"code"`
+		Details map[string]any `json:"details"`
+	}
+	for _, tc := range []struct {
+		name   string
+		err    error
+		action string
+	}{
+		{"stale submit target", ErrStaleSubmitTarget, `{"kind":"click","nodeId":42}`},
+		{"idpi block", &browserops.IDPIBlockedError{Reason: "outbound"}, `{"kind":"click","nodeId":42}`},
+		{"no option match", &bridgecdpops.NoOptionMatchError{Value: "Purple", Available: []bridgecdpops.SelectOption{{Value: "red", Text: "Red"}}}, `{"kind":"select","nodeId":42,"value":"Purple"}`},
+		{"element not visible", &bridgecdpops.ElementStateError{State: bridgecdpops.ElementNotVisible, Reason: "element is not rendered"}, `{"kind":"click","nodeId":42}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := New(classifierBridge(tc.err), &config.RuntimeConfig{ActionTimeout: time.Second}, nil, nil, nil)
+
+			single := httptest.NewRecorder()
+			h.HandleAction(single, httptest.NewRequest("POST", "/action", strings.NewReader(`{"tabId":"tab1",`+tc.action[1:])))
+			var want wire
+			if err := json.Unmarshal(single.Body.Bytes(), &want); err != nil || want.Code == "" {
+				t.Fatalf("single route gave no coded failure: %v %s", err, single.Body.String())
+			}
+
+			batch := httptest.NewRecorder()
+			h.HandleActions(batch, httptest.NewRequest("POST", "/actions", strings.NewReader(`{"tabId":"tab1","actions":[`+tc.action+`]}`)))
+			var resp struct {
+				Results []wire `json:"results"`
+			}
+			if err := json.Unmarshal(batch.Body.Bytes(), &resp); err != nil || len(resp.Results) != 1 {
+				t.Fatalf("batch gave no step result: %v %s", err, batch.Body.String())
+			}
+			if got := resp.Results[0]; got.Code != want.Code || !reflect.DeepEqual(got.Details, want.Details) {
+				t.Errorf("batch step = %+v, want the single route's %+v", got, want)
+			}
+		})
+	}
+}
+
+// Every error branch lives in the classifier, so a code added to one surface cannot be
+// missing from the other.
+func TestHandleActionHoldsNoErrorLadderOfItsOwn(t *testing.T) {
+	fset := token.NewFileSet()
+	parsed, err := parser.ParseFile(fset, "actions.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, decl := range parsed.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "HandleAction" {
+			continue
+		}
+		ast.Inspect(fn.Body, func(node ast.Node) bool {
+			call, ok := node.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			if pkg, ok := sel.X.(*ast.Ident); !ok || pkg.Name != "errors" || isTimeoutCheck(call) {
+				return true
+			}
+			t.Errorf("HandleAction classifies an error itself at %s: errors.%s", fset.Position(call.Pos()), sel.Sel.Name)
+			return true
+		})
+		return
+	}
+	t.Fatal("HandleAction not found")
+}
+
+func isTimeoutCheck(call *ast.CallExpr) bool {
+	if len(call.Args) != 2 {
+		return false
+	}
+	sel, ok := call.Args[1].(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	return ok && pkg.Name == "context" && sel.Sel.Name == "DeadlineExceeded"
+}
+
+func TestHandleAction_GetTimeoutRefusesBadValues(t *testing.T) {
+	for _, bad := range []string{"abc", "0", "-1", "61"} {
+		t.Run(bad, func(t *testing.T) {
+			b := &recordingActionBridge{}
+			h := New(b, &config.RuntimeConfig{}, nil, nil, nil)
+			w := httptest.NewRecorder()
+			h.HandleAction(w, httptest.NewRequest("GET", "/action?kind=mouse-move&x=0&y=0&timeout="+bad, nil))
+			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"bad_request"`) || !strings.Contains(w.Body.String(), "timeout") {
+				t.Fatalf("timeout=%s = %d %s, want 400 bad_request naming timeout", bad, w.Code, w.Body.String())
+			}
+			if b.lastKind != "" {
+				t.Fatalf("timeout=%s dispatched %q", bad, b.lastKind)
+			}
+		})
+	}
+}
+
+func TestParseActionTimeout(t *testing.T) {
+	const fallback = 90 * time.Second
+	for _, tc := range []struct {
+		query string
+		want  time.Duration
+	}{
+		{"", fallback},
+		{"timeout=5", 5 * time.Second},
+		{"timeout=60", 60 * time.Second},
+		{"timeout=0.5", 500 * time.Millisecond},
+	} {
+		q, _ := url.ParseQuery(tc.query)
+		if got, err := parseActionTimeout(q, fallback); err != nil || got != tc.want {
+			t.Errorf("parseActionTimeout(%q) = %v, %v; want %v", tc.query, got, err, tc.want)
+		}
+	}
 }

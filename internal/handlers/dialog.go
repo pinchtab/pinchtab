@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 
@@ -14,18 +13,19 @@ import (
 // HandleDialog handles the current JavaScript dialog (accept/dismiss).
 //
 // @Endpoint POST /dialog
+type dialogRequest struct {
+	TabID  string  `json:"tabId"`
+	Action string  `json:"action"`
+	Text   *string `json:"text"`
+}
+
 func (h *Handlers) HandleDialog(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		TabID  string `json:"tabId"`
-		Action string `json:"action"` // "accept" or "dismiss"
-		Text   string `json:"text"`   // optional prompt text
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodySize)).Decode(&req); err != nil {
-		httpx.Error(w, 400, fmt.Errorf("decode: %w", err))
+	req, ok := decodeJSONBody[dialogRequest](w, r)
+	if !ok {
 		return
 	}
 	if req.Action == "" {
-		httpx.Error(w, 400, fmt.Errorf("action required (accept or dismiss)"))
+		respondMissingParameter(w, missingParameter("action").withHint("accept or dismiss"))
 		return
 	}
 	if req.Action != "accept" && req.Action != "dismiss" {
@@ -49,7 +49,7 @@ func (h *Handlers) HandleTabDialog(w http.ResponseWriter, r *http.Request) {
 	h.withPathTabIDBody(w, r, h.HandleDialog)
 }
 
-func (h *Handlers) handleDialogAction(w http.ResponseWriter, r *http.Request, ctx context.Context, tabID string, accept bool, promptText string) {
+func (h *Handlers) handleDialogAction(w http.ResponseWriter, r *http.Request, ctx context.Context, tabID string, accept bool, promptText *string) {
 	action := "dialog.dismiss"
 	if accept {
 		action = "dialog.accept"

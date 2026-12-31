@@ -7,10 +7,12 @@ import (
 	"os"
 	"strings"
 	"syscall"
+
+	"github.com/pinchtab/pinchtab/internal/procprobe"
 )
 
 func processAlive(pid int) bool {
-	if syscall.Kill(pid, 0) != nil {
+	if !procprobe.SignalZeroAlive(syscall.Kill(pid, 0)) {
 		return false
 	}
 	// A zombie (defunct) process still answers kill(pid, 0) because its PID

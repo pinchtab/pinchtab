@@ -17,10 +17,12 @@ func (tm *TabManager) SetRefCache(tabID string, cache *RefCache) {
 	tm.snapshots[tabID] = cache
 }
 
-func (tm *TabManager) DeleteRefCache(tabID string) {
+func (tm *TabManager) SupersedeRefCache(tabID string) {
 	tm.mu.Lock()
 	defer tm.mu.Unlock()
-	delete(tm.snapshots, tabID)
+	if _, ok := tm.snapshots[tabID]; ok {
+		tm.snapshots[tabID] = supersededRefCache()
+	}
 }
 
 func (tm *TabManager) GetFrameScope(tabID string) (FrameScope, bool) {
@@ -44,6 +46,23 @@ func (tm *TabManager) ClearFrameScope(tabID string) {
 	tm.mu.Lock()
 	defer tm.mu.Unlock()
 	delete(tm.frameScope, tabID)
+}
+
+func (tm *TabManager) NetworkConditions(tabID string) (NetworkConditions, bool) {
+	tm.mu.RLock()
+	defer tm.mu.RUnlock()
+	c, ok := tm.netConditions[tabID]
+	return c, ok
+}
+
+func (tm *TabManager) SetNetworkConditions(tabID string, c NetworkConditions) {
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
+	if !c.Offline {
+		delete(tm.netConditions, tabID)
+		return
+	}
+	tm.netConditions[tabID] = c
 }
 
 func (tm *TabManager) RegisterTab(tabID string, ctx context.Context) {

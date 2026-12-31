@@ -38,23 +38,11 @@ type screenshotFixture struct {
 
 func newScreenshotFixture(t *testing.T) screenshotFixture {
 	t.Helper()
-	chromePath := testbrowser.Path(t)
 
 	dataURL := "data:text/html;base64," + base64.StdEncoding.EncodeToString([]byte(screenshotFixtureHTML))
-	alloc, cancelAlloc := chromedp.NewExecAllocator(context.Background(), append(
-		chromedp.DefaultExecAllocatorOptions[:],
-		chromedp.ExecPath(chromePath),
-		chromedp.UserDataDir(testbrowser.ProfileDir(t)),
-		chromedp.Flag("headless", true),
-		chromedp.Flag("no-sandbox", true),
-	)...)
-	ctx, cancelBrowser := chromedp.NewContext(alloc)
+	ctx := testbrowser.Context(t)
 	ctx, cancelTimeout := context.WithTimeout(ctx, 60*time.Second)
-	t.Cleanup(func() {
-		cancelTimeout()
-		cancelBrowser()
-		cancelAlloc()
-	})
+	t.Cleanup(cancelTimeout)
 
 	if err := chromedp.Run(ctx,
 		chromedp.Navigate(dataURL),
@@ -162,7 +150,7 @@ func TestScreenshotSelectorThatCannotBeClippedErrors(t *testing.T) {
 func TestScreenshotSelectorWinsOverBeyondViewport(t *testing.T) {
 	f := newScreenshotFixture(t)
 
-	if req := parseScreenshotRequest(httptest.NewRequest(http.MethodGet, "/screenshot?beyondViewport=true&selector=%23small", nil)); req.beyondViewport {
+	if req, _ := parseScreenshotRequest(httptest.NewRequest(http.MethodGet, "/screenshot?beyondViewport=true&selector=%23small", nil)); req.beyondViewport {
 		t.Error("beyondViewport must be dropped when a selector is set")
 	}
 

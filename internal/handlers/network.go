@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -29,14 +28,11 @@ const (
 	networkBodyModeLiveOnly          networkBodyMode = "live-only"
 )
 
-// parseBufferSize extracts an optional bufferSize query param. Returns 0 if absent.
-func parseBufferSize(r *http.Request) int {
-	if v := r.URL.Query().Get("bufferSize"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			return n
-		}
-	}
-	return 0
+func parseBufferSize(r *http.Request) (int, error) {
+	size := 0
+	d := newQueryDecoder(r.URL.Query())
+	d.PositiveInt("bufferSize", &size)
+	return size, d.Err()
 }
 
 // ensureBrowserReady runs the shared browser-init guard for network endpoints,
@@ -61,9 +57,14 @@ func (h *Handlers) resolveNetworkTab(w http.ResponseWriter, r *http.Request) (co
 // if absent. nm must be non-nil; callers handle the nil-monitor case per their
 // own empty-result policy.
 func (h *Handlers) ensureCaptureBuffer(w http.ResponseWriter, r *http.Request, nm *bridge.NetworkMonitor, tabCtx context.Context, resolvedTabID string) (*bridge.NetworkBuffer, bool) {
+	bufferSize, err := parseBufferSize(r)
+	if err != nil {
+		respondBadQuery(w, err)
+		return nil, false
+	}
 	buf := nm.GetBuffer(resolvedTabID)
 	if buf == nil {
-		if err := nm.StartCaptureWithSize(tabCtx, resolvedTabID, parseBufferSize(r)); err != nil {
+		if err := nm.StartCaptureWithSize(tabCtx, resolvedTabID, bufferSize); err != nil {
 			httpx.Error(w, 500, fmt.Errorf("start network capture: %w", err))
 			return nil, false
 		}
@@ -99,20 +100,21 @@ func parseNetworkBodyMode(r *http.Request) networkBodyMode {
 	}
 }
 
-func parseWaitRetainedTimeout(r *http.Request) time.Duration {
-	if v := r.URL.Query().Get("timeoutMs"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
-			switch {
-			case n <= 0:
-				return 0
-			case n > int(maxWaitRetainedTimeout/time.Millisecond):
-				return maxWaitRetainedTimeout
-			default:
-				return time.Duration(n) * time.Millisecond
-			}
-		}
+func parseWaitRetainedTimeout(r *http.Request) (time.Duration, error) {
+	ms := int(defaultWaitRetainedTimeout / time.Millisecond)
+	d := newQueryDecoder(r.URL.Query())
+	d.Int("timeoutMs", &ms)
+	if err := d.Err(); err != nil {
+		return 0, err
 	}
-	return defaultWaitRetainedTimeout
+	switch {
+	case ms <= 0:
+		return 0, nil
+	case ms > int(maxWaitRetainedTimeout/time.Millisecond):
+		return maxWaitRetainedTimeout, nil
+	default:
+		return time.Duration(ms) * time.Millisecond, nil
+	}
 }
 
 func waitForRetainedBody(buf *bridge.NetworkBuffer, requestID string, timeout time.Duration) (bridge.NetworkEntry, bool) {
@@ -203,6 +205,10 @@ func populateLiveBodyResult(result map[string]any, body string, base64Encoded bo
 // @Response 200 application/json List of network entries
 // @Response 404 application/json Tab not found
 func (h *Handlers) HandleNetwork(w http.ResponseWriter, r *http.Request) {
+	filter, ok := h.networkFilter(w, r)
+	if !ok {
+		return
+	}
 	if !h.ensureBrowserReady(w) {
 		return
 	}
@@ -223,23 +229,7 @@ func (h *Handlers) HandleNetwork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	filter := bridge.NetworkFilter{
-		URLPattern:   r.URL.Query().Get("filter"),
-		Method:       r.URL.Query().Get("method"),
-		StatusRange:  r.URL.Query().Get("status"),
-		ResourceType: r.URL.Query().Get("type"),
-	}
-	if v := r.URL.Query().Get("limit"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			filter.Limit = n
-		}
-	}
-
-	entries := buf.List(filter)
-
-	if filter.Limit > 0 && len(entries) > filter.Limit {
-		entries = entries[len(entries)-filter.Limit:]
-	}
+	entries := newestEntries(buf.List(filter), filter.Limit)
 
 	if parseBoolQuery(r.URL.Query().Get("broken")) {
 		broken := observe.BrokenAssets(entries)
@@ -252,10 +242,43 @@ func (h *Handlers) HandleNetwork(w http.ResponseWriter, r *http.Request) {
 	}
 
 	httpx.JSON(w, 200, map[string]any{
-		"entries": entries,
+		"entries": h.withoutBodiesUnlessAllowed(entries),
 		"count":   len(entries),
 		"tabId":   resolvedTabID,
 	})
+}
+
+func (h *Handlers) networkBodiesAllowed() bool {
+	return h.Config.AllowNetworkIntercept
+}
+
+func (h *Handlers) withoutBodiesUnlessAllowed(entries []bridge.NetworkEntry) []bridge.NetworkEntry {
+	if h.networkBodiesAllowed() {
+		return entries
+	}
+	stripped := make([]bridge.NetworkEntry, len(entries))
+	for i, entry := range entries {
+		stripped[i] = h.withoutBodyUnlessAllowed(entry)
+	}
+	return stripped
+}
+
+func (h *Handlers) withoutBodyUnlessAllowed(entry bridge.NetworkEntry) bridge.NetworkEntry {
+	if h.networkBodiesAllowed() {
+		return entry
+	}
+	entry.ResponseBody = ""
+	entry.Base64Encoded = false
+	return entry
+}
+
+func (h *Handlers) exportBodyRequested(w http.ResponseWriter, r *http.Request) (includeBody bool, ok bool) {
+	includeBody = r.URL.Query().Get("body") == "true"
+	if includeBody && !h.networkBodiesAllowed() {
+		h.writeCapabilityDisabled(w, routes.CapNetworkIntercept)
+		return false, false
+	}
+	return includeBody, true
 }
 
 // HandleNetworkByID returns details for a specific network request.
@@ -280,7 +303,12 @@ func (h *Handlers) HandleNetworkByID(w http.ResponseWriter, r *http.Request) {
 
 	requestID := r.PathValue("requestId")
 	if requestID == "" {
-		httpx.Error(w, 400, fmt.Errorf("requestId required"))
+		respondMissingParameter(w, missingParameter("requestId"))
+		return
+	}
+	retainedTimeout, err := parseWaitRetainedTimeout(r)
+	if err != nil {
+		respondBadQuery(w, err)
 		return
 	}
 
@@ -315,7 +343,7 @@ func (h *Handlers) HandleNetworkByID(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("body") == "true" && entry.Finished && !entry.Failed {
 		bodyMode := parseNetworkBodyMode(r)
 		if bodyMode == networkBodyModeRetainedPreferred && entry.BodyPending {
-			entry, ok = waitForRetainedBody(buf, requestID, parseWaitRetainedTimeout(r))
+			entry, ok = waitForRetainedBody(buf, requestID, retainedTimeout)
 			if !ok {
 				httpx.Error(w, 404, fmt.Errorf("request %s not found", requestID))
 				return
@@ -404,6 +432,11 @@ func (h *Handlers) HandleNetworkStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	filter, ok := h.networkFilter(w, r)
+	if !ok {
+		return
+	}
+
 	// Clear write deadline for long-lived SSE connections; ignore errors
 	// (e.g. httptest.ResponseRecorder doesn't support this).
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
@@ -428,13 +461,6 @@ func (h *Handlers) HandleNetworkStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	filter := bridge.NetworkFilter{
-		URLPattern:   r.URL.Query().Get("filter"),
-		Method:       r.URL.Query().Get("method"),
-		StatusRange:  r.URL.Query().Get("status"),
-		ResourceType: r.URL.Query().Get("type"),
-	}
-
 	subID, ch := buf.Subscribe()
 	defer buf.Unsubscribe(subID)
 
@@ -456,7 +482,7 @@ func (h *Handlers) HandleNetworkStream(w http.ResponseWriter, r *http.Request) {
 			if !filter.Match(entry) {
 				continue
 			}
-			data, err := json.Marshal(entry)
+			data, err := json.Marshal(h.withoutBodyUnlessAllowed(entry))
 			if err != nil {
 				continue
 			}
@@ -492,7 +518,7 @@ func (h *Handlers) HandleTabNetworkByID(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if r.PathValue("requestId") == "" {
-		httpx.Error(w, 400, fmt.Errorf("request id required"))
+		respondMissingParameter(w, missingParameter("requestId"))
 		return
 	}
 	h.withPathTabID(w, r, h.HandleNetworkByID)

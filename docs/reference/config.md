@@ -370,6 +370,8 @@ Current nested file-config shape:
 }
 ```
 
+`security.allowDownload` governs every download, not only `/download`: a download a page starts by itself (a click on a download link) is denied by the browser when it is off, and saved under `<server.stateDir>/downloads` when it is on, never in the OS user's Downloads folder. `security.downloadAllowedDomains` (falling back to `security.allowedDomains` when empty) applies to those page-started downloads too: one from a host outside the list is cancelled. The browser is given this policy at launch and again after crash recovery.
+
 `sessions.agent.*` is described in [Agent Identity](../guides/agent-identity.md);
 `sessions.agent.mode` accepts `off` or `preferred`. `browser.proxy`,
 `browser.targets`, `browser.defaultTarget` and `browser.fallbackOrder` are covered

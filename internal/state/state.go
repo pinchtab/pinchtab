@@ -10,13 +10,16 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -88,19 +91,29 @@ func fileExtension(encrypted bool) string {
 	return ".json"
 }
 
+type SaveResult struct {
+	Path            string
+	Replaced        bool
+	PreviousSavedAt time.Time
+}
+
 // Save writes a StateFile to disk. If encryptionKey is non-empty, the payload
 // is encrypted with AES-256-GCM before writing. Encrypted files use the
 // .json.enc extension; plaintext files use .json.
-func Save(stateDir string, sf *StateFile, encryptionKey string) (string, error) {
+func Save(stateDir string, sf *StateFile, encryptionKey string) (SaveResult, error) {
 	dir, err := EnsureSessionsDir(stateDir)
 	if err != nil {
-		return "", err
+		return SaveResult{}, err
 	}
 
 	sf.Version = Version
 	if sf.Name == "" {
 		sf.Name = fmt.Sprintf("state-%d", time.Now().Unix())
 	}
+	if err := ValidateName(sf.Name); err != nil {
+		return SaveResult{}, err
+	}
+	result := previousSave(dir, sf.Name)
 
 	// Set Encrypted before marshaling so the flag is actually persisted into
 	// the (then-encrypted) payload; otherwise Load+decrypt always reports false.
@@ -108,22 +121,22 @@ func Save(stateDir string, sf *StateFile, encryptionKey string) (string, error) 
 
 	data, err := json.MarshalIndent(sf, "", "  ")
 	if err != nil {
-		return "", fmt.Errorf("marshal state: %w", err)
+		return SaveResult{}, fmt.Errorf("marshal state: %w", err)
 	}
 
 	if encryptionKey != "" {
 		encrypted, encErr := Encrypt(data, encryptionKey)
 		if encErr != nil {
-			return "", fmt.Errorf("encrypt state: %w", encErr)
+			return SaveResult{}, fmt.Errorf("encrypt state: %w", encErr)
 		}
 		data = encrypted
 	}
 
 	ext := fileExtension(encryptionKey != "")
-	filename := sanitizeFilename(sf.Name) + ext
+	filename := sf.Name + ext
 	path := filepath.Clean(filepath.Join(dir, filename))
 	if !strings.HasPrefix(path, filepath.Clean(dir)+string(os.PathSeparator)) {
-		return "", fmt.Errorf("invalid state file name: resolved path escapes state directory")
+		return SaveResult{}, fmt.Errorf("invalid state file name: resolved path escapes state directory")
 	}
 
 	// Atomic write: Save overwrites by name, so a torn write would destroy the
@@ -131,11 +144,11 @@ func Save(stateDir string, sf *StateFile, encryptionKey string) (string, error) 
 	// payload fails GCM authentication, losing the session entirely.
 	tmpPath := path + ".tmp"
 	if err := os.WriteFile(tmpPath, data, 0600); err != nil {
-		return "", fmt.Errorf("write state file: %w", err)
+		return SaveResult{}, fmt.Errorf("write state file: %w", err)
 	}
 	if err := os.Rename(tmpPath, path); err != nil {
 		_ = os.Remove(tmpPath)
-		return "", fmt.Errorf("write state file: %w", err)
+		return SaveResult{}, fmt.Errorf("write state file: %w", err)
 	}
 
 	// One name is one file. Save picks its extension from whether a key was
@@ -144,11 +157,30 @@ func Save(stateDir string, sf *StateFile, encryptionKey string) (string, error) 
 	// plaintext copy of the same cookies whenever the flip was towards
 	// encryption. Removing the sibling is the difference between "this state is
 	// encrypted now" and "there is also an unencrypted copy of it on disk".
-	if err := removeSibling(dir, sanitizeFilename(sf.Name), ext); err != nil {
-		return path, err
+	result.Path = path
+	if err := removeSibling(dir, sf.Name, ext); err != nil {
+		return result, err
 	}
 
-	return path, nil
+	return result, nil
+}
+
+func previousSave(dir, base string) SaveResult {
+	var previous SaveResult
+	for _, ext := range stateExtensions {
+		path, ok := statePathWithin(dir, base, ext)
+		if !ok {
+			continue
+		}
+		if _, err := os.Stat(path); err != nil {
+			continue
+		}
+		previous.Replaced = true
+		if ext == ".json" {
+			previous.PreviousSavedAt, _ = readPlaintextSummary(path)
+		}
+	}
+	return previous
 }
 
 // removeSibling deletes the same state name under the extension Save did not
@@ -195,9 +227,17 @@ func Load(path, encryptionKey string) (*StateFile, error) {
 
 	// The extension records what Save actually did, so trust it over the
 	// caller's key: a plaintext file must still load when a key happens to be
-	// configured. json.Valid also catches encrypted payloads written by older
-	// versions that did not use the .enc extension.
-	if strings.HasSuffix(path, fileExtension(true)) || !json.Valid(data) {
+	// configured. Older versions wrote encrypted payloads under .json; those
+	// raw salt+ciphertext bytes are not UTF-8, which is what separates them
+	// from a corrupt text file.
+	encrypted := strings.HasSuffix(path, fileExtension(true))
+	if !encrypted && !json.Valid(data) {
+		if utf8.Valid(data) {
+			return nil, fmt.Errorf("state file %q is not valid JSON", filepath.Base(path))
+		}
+		encrypted = true
+	}
+	if encrypted {
 		if encryptionKey == "" {
 			return nil, fmt.Errorf("state file is encrypted: an encryption key is required")
 		}
@@ -225,6 +265,21 @@ func trimStateExt(name string) string {
 		return strings.TrimSuffix(name, ".json.enc")
 	}
 	return strings.TrimSuffix(name, ".json")
+}
+
+func readPlaintextSummary(path string) (time.Time, []string) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return time.Time{}, nil
+	}
+	var probe struct {
+		SavedAt time.Time `json:"savedAt"`
+		Origins []string  `json:"origins"`
+	}
+	if json.Unmarshal(data, &probe) != nil {
+		return time.Time{}, nil
+	}
+	return probe.SavedAt, probe.Origins
 }
 
 // List returns summaries of all saved state files in the sessions directory.
@@ -259,22 +314,10 @@ func List(stateDir string) ([]StateEntry, error) {
 		}
 
 		// Only plaintext files expose JSON metadata; encrypted (.json.enc)
-		// payloads are ciphertext, so probing them with json.Unmarshal always
-		// fails and would silently drop SavedAt/Origins. List has no decryption
-		// key, so encrypted entries legitimately list with empty SavedAt/Origins
-		// but a correct Encrypted flag (derived from the extension above).
+		// payloads are ciphertext and List has no decryption key, so encrypted
+		// entries list with empty SavedAt/Origins.
 		if !encrypted {
-			data, readErr := os.ReadFile(path)
-			if readErr == nil {
-				var probe struct {
-					SavedAt time.Time `json:"savedAt"`
-					Origins []string  `json:"origins"`
-				}
-				if json.Unmarshal(data, &probe) == nil {
-					se.SavedAt = probe.SavedAt
-					se.Origins = probe.Origins
-				}
-			}
+			se.SavedAt, se.Origins = readPlaintextSummary(path)
 		}
 
 		result = append(result, se)
@@ -310,11 +353,13 @@ func FindByPrefix(stateDir, prefix string) ([]StateEntry, error) {
 // success reported the state deleted while leaving the other copy on disk, and
 // the copy left behind was the plaintext one whenever both existed.
 func Delete(stateDir, name string) error {
+	if err := ValidateName(name); err != nil {
+		return err
+	}
 	dir := SessionsDir(stateDir)
-	base := sanitizeFilename(name)
 	removed := false
 	for _, ext := range stateExtensions {
-		path, ok := statePathWithin(dir, base, ext)
+		path, ok := statePathWithin(dir, name, ext)
 		if !ok {
 			return fmt.Errorf("resolved path escapes sessions dir")
 		}
@@ -328,7 +373,7 @@ func Delete(stateDir, name string) error {
 		}
 	}
 	if !removed {
-		return fmt.Errorf("state file %q not found", name)
+		return fmt.Errorf("state file %q: %w", name, fs.ErrNotExist)
 	}
 	return nil
 }
@@ -467,6 +512,17 @@ func deriveKey(passphrase string, salt []byte) ([]byte, error) {
 	return pbkdf2.Key(sha256.New, passphrase, salt, pbkdf2Iterations, 32)
 }
 
+var ErrInvalidName = errors.New("invalid state name")
+
+// ValidateName accepts a name only if it is already the file name it would be
+// stored under, so two different names can never share one file.
+func ValidateName(name string) error {
+	if name == "" || sanitizeFilename(name) != name {
+		return fmt.Errorf(`%w %q: use a plain name that does not start with a dot and contains none of / \ : * ? " < > |`, ErrInvalidName, name)
+	}
+	return nil
+}
+
 // sanitizeFilename strips path separators and problematic characters.
 func sanitizeFilename(name string) string {
 	// Normalize Windows path separators so filepath.Base works on all OSes.
@@ -497,23 +553,20 @@ func sanitizeFilename(name string) string {
 
 // ResolvePath returns the full canonical path for a named state file.
 // Tries .json.enc first (encrypted), then .json (plaintext).
-// Returns an empty string if the resolved path attempts to escape stateDir.
-func ResolvePath(stateDir, name string) string {
+func ResolvePath(stateDir, name string) (string, error) {
+	if err := ValidateName(name); err != nil {
+		return "", err
+	}
 	dir := SessionsDir(stateDir)
-	base := sanitizeFilename(name)
 	for _, ext := range stateExtensions {
-		resolved, ok := statePathWithin(dir, base, ext)
+		resolved, ok := statePathWithin(dir, name, ext)
 		if !ok {
-			return ""
+			return "", fmt.Errorf("%w %q: resolved path escapes the sessions dir", ErrInvalidName, name)
 		}
 		if _, err := os.Stat(resolved); err == nil {
-			return resolved
+			return resolved, nil
 		}
 	}
-	// File doesn't exist yet — return the .json path (for new saves).
-	resolved, ok := statePathWithin(dir, base, ".json")
-	if !ok {
-		return ""
-	}
-	return resolved
+	resolved, _ := statePathWithin(dir, name, ".json")
+	return resolved, nil
 }

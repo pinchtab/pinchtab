@@ -36,6 +36,9 @@ type ActionRequest struct {
 	Kind     string `json:"kind"`
 	Ref      string `json:"ref,omitempty"`
 	Selector string `json:"selector,omitempty"`
+	// RequestedSelector keeps what the caller sent after resolution has turned
+	// Selector into NodeID, so a failure hint can name it.
+	RequestedSelector string `json:"-"`
 
 	// Text/Value use omitempty, and HasText records that one of them was
 	// SUPPLIED, for the same reason X/Y do below: an empty fill is a
@@ -89,7 +92,8 @@ type ActionRequest struct {
 	ScrollX int `json:"scrollX,omitempty"`
 	ScrollY int `json:"scrollY,omitempty"`
 
-	HasScroll bool `json:"hasScroll,omitempty"`
+	HasScroll bool   `json:"hasScroll,omitempty"`
+	ScrollTo  string `json:"scrollTo,omitempty"`
 	// DeltaX/DeltaY are the wheel spelling; ScrollX/ScrollY remain for compatibility.
 	DeltaX   int  `json:"deltaX,omitempty"`
 	DeltaY   int  `json:"deltaY,omitempty"`

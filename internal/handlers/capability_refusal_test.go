@@ -121,10 +121,9 @@ func TestCapabilityRefusalNamesTheCapabilityAndKeepsTheCode(t *testing.T) {
 // caller still needs is stated in the hint as prose they apply for their own mode.
 //
 // The scope is derived from the route catalogue rather than listed here, so a
-// capability added there is covered the day it is added. Recording and clipboard
-// are appended because a catalogue census cannot reach them: recording gates
-// in-handler on another capability's setting, clipboard has no catalogue entry.
-// Those two are exactly where the guidance drifted before.
+// capability added there is covered the day it is added. Recording is appended
+// because a catalogue census cannot reach it: it gates in-handler on another
+// capability's setting, which is exactly where the guidance drifted before.
 func TestEveryCapabilityRefusalCarriesTheRunnableRemedy(t *testing.T) {
 	h := New(&mockBridge{}, &config.RuntimeConfig{}, nil, nil, nil)
 
@@ -153,20 +152,13 @@ func TestEveryCapabilityRefusalCarriesTheRunnableRemedy(t *testing.T) {
 	}
 
 	screencast, _ := routes.Meta(routes.CapScreencast)
-	gates = append(gates,
-		gate{
-			name:    "recording",
-			setting: screencast.Setting,
-			write: func(w *httptest.ResponseRecorder) {
-				h.HandleRecordStart(w, httptest.NewRequest(http.MethodPost, "/record/start", nil))
-			},
+	gates = append(gates, gate{
+		name:    "recording",
+		setting: screencast.Setting,
+		write: func(w *httptest.ResponseRecorder) {
+			h.HandleRecordStart(w, httptest.NewRequest(http.MethodPost, "/record/start", nil))
 		},
-		gate{
-			name:    "clipboard",
-			setting: clipboardSetting,
-			write:   func(w *httptest.ResponseRecorder) { writeClipboardDisabled(w) },
-		},
-	)
+	})
 
 	for _, g := range gates {
 		t.Run(g.name, func(t *testing.T) {
@@ -421,8 +413,12 @@ func TestClipboardReadAndWriteRefusalsAreIdentical(t *testing.T) {
 			t.Errorf("clipboard details[%q] differs: read=%v write=%v", key, readDetails[key], writeDetails[key])
 		}
 	}
-	if got, _ := readDetails["remedy"].(string); got != remedyFor(clipboardSetting) {
-		t.Errorf("clipboard remedy = %q, want %q", got, remedyFor(clipboardSetting))
+	if readCode != "clipboard_disabled" {
+		t.Errorf("clipboard code = %q, want clipboard_disabled", readCode)
+	}
+	clipboard, _ := routes.Meta(routes.CapClipboard)
+	if got, _ := readDetails["remedy"].(string); got != remedyFor(clipboard.Setting) {
+		t.Errorf("clipboard remedy = %q, want %q", got, remedyFor(clipboard.Setting))
 	}
 }
 

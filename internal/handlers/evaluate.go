@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -21,23 +20,24 @@ func (h *Handlers) evaluateEnabled() bool {
 // HandleEvaluate runs JavaScript in the current tab.
 //
 // @Endpoint POST /evaluate
+type evaluateRequest struct {
+	TabID        string `json:"tabId"`
+	Expression   string `json:"expression"`
+	AwaitPromise bool   `json:"awaitPromise"`
+}
+
 func (h *Handlers) HandleEvaluate(w http.ResponseWriter, r *http.Request) {
 	if !h.evaluateEnabled() {
 		h.writeCapabilityDisabled(w, routes.CapEvaluate)
 		return
 	}
 
-	var req struct {
-		TabID        string `json:"tabId"`
-		Expression   string `json:"expression"`
-		AwaitPromise bool   `json:"awaitPromise"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodySize)).Decode(&req); err != nil {
-		httpx.Error(w, 400, fmt.Errorf("decode: %w", err))
+	req, ok := decodeJSONBody[evaluateRequest](w, r)
+	if !ok {
 		return
 	}
 	if req.Expression == "" {
-		httpx.Error(w, 400, fmt.Errorf("expression required"))
+		respondMissingParameter(w, missingParameter("expression"))
 		return
 	}
 
@@ -57,14 +57,14 @@ func (h *Handlers) HandleEvaluate(w http.ResponseWriter, r *http.Request) {
 	)
 
 	var result any
-	var subtype string
+	var detail bridge.EvalDetail
 	opts := bridge.EvalOpts{AwaitPromise: req.AwaitPromise}
-	// The subtype-aware path exists only on a live bridge; a runtime without it
+	// The detail-aware path exists only on a live bridge; a runtime without it
 	// falls back to the plain eval and simply gets no Promise hint. bridgeAs looks
 	// through a decorator (e.g. the ghost-chrome adapter) to the underlying bridge.
 	var err error
-	if se, ok := bridgeAs[subtypeEvaluator](h.Bridge); ok {
-		subtype, err = se.EvaluateSubtype(tCtx, req.Expression, &result, opts)
+	if de, ok := bridgeAs[detailEvaluator](h.Bridge); ok {
+		detail, err = de.EvaluateDetail(tCtx, req.Expression, &result, opts)
 	} else {
 		err = h.evalRuntime(tCtx, req.Expression, &result, opts)
 	}
@@ -84,10 +84,10 @@ func (h *Handlers) HandleEvaluate(w http.ResponseWriter, r *http.Request) {
 
 	h.recordActivity(r, activity.Update{Action: "evaluate"})
 
-	resp := map[string]any{"result": result}
+	resp := evalResponseBody(result, detail)
 	// A Promise returned without awaitPromise decodes to {} with no other signal;
 	// name the flag rather than let the empty object read as a successful result.
-	if !req.AwaitPromise && subtype == evalPromiseSubtype {
+	if !req.AwaitPromise && detail.Subtype == evalPromiseSubtype {
 		resp["hint"] = "the expression returned a Promise; re-run with awaitPromise:true (CLI --await-promise) to resolve its value"
 	}
 	httpx.JSON(w, 200, resp)
@@ -97,11 +97,28 @@ func (h *Handlers) HandleEvaluate(w http.ResponseWriter, r *http.Request) {
 // runtime.Subtype "promise").
 const evalPromiseSubtype = "promise"
 
-// subtypeEvaluator is the optional bridge capability that reports a result's
-// RemoteObject subtype alongside its value, so HandleEvaluate can tell a
-// Promise apart from a genuine empty object. *bridge.Bridge implements it.
-type subtypeEvaluator interface {
-	EvaluateSubtype(ctx context.Context, expression string, result any, opts bridge.EvalOpts) (string, error)
+// detailEvaluator is the optional bridge capability that reports a result's
+// RemoteObject detail alongside its value, so HandleEvaluate can tell a Promise,
+// undefined, a DOM node or NaN apart from null or {}. *bridge.Bridge implements it.
+type detailEvaluator interface {
+	EvaluateDetail(ctx context.Context, expression string, result any, opts bridge.EvalOpts) (bridge.EvalDetail, error)
+}
+
+func evalResponseBody(result any, detail bridge.EvalDetail) map[string]any {
+	resp := map[string]any{"result": result}
+	if detail.Type != "" {
+		resp["type"] = detail.Type
+	}
+	if detail.Subtype != "" {
+		resp["subtype"] = detail.Subtype
+	}
+	if detail.Description != "" && detail.Subtype != "" {
+		resp["description"] = detail.Description
+	}
+	if detail.Unserializable != "" {
+		resp["unserializable"] = true
+	}
+	return resp
 }
 
 // HandleTabEvaluate runs JavaScript in a tab identified by path ID.

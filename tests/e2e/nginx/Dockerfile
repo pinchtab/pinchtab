@@ -11,6 +11,7 @@ FROM nginx:alpine
 # Replace the stock default site with our test-aware config that adds
 # httpbin-compatible /redirect/N, /redirect-to, and /get endpoints.
 COPY default.conf /etc/nginx/conf.d/default.conf
+RUN printf 'qa:{PLAIN}secret\n' > /etc/nginx/basic-auth.htpasswd
 
 # Build-time guarantees:
 # 1. config syntactically valid (catches typos)
@@ -21,4 +22,5 @@ RUN nginx -t \
  && grep -q 'location = /redirect-to'          /etc/nginx/conf.d/default.conf \
  && grep -q 'location = /redirect-to-internal' /etc/nginx/conf.d/default.conf \
  && grep -q 'location = /redirect/1'           /etc/nginx/conf.d/default.conf \
- && grep -q 'location = /get'                  /etc/nginx/conf.d/default.conf
+ && grep -q 'location = /get'                  /etc/nginx/conf.d/default.conf \
+ && grep -q 'location /basic-auth/'           /etc/nginx/conf.d/default.conf
